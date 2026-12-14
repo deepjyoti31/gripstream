@@ -1,6 +1,6 @@
-# .gsx dataset format (v0)
+# .gsx dataset format (v1)
 
-Status: v0, implemented in `gripstream.format`. The layout may change until v1; any change
+Status: v1, implemented in `gripstream.format`. The layout may change until v1; any change
 bumps `FORMAT_VERSION` in `format/shard.py` and is recorded here.
 
 ## Dataset folder
@@ -32,13 +32,14 @@ trailer   u64 footer offset | u64 footer length | b"GSX0"
 Footer:
 
 ```
-{"version": 0,
+{"version": 1,
  "episodes": [
    {"index": int, "task": str | null, "length": int,
     "streams": {
       "<name>": {"kind": "camera" | "state" | "action" | "other",
                  "dtype": str, "shape": [per-sample dims], "length": int,
                  "codec": "h264" | "av1" | "ffv1" | "zstd-shuffle",
+                 "container": "packets",          (camera streams, v1 and later)
                  "timestamps": [offset, length],
                  "chunks": [[offset, length, first sample, sample count], ...]}}}]}
 ```
@@ -47,18 +48,35 @@ Footer:
 
 | Stream kind | Codec | Notes |
 | --- | --- | --- |
-| camera | H.264 (default), AV1, or FFV1 (lossless) | each chunk is a small self-contained video file (MP4, or Matroska for FFV1) that starts on a keyframe, one GOP long; odd frame sizes are edge-padded and cropped on read |
+| camera | H.264 (default), AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | state, action, other | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
 | timestamps | float64, byte-shuffle + zstd | one segment per stream, seconds from episode start |
 
-Reading sample `i` of a camera stream decodes only the chunk that contains it, from that
-chunk's keyframe forward.
+Camera chunk layout (`"container": "packets"`), all integers u32 little-endian:
+
+```
+extradata length | extradata | packet count N | N packet sizes | N packets back to back
+```
+
+H.264 is Annex B with SPS and PPS in band, so its extradata is empty; FFV1 needs its
+extradata. Packets go straight into a long-lived decoder, with no container to open per chunk.
+
+Reading sample `i` of a camera stream decodes the chunk that contains it from its keyframe up
+to sample `i` and no further.
+
+## Version history
+
+- v1: camera chunks are raw packet chunks (`"container": "packets"`). Opening one MP4 per
+  chunk cost about 1 ms of demuxer and decoder setup per random read, more than decoding a
+  96x96 frame; dropping the container also saves 10 to 20% of camera bytes. Readers still
+  read v0 shards.
+- v0: camera chunks were one small MP4 (Matroska for FFV1) per GOP.
 
 ## Pack profiles
 
 | Profile | GOP | Use |
 | --- | --- | --- |
-| `compact` | 4 s | smallest files, sequential reads |
-| `random_access` | 0.5 s | shuffled training; roughly 5x faster single-frame reads in our synthetic test |
+| `compact` | 4 s | smallest files; fast with the `chunk` or `block` loader shuffle, slow with a global shuffle of large frames |
+| `random_access` | 0.5 s | shuffled training on large or many cameras; about 5x faster than `compact` under a global or block shuffle on 480x640 ALOHA data, for 17% more bytes |
 
 `gop_seconds`, `codec` and `crf` (default 23) can be set directly in `PackOptions`.

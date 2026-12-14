@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -69,3 +70,49 @@ def block_shuffle(
 def _bounds(index: FrameIndex, k: int) -> tuple[int, int]:
     r = index.episode_range(int(k))
     return r.start, r.stop
+
+
+def segment_batches(
+    index: FrameIndex,
+    episodes: Sequence[int] | None,
+    segment_len: int,
+    pool_segments: int,
+    lanes: int,
+    batch_size: int,
+    rng: np.random.Generator,
+    drop_last: bool = True,
+) -> list[list[int]]:
+    """Batches that keep each video chunk in one worker's cache while it is used.
+
+    Episodes are cut into segments of `segment_len` frames (one video GOP), segments are
+    shuffled, and dealt to `lanes` lanes (one per DataLoader worker). Each lane takes
+    `pool_segments` segments at a time and draws its batches from their shuffled frames, so a
+    GOP is decoded once and then served from cache to every sample that falls in it. Lane
+    batches are interleaved round-robin, the order in which DataLoader hands batches to its
+    workers, so every batch lands on the worker that already holds its chunks. `episodes`
+    limits sampling to these positions of `index` (default: all).
+    """
+    segs: list[tuple[int, int]] = []
+    for k in range(len(index.episodes)) if episodes is None else episodes:
+        r = index.episode_range(k)
+        segs.extend((s, min(s + segment_len, r.stop)) for s in range(r.start, r.stop, segment_len))
+    order = rng.permutation(len(segs))
+    per_lane: list[list[list[int]]] = []
+    for lane in range(lanes):
+        mine = order[lane::lanes]
+        batches: list[list[int]] = []
+        left: npt.NDArray[Any] = np.zeros(0, dtype=np.int64)
+        for p in range(0, len(mine), pool_segments):
+            ids = np.concatenate([np.arange(*segs[j]) for j in mine[p : p + pool_segments]])
+            rng.shuffle(ids)
+            ids = np.concatenate([left, ids])
+            full = len(ids) - len(ids) % batch_size
+            batches.extend(ids[b : b + batch_size].tolist() for b in range(0, full, batch_size))
+            left = ids[full:]
+        if len(left) and not drop_last:
+            batches.append(left.tolist())
+        per_lane.append(batches)
+    out: list[list[int]] = []
+    for i in range(max((len(b) for b in per_lane), default=0)):
+        out.extend(b[i] for b in per_lane if i < len(b))
+    return out

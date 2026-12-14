@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import struct
+import threading
 from collections.abc import Sequence
 from fractions import Fraction
 from pathlib import Path
@@ -16,6 +18,14 @@ CODECS: dict[str, tuple[str, str, str]] = {
     "h264": ("libx264", "yuv420p", "crf"),
     "av1": ("libsvtav1", "yuv420p", "crf"),
     "ffv1": ("ffv1", "bgr0", ""),  # lossless
+}
+
+
+# codec name -> decoders to try, in order
+DECODERS: dict[str, tuple[str, ...]] = {
+    "h264": ("h264",),
+    "av1": ("libdav1d", "libaom-av1", "av1"),
+    "ffv1": ("ffv1",),
 }
 
 
@@ -155,3 +165,140 @@ def write_video_file(
 ) -> None:
     """Encode frames into a video file on disk (used by tests and exporters)."""
     Path(path).write_bytes(encode_frames(np.asarray(frames), fps, codec=codec, crf=crf, gop=gop))
+
+
+# -- raw packet chunks (format v1) ------------------------------------------------------------
+#
+# A packet chunk is the encoded bitstream of one GOP without any container:
+#     u32 extradata length | extradata | u32 packet count | u32 packet sizes[count] | packets
+# Opening an MP4 per chunk costs about 1 ms of demuxer and decoder setup, which dominated
+# random reads of small frames; packets go straight into a long-lived decoder instead.
+
+_U32 = struct.Struct("<I")
+
+
+def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
+    options: dict[str, str] = {"g": str(gop)}
+    if threads:
+        options["threads"] = str(threads)
+    if encoder == "libx264":
+        options.update({"crf": str(crf), "keyint_min": str(gop), "sc_threshold": "0", "bf": "0"})
+        options["preset"] = "veryfast"
+    elif encoder == "libsvtav1":
+        options.update({"crf": str(crf), "preset": "10"})
+    return options
+
+
+def encode_packets(
+    frames: npt.NDArray[np.uint8],
+    fps: float,
+    codec: str = "h264",
+    crf: int = 23,
+    gop: int = 0,
+    threads: int = 0,
+) -> bytes:
+    """Encode (T, H, W, 3) uint8 RGB frames into one packet chunk (see above).
+
+    `threads` = 0 lets the encoder choose; the shard writer passes 1 and runs chunks in
+    parallel instead.
+    """
+    av = _av()
+    if frames.ndim != 4 or frames.shape[-1] != 3:
+        raise ValueError(f"expected (T, H, W, 3) frames, got {frames.shape}")
+    if codec not in CODECS:
+        raise ValueError(f"unknown codec {codec!r}; choose from {sorted(CODECS)}")
+    encoder, pix_fmt, _ = CODECS[codec]
+    t, h, w, _ = frames.shape
+    if pix_fmt == "yuv420p" and (h % 2 or w % 2):
+        raise ValueError(f"{codec} needs even frame sizes, got {w}x{h}")
+    rate = Fraction(fps).limit_denominator(1000)
+    ctx = av.CodecContext.create(encoder, "w")
+    ctx.width, ctx.height, ctx.pix_fmt = w, h, pix_fmt
+    ctx.time_base = 1 / rate
+    ctx.framerate = rate
+    ctx.options = _options(encoder, crf, gop or max(t, 1), threads)
+    packets: list[bytes] = []
+    for i in range(t):
+        vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frames[i]), format="rgb24")
+        vf.pts = i
+        packets.extend(bytes(p) for p in ctx.encode(vf))
+    packets.extend(bytes(p) for p in ctx.encode(None))
+    extradata = bytes(ctx.extradata or b"")
+    parts = [_U32.pack(len(extradata)), extradata, _U32.pack(len(packets))]
+    parts.append(struct.pack(f"<{len(packets)}I", *(len(p) for p in packets)))
+    parts.extend(packets)
+    return b"".join(parts)
+
+
+def split_packets(chunk: bytes) -> tuple[bytes, list[bytes]]:
+    """Inverse of the packet chunk layout: (extradata, packets)."""
+    (n_extra,) = _U32.unpack_from(chunk, 0)
+    pos = 4
+    extradata = chunk[pos : pos + n_extra]
+    pos += n_extra
+    (count,) = _U32.unpack_from(chunk, pos)
+    pos += 4
+    sizes = struct.unpack_from(f"<{count}I", chunk, pos)
+    pos += 4 * count
+    packets = []
+    for s in sizes:
+        packets.append(chunk[pos : pos + s])
+        pos += s
+    return extradata, packets
+
+
+class PacketDecoder:
+    """Decodes packet chunks with one long-lived decoder per codec, per thread.
+
+    Decoding is single-threaded by default: loader workers already run in parallel, and frame
+    threads would add latency to every random read.
+    """
+
+    def __init__(self, threads: int = 1) -> None:
+        self.threads = threads
+        self._local = threading.local()
+
+    def _context(self, codec: str, extradata: bytes, size: tuple[int, int]) -> Any:
+        av = _av()
+        cache: dict[tuple[Any, ...], Any] = self._local.__dict__.setdefault("ctx", {})
+        key = (codec, extradata, size)
+        ctx = cache.get(key)
+        if ctx is None:
+            err: Exception | None = None
+            for name in DECODERS.get(codec, (codec,)):
+                try:
+                    ctx = av.CodecContext.create(name, "r")
+                    if extradata:
+                        ctx.extradata = extradata
+                    ctx.height, ctx.width = size  # FFV1 needs these to open
+                    ctx.thread_count = self.threads
+                    ctx.open()
+                    break
+                except Exception as e:  # noqa: BLE001  decoder missing in this FFmpeg build
+                    ctx, err = None, e
+            if ctx is None:
+                raise RuntimeError(f"no working {codec} decoder in this FFmpeg build") from err
+            cache[key] = ctx
+        return ctx
+
+    def decode(
+        self, chunk: bytes, codec: str, size: tuple[int, int], count: int | None = None
+    ) -> list[Any]:
+        """Decode the first `count` frames (default all) of a chunk; returns av.VideoFrame.
+
+        `size` is the coded (height, width), padded to even sizes for 4:2:0 codecs.
+        """
+        av = _av()
+        extradata, packets = split_packets(chunk)
+        ctx = self._context(codec, extradata, size)
+        frames: list[Any] = []
+        try:
+            for p in packets:
+                frames.extend(ctx.decode(av.Packet(p)))
+                if count is not None and len(frames) >= count:
+                    break
+            else:
+                frames.extend(ctx.decode(None))
+        finally:
+            ctx.flush_buffers()
+        return frames if count is None else frames[:count]

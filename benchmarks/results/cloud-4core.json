@@ -1,0 +1,255 @@
+{
+ "machine": {
+  "cpu": "x86_64",
+  "cores": 4,
+  "python": "3.13.18",
+  "torch": "2.15.0+cu132",
+  "workers": 4,
+  "batches": 300
+ },
+ "datasets": {
+  "lerobot/pusht": {
+   "episodes": 206,
+   "frames": 25650,
+   "fps": 10.0,
+   "cameras": {
+    "observation.image": [
+     96,
+     96,
+     3
+    ]
+   },
+   "source_bytes": 7565363,
+   "source_frames": 25650,
+   "packs": {
+    "compact": {
+     "profile": "compact",
+     "pack_s": 12.711621844000092,
+     "bytes": 4275002,
+     "ratio_vs_source": 1.7696747276375544,
+     "frames_match_source": true,
+     "psnr_db_mean": 39.55209661836923,
+     "psnr_db_min": 39.27867236588226,
+     "lowdim_bit_exact": true
+    },
+    "random_access": {
+     "profile": "random_access",
+     "pack_s": 14.370106209999904,
+     "bytes": 8430438,
+     "ratio_vs_source": 0.8973867075471049,
+     "frames_match_source": true,
+     "psnr_db_mean": 38.97280988591928,
+     "psnr_db_min": 38.666504232703744,
+     "lowdim_bit_exact": true
+    }
+   },
+   "loaders": [
+    {
+     "loader": "gripstream",
+     "shuffle": "chunk",
+     "samples_per_s": 7270.944431643461,
+     "wait_p50_ms": 0.529377500015471,
+     "wait_p95_ms": 37.20677149981384,
+     "episodes_per_batch": 36.416666666666664,
+     "startup_s": 1.7660043279997808,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "block",
+     "samples_per_s": 6555.415108366823,
+     "wait_p50_ms": 0.4797630001576181,
+     "wait_p95_ms": 51.82658584972162,
+     "episodes_per_batch": 8.36,
+     "startup_s": 1.7858551680001256,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "global",
+     "samples_per_s": 5499.116132934941,
+     "wait_p50_ms": 0.5248114998721576,
+     "wait_p95_ms": 58.79853554986313,
+     "episodes_per_batch": 54.82333333333333,
+     "startup_s": 1.9336680440001146,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "chunk",
+     "samples_per_s": 6638.821965135693,
+     "wait_p50_ms": 0.5235660000835196,
+     "wait_p95_ms": 47.275201649881645,
+     "episodes_per_batch": 39.586666666666666,
+     "startup_s": 1.7291627049999079,
+     "profile": "random_access"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "block",
+     "samples_per_s": 5475.897990714459,
+     "wait_p50_ms": 0.5263630000627018,
+     "wait_p95_ms": 52.894393099723,
+     "episodes_per_batch": 8.36,
+     "startup_s": 1.5494458799998938,
+     "profile": "random_access"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "global",
+     "samples_per_s": 5240.76091396005,
+     "wait_p50_ms": 0.556462500071575,
+     "wait_p95_ms": 51.9756633499128,
+     "episodes_per_batch": 54.82333333333333,
+     "startup_s": 2.1408340180000778,
+     "profile": "random_access"
+    },
+    {
+     "loader": "lerobot",
+     "shuffle": "global",
+     "samples_per_s": 3721.645498203164,
+     "wait_p50_ms": 0.4526054999587359,
+     "wait_p95_ms": 82.50388955007114,
+     "episodes_per_batch": 54.38666666666666,
+     "startup_s": 0.24621685900001467,
+     "video_backend": "torchcodec"
+    }
+   ],
+   "parity": {
+    "items": 24,
+    "lowdim_exact": true,
+    "action_is_pad_equal": true,
+    "image_psnr_db_min": 38.403624452471256
+   }
+  },
+  "lerobot/aloha_static_coffee": {
+   "episodes": 50,
+   "frames": 55000,
+   "fps": 50.0,
+   "cameras": {
+    "observation.images.cam_high": [
+     480,
+     640,
+     3
+    ],
+    "observation.images.cam_left_wrist": [
+     480,
+     640,
+     3
+    ],
+    "observation.images.cam_low": [
+     480,
+     640,
+     3
+    ],
+    "observation.images.cam_right_wrist": [
+     480,
+     640,
+     3
+    ]
+   },
+   "source_bytes": 1566108548,
+   "source_frames": 55000,
+   "packs": {
+    "compact": {
+     "profile": "compact",
+     "pack_s": 461.517002906,
+     "bytes": 308952547,
+     "ratio_vs_source": 5.069090911233045,
+     "frames_match_source": true,
+     "psnr_db_mean": 38.32490749224482,
+     "psnr_db_min": 37.945241746629755,
+     "lowdim_bit_exact": true
+    },
+    "random_access": {
+     "profile": "random_access",
+     "pack_s": 427.0427371320002,
+     "bytes": 360321063,
+     "ratio_vs_source": 4.346425199128589,
+     "frames_match_source": true,
+     "psnr_db_mean": 38.287285536180256,
+     "psnr_db_min": 37.846443865001476,
+     "lowdim_bit_exact": true
+    }
+   },
+   "loaders": [
+    {
+     "loader": "gripstream",
+     "shuffle": "chunk",
+     "samples_per_s": 327.47193035324744,
+     "wait_p50_ms": 3.041141499807054,
+     "wait_p95_ms": 76.85782705009387,
+     "episodes_per_batch": 1.01,
+     "startup_s": 2.508242255999903,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "block",
+     "samples_per_s": 23.22811949066791,
+     "wait_p50_ms": 6.412250500034133,
+     "wait_p95_ms": 1468.1768791497916,
+     "episodes_per_batch": 5.266666666666667,
+     "startup_s": 5.465804190999734,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "global",
+     "samples_per_s": 22.738520098087722,
+     "wait_p50_ms": 5.880080999986603,
+     "wait_p95_ms": 1537.2548906498878,
+     "episodes_per_batch": 7.3533333333333335,
+     "startup_s": 5.488910010999916,
+     "profile": "compact"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "chunk",
+     "samples_per_s": 413.5098073801943,
+     "wait_p50_ms": 3.3183445002578082,
+     "wait_p95_ms": 76.75170349973546,
+     "episodes_per_batch": 5.233333333333333,
+     "startup_s": 2.468609325000216,
+     "profile": "random_access"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "block",
+     "samples_per_s": 126.60557607720172,
+     "wait_p50_ms": 5.1502679996247025,
+     "wait_p95_ms": 259.3191406499046,
+     "episodes_per_batch": 5.266666666666667,
+     "startup_s": 2.3710350629999084,
+     "profile": "random_access"
+    },
+    {
+     "loader": "gripstream",
+     "shuffle": "global",
+     "samples_per_s": 116.12819155926172,
+     "wait_p50_ms": 7.37290700021731,
+     "wait_p95_ms": 263.8948706998008,
+     "episodes_per_batch": 7.3533333333333335,
+     "startup_s": 2.476824876000137,
+     "profile": "random_access"
+    },
+    {
+     "loader": "lerobot",
+     "shuffle": "global",
+     "samples_per_s": 158.91872145832664,
+     "wait_p50_ms": 32.1630409998761,
+     "wait_p95_ms": 149.54551250023096,
+     "episodes_per_batch": 7.43,
+     "startup_s": 0.7657101810000313,
+     "video_backend": "torchcodec"
+    }
+   ],
+   "parity": {
+    "items": 24,
+    "lowdim_exact": true,
+    "action_is_pad_equal": true,
+    "image_psnr_db_min": 36.74572661859342
+   }
+  }
+ }
+}

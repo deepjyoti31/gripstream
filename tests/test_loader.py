@@ -7,6 +7,7 @@ import pytest
 
 from gripstream.format import PackOptions, pack
 from gripstream.loader import FrameIndex, block_shuffle, nearest_indices
+from gripstream.loader.sampling import segment_batches
 from gripstream.testing import make_episode
 
 torch = pytest.importorskip("torch")
@@ -45,6 +46,21 @@ def test_block_shuffle_is_permutation() -> None:
     idx = FrameIndex([5, 7, 3, 9])
     order = list(block_shuffle(idx, 2, np.random.default_rng(0)))
     assert sorted(order) == list(range(24))
+
+
+def test_segment_batches_cover_and_stay_in_lane() -> None:
+    idx = FrameIndex([23, 7, 41, 12])
+    batches = segment_batches(idx, None, 5, 2, 3, 4, np.random.default_rng(0), drop_last=False)
+    flat = [i for b in batches for i in b]
+    assert sorted(flat) == list(range(83))
+    seg_of = {i: (idx.locate(i)[0], idx.locate(i)[1] // 5) for i in range(83)}
+    lane_segs: dict[int, set] = {}
+    for k, b in enumerate(batches[:-6]):  # the tail of uneven lanes may shift
+        lane_segs.setdefault(k % 3, set()).update(seg_of[i] for i in b)
+    a, b_, c = lane_segs.values()
+    assert not (a & b_) and not (a & c) and not (b_ & c)
+    sub = segment_batches(idx, [1, 3], 5, 2, 3, 4, np.random.default_rng(0), drop_last=False)
+    assert sorted(i for b in sub for i in b) == list(range(23, 30)) + list(range(71, 83))
 
 
 def test_basic_item(packed: tuple[Path, list]) -> None:
@@ -113,7 +129,7 @@ def test_normalize(packed: tuple[Path, list]) -> None:
     assert torch.allclose(vals.std(0, unbiased=False), torch.ones(7), atol=1e-3)
 
 
-@pytest.mark.parametrize("shuffle", ["block", "global", None])
+@pytest.mark.parametrize("shuffle", ["block", "chunk", "global", None])
 def test_dataloader_workers(packed: tuple[Path, list], shuffle: str | None) -> None:
     from gripstream.loader import GsxTorchDataset, make_dataloader
 
@@ -139,3 +155,22 @@ def test_sampler_ranks_split(packed: tuple[Path, list]) -> None:
     b = list(BlockShuffleSampler(ds, num_replicas=2, rank=1))
     assert not set(a) & set(b)
     assert len(a) == len(b) == len(ds) // 2
+
+
+def test_chunk_sampler_ranks_split(packed: tuple[Path, list]) -> None:
+    from gripstream.loader import ChunkShuffleBatchSampler, GsxTorchDataset
+
+    root, _ = packed
+    ds = GsxTorchDataset(root)
+    seg_len, seg_bytes = ds.video_segment()
+    assert seg_len == 5 and seg_bytes == 32 * 32 * 3 // 2 * 5
+    parts = [
+        {
+            i
+            for b in ChunkShuffleBatchSampler(ds, 4, 2, num_replicas=2, rank=r, drop_last=False)
+            for i in b
+        }
+        for r in (0, 1)
+    ]
+    assert not parts[0] & parts[1]
+    assert parts[0] | parts[1] == set(range(len(ds)))

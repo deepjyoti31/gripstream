@@ -201,7 +201,7 @@ def bench(
     num_workers: int = typer.Option(4),
     batches: int = typer.Option(100, help="Batches to time after warm-up."),
     chunk_len: int | None = typer.Option(16, help="Action chunk length (0 to disable)."),
-    shuffle: str = typer.Option("block", help="block, global or none."),
+    shuffle: str = typer.Option("block", help="block, chunk, global or none."),
 ) -> None:
     """Measure loader throughput (samples/s) and batch wait times on this machine."""
     import numpy as np

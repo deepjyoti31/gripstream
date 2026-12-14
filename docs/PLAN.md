@@ -40,18 +40,21 @@ norm stats -> Dataloader -> Training loop. The CLI drives every step. Format spe
    load with correct shapes and timestamps. (done)
 3. **M2 LeRobot reader.** v2 and v3, local folder or Hub cache, task strings. Done when:
    `lerobot/pusht` and one ALOHA sim dataset ingest with frame counts matching the source. (code done and tested on synthetic v2.1
-   and v3.0 datasets; real Hub datasets still to check)
+   and v3.0 datasets; in M6 `lerobot/pusht` and `lerobot/aloha_static_coffee` (v3.0, real ALOHA)
+   ingest with frame counts matching the source)
 4. **M3 Shard format v0.** Writer and reader, PyAV encoding, keyframe-aligned chunks, manifest,
    norm stats. Done when: low-dim round-trip is bit-exact, video PSNR above a set floor, size
    reported against source. (done)
 5. **M4 Dataloader.** Map-style dataset, `delta_timestamps`, `chunk_len`, padding masks, workers,
    prefetch, decoded-frame cache, cross-shard shuffle. Done when: training loop runs on packed
-   `pusht` and samples match the LeRobot loader for the same indices. (done on synthetic data;
-   the side-by-side check against LeRobot moves to M6)
+   `pusht` and samples match the LeRobot loader for the same indices. (done; M6 checks parity
+   against LeRobot 0.7.1 on real data: state and action chunks bit-exact, padding equal)
 6. **M5 CLI.** Typer commands with progress output. Done when: one command goes from a LeRobot
    repo id to a packed dataset and prints a size report. (done)
 7. **M6 Benchmark and v0.1.** Samples per second, GPU wait p95, disk size vs LeRobot on two public
-   datasets; results in README. Done when: numbers reproduce from one script.
+   datasets; results in README. Done when: numbers reproduce from one script. (done:
+   `benchmarks/m6_vs_lerobot.py`; the numbers led to shard format v1, parallel packing and the
+   `chunk` shuffle sampler)
 
 ## Risks
 
