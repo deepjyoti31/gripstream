@@ -1,0 +1,52 @@
+[project]
+name = "gripstream"
+version = "0.0.1"
+description = "On-prem data toolkit for robot learning: ingest, compress into shards, stream into training."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+dependencies = [
+    "numpy>=1.24",
+    "typer>=0.12",
+    "rich>=13",
+]
+
+[project.optional-dependencies]
+hdf5 = ["h5py>=3.9"]
+lerobot = ["pyarrow>=15"]
+video = ["av>=12"]
+compress = ["zstandard>=0.22", "msgpack>=1.0"]
+torch = ["torch>=2.1"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch]"]
+
+[project.scripts]
+gripstream = "gripstream.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gripstream"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+packages = ["gripstream"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults

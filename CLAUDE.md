@@ -1,0 +1,24 @@
+# gripstream: notes for Claude Code
+
+gripstream is an on-prem data toolkit for robot learning: ingest raw datasets, pack them into
+compressed `.gsx` shards, and stream them into PyTorch training. The roadmap is `docs/PLAN.md`;
+the shard format spec is `docs/FORMAT.md`.
+
+## Commands
+- Install: `uv sync` (add extras with `uv sync --all-extras`)
+- Test: `uv run pytest -q`
+- Lint and format: `uv run ruff check . && uv run ruff format .`
+- Types: `uv run mypy`
+- CLI: `uv run gripstream --help`
+
+## Conventions
+- Work one milestone at a time from `docs/PLAN.md`; its "Done when" line is the acceptance test.
+- One PR per milestone; CI must be green before merge.
+- Every reader produces `gripstream.schema.Episode`; nothing downstream reads source formats.
+- Heavy dependencies (h5py, pyarrow, av, zstandard, torch) are optional extras and imported lazily
+  inside the module that needs them, so `import gripstream` stays light.
+- Tests use `gripstream.testing.make_episode` instead of downloaded data. Tests that need network
+  or large public datasets are marked `@pytest.mark.slow` and skipped by default.
+- Any change to the on-disk format updates `docs/FORMAT.md` and bumps the format version.
+- Low-dim streams must round-trip bit-exact; camera streams are checked by PSNR.
+- Never use the em dash character in code, comments or docs.
