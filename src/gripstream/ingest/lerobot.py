@@ -243,7 +243,7 @@ class LeRobotReader(Reader):
                 path, start, end = ep.videos[key]
                 if end is None:  # v2: one file per episode
                     end = start + n / self.fps
-                frames, _ = decode_time_range(path, start, end)
+                frames, _ = decode_time_range(path, start, end, expected=n)
                 return frames
 
             with ThreadPoolExecutor(len(videos)) as pool:
