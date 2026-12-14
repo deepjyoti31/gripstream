@@ -125,6 +125,19 @@ class LeRobotReader(Reader):
     def num_episodes(self) -> int:
         return len(self._episodes)
 
+    def dim_names(self, feature: str) -> list[str] | None:
+        """Per-dimension names of a low-dim feature from info.json, if it lists them."""
+        feat = self.features.get(feature, {})
+        if feat.get("dtype") in ("video", "image"):
+            return None
+        names = feat.get("names")
+        if isinstance(names, dict) and len(names) == 1:  # v2 style: {"motors": [...]}
+            names = next(iter(names.values()))
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            shape = feat.get("shape") or [len(names)]
+            return list(names) if len(names) == int(np.prod(shape)) else None
+        return None
+
     # -- indexing ----------------------------------------------------------------------------
 
     def _index_v2(self) -> list[_EpisodeInfo]:
@@ -260,7 +273,11 @@ class LeRobotReader(Reader):
             index=ep.index,
             streams=streams,
             task=task,
-            metadata={"lerobot_version": self.version, "tasks": ep.tasks},
+            metadata={
+                "lerobot_version": self.version,
+                "tasks": ep.tasks,
+                "names": {n: self.dim_names(n) for n in streams if self.dim_names(n)},
+            },
         )
 
 

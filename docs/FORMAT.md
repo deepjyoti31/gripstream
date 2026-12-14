@@ -20,6 +20,10 @@ dataset/
 A shard holds whole episodes. The writer closes a shard once it passes `shard_bytes`
 (default 256 MB), so episodes never span shards.
 
+`manifest.json` stream entries carry an optional `"names"` list with one name per column when
+the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
+absent; the quality checks use it to find gripper columns and label flags.
+
 ## Shard file
 
 All integers little-endian.
@@ -87,10 +91,39 @@ repeat the source `index` so the file reads on its own.
 Episodes with nothing set are left out. Writes go to a temp file and `os.replace`, so a crash
 never leaves half a file. Episode times are the stream timestamps (seconds from episode start).
 
-`quality.json` is the report of the automatic quality checks (`"format": "gsx-quality"`). The
-dashboard reads, per episode, `status` ("pass", "warn" or "fail"), `score`, and `flags`, each
-with `check`, `severity`, `message`, and optional `t_start`, `t_end` (seconds) and `stream`;
-it ignores any other fields.
+`quality.json` is the report of the automatic quality checks (spec below). The dashboard
+reads, per episode, `status`, `score` and `flags` (`check`, `severity`, `message`, `t_start`,
+`t_end`, `stream`), plus each check's `description`; it ignores any other fields.
+
+### quality.json (report version 1)
+
+Written by `gripstream check` and `pack --check`; read by the review dashboard. Separate from
+the shard format: changing it bumps the report's own `"version"`, not `FORMAT_VERSION`. It is
+written to a temporary file and renamed, so readers never see a partial file.
+
+```
+{"format": "gsx-quality", "version": 1,
+ "created": iso8601, "gripstream_version": str, "dataset": str, "source": str | null,
+ "profile": "conservative" | "standard" | "strict", "video_checked": bool,
+ "checks":  {"<check>": {"severity": "info" | "warn" | "fail", "description": str}},
+ "config":  {every threshold used, plus "gripper" and "limits"},
+ "summary": {"episodes": int, "pass": int, "warn": int, "fail": int,
+             "flag_counts": {"<check>": int}},
+ "episodes": {
+   "<position in manifest episodes, as a string>": {
+     "index": int, "length": int, "duration_s": float, "task": str | null,
+     "status": "pass" | "warn" | "fail",        (worst flag severity; info does not count)
+     "score": float,                            (1.0 clean; -0.5 per failing check, -0.15 per warning)
+     "flags": [{"check": str, "severity": "info" | "warn" | "fail", "message": str,
+                "stream": str | null,
+                "start": int | null, "end": int | null,   (sample indices of stream, end exclusive)
+                "t_start": float | null, "t_end": float | null,  (seconds from episode start)
+                "value": float | null}],
+     "metrics": {"<name>": float}}}}            (idle_frac, camera_lag_s.<cam>, max_step_frac.<stream>, ...)
+```
+
+The checks and their meaning are listed in the README. Flags are advisory; nothing in the
+dataset changes when they are written.
 
 ## Version history
 

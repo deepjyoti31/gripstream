@@ -84,6 +84,7 @@ class DatasetWriter:
         self._episodes: list[dict[str, Any]] = []
         self._stats = StatsAccumulator()
         self._spec: DatasetSpec | None = None
+        self._names: dict[str, list[str]] = {}
         self.source_format: str | None = None
         self._pool: ThreadPoolExecutor | None = None
 
@@ -117,6 +118,9 @@ class DatasetWriter:
     def add(self, episode: Episode) -> None:
         if self._spec is None:
             self._spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
+            names = episode.metadata.get("names")
+            if isinstance(names, dict):
+                self._names = {str(k): [str(x) for x in v] for k, v in names.items()}
         shard = self._open_shard()
         if self._pool is None:
             self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
@@ -199,6 +203,7 @@ class DatasetWriter:
                     "shape": list(sp.shape),
                     "dtype": sp.dtype,
                     "rate_hz": sp.rate_hz,
+                    **({"names": self._names[n]} if n in self._names else {}),
                 }
                 for n, sp in (spec.streams.items() if spec else [])
             },

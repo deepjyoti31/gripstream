@@ -23,8 +23,7 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: more formats (ROS bag, MCAP, Zarr, RLDS, video folders) and export; rule-based quality
-checks; VLM auto-labelling; multi-dataset mixing, multi-node and S3 streaming.
+Later: more formats (ROS bag, MCAP, Zarr, RLDS, video folders) and export; VLM auto-labelling; multi-dataset mixing, multi-node and S3 streaming.
 
 ## Pipeline
 
@@ -65,6 +64,11 @@ norm stats -> Dataloader -> Training loop. The CLI drives every step. Format spe
    the browser lands in `annotations.json` and filters a `GsxTorchDataset`. (done: four
    cameras of `lerobot/aloha_static_coffee` stay within one frame (20 ms at 50 Hz) of the
    cursor while playing)
+9. **M8 Quality checks.** Rule-based per-episode checks (frames, timestamps, camera sync,
+   motion, spikes, sensors, gripper) with three profiles, `gripstream check`, `pack --check`
+   and a `quality.json` sidecar for the review dashboard. Done when: clean public datasets
+   raise few flags and faults injected into real episodes are caught. (done:
+   `benchmarks/quality_fault_injection.py`, results in README)
 
 ## Risks
 

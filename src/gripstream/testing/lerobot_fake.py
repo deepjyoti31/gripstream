@@ -34,9 +34,12 @@ def write_fake_lerobot(
         )
         for i in range(num_episodes)
     ]
+    joints = ["joint_0", "joint_1", "joint_2", "gripper"]
+    # v3 lists names directly; v2 datasets usually wrap them as {"motors": [...]}
+    names: object = joints if version.startswith("v3") else {"motors": joints}
     features = {
-        "observation.state": {"dtype": "float32", "shape": [4], "names": None},
-        "action": {"dtype": "float32", "shape": [4], "names": None},
+        "observation.state": {"dtype": "float32", "shape": [4], "names": names},
+        "action": {"dtype": "float32", "shape": [4], "names": names},
         cam: {"dtype": "video", "shape": [h, w, 3], "names": ["height", "width", "channel"]},
         "timestamp": {"dtype": "float32", "shape": [1], "names": None},
         "frame_index": {"dtype": "int64", "shape": [1], "names": None},

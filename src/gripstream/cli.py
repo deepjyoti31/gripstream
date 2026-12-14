@@ -9,6 +9,7 @@ from typing import Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TimeElapsedColumn
 from rich.table import Table
 
@@ -100,6 +101,10 @@ def pack(
     codec: str = typer.Option("h264", help="Camera codec: h264, av1 or ffv1 (lossless)."),
     crf: int = typer.Option(23, help="Video quality, lower is better (h264/av1)."),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
+    check: bool = typer.Option(
+        False, "--check", help="Also run quality checks and write quality.json."
+    ),
+    check_profile: str = typer.Option("standard", help="Quality profile used with --check."),
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats."""
     from gripstream.format import PackOptions
@@ -111,12 +116,19 @@ def pack(
     t0 = time.perf_counter()
     writer = DatasetWriter(out, PackOptions(profile=profile, codec=codec, crf=crf), reader.name)
     writer.source_format = reader.format_name
+    collector = None
+    if check:
+        from gripstream.quality import QualityCollector, QualityConfig
+
+        collector = QualityCollector(QualityConfig.for_profile(check_profile))
     with _progress() as prog:
         task = prog.add_task("packing", total=n)
         for i in range(n):
             ep = reader.read_episode(i)
             source_bytes += sum(s.data.nbytes for s in ep.streams.values())
             writer.add(ep)
+            if collector is not None:
+                collector.add(ep)
             prog.advance(task)
     manifest = writer.close()
     packed = manifest["total_bytes"]
@@ -126,6 +138,122 @@ def pack(
         f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded -> "
         f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), {len(manifest['shards'])} shard(s)"
     )
+    if collector is not None:
+        from gripstream.quality import write_report
+
+        report = collector.report(reader.name, source)
+        write_report(report, out)
+        _print_quality(report, out / "quality.json", top=5)
+
+
+def _print_quality(report: dict[str, Any], path: Path | None, top: int) -> None:
+    s = report["summary"]
+    console.print(
+        f"quality ({report['profile']}): {s['episodes']} episodes, "
+        f"[green]{s['pass']} pass[/green], [yellow]{s['warn']} warn[/yellow], "
+        f"[red]{s['fail']} fail[/red]" + (f"; written to {path}" if path else "")
+    )
+    if s["flag_counts"]:
+        table = Table(title="flags by check")
+        for col in ("check", "severity", "episodes", "flags"):
+            table.add_column(col)
+        for check, count in sorted(s["flag_counts"].items(), key=lambda kv: -kv[1]):
+            eps = sum(
+                any(f["check"] == check for f in e["flags"]) for e in report["episodes"].values()
+            )
+            table.add_row(check, report["checks"][check]["severity"], str(eps), str(count))
+        console.print(table)
+    worst = sorted(report["episodes"].items(), key=lambda kv: kv[1]["score"])
+    worst = [(k, e) for k, e in worst if e["flags"]][:top]
+    if worst:
+        table = Table(title=f"lowest scoring episodes (top {len(worst)})")
+        for col in ("pos", "episode", "status", "score", "first flags"):
+            table.add_column(col)
+        for k, e in worst:
+            msgs = escape("; ".join(f"{f['check']}: {f['message']}" for f in e["flags"][:2]))
+            colour = {"fail": "red", "warn": "yellow"}.get(e["status"], "green")
+            table.add_row(
+                k, str(e["index"]), f"[{colour}]{e['status']}[/{colour}]", f"{e['score']:.2f}", msgs
+            )
+        console.print(table)
+
+
+@app.command()
+def check(
+    source: str = typer.Argument(
+        ..., help="Packed dataset folder, or any source that `pack` accepts."
+    ),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Report path. Default: quality.json inside a packed dataset; none for sources.",
+    ),
+    profile: str = typer.Option("standard", help="conservative, standard or strict."),
+    config: Path | None = typer.Option(
+        None, help="JSON file with threshold overrides, gripper dims and joint limits."
+    ),
+    gripper: list[str] = typer.Option(
+        [], help="Gripper column as STREAM:DIM (repeatable). Default: columns named *gripper*."
+    ),
+    video: bool = typer.Option(True, help="Decode cameras for frame checks (--no-video skips)."),
+    max_episodes: int | None = typer.Option(None, help="Only check the first N episodes."),
+    top: int = typer.Option(10, help="How many of the lowest scoring episodes to list."),
+    fail_on: str = typer.Option(
+        "never", help="Exit with code 1 if any episode is at this status: fail, warn or never."
+    ),
+    fmt: str = FormatOpt,
+    layout: str = LayoutOpt,
+    mapping: Path | None = MappingOpt,
+    fps: float | None = FpsOpt,
+) -> None:
+    """Run rule-based quality checks on every episode and write flags to quality.json."""
+    from gripstream.quality import (
+        QualityConfig,
+        build_report,
+        check_dataset,
+        is_packed,
+        write_report,
+    )
+
+    cfg = (
+        QualityConfig.from_json(config, profile if profile != "standard" else None)
+        if config
+        else QualityConfig.for_profile(profile)
+    )
+    if gripper:
+        cfg.gripper = list(gripper)
+    packed = is_packed(source)
+    if packed:
+        from gripstream.format import GsxDataset
+
+        ds: Any = GsxDataset(source, cache_bytes=0)
+        name = str(ds.manifest.get("name", Path(source).name))
+        if out is None:
+            out = Path(source) / "quality.json"
+    else:
+        ds = _open(source, fmt, layout, mapping, fps)
+        name = ds.name
+    n = ds.num_episodes if max_episodes is None else min(max_episodes, ds.num_episodes)
+    t0 = time.perf_counter()
+    with _progress() as prog:
+        task = prog.add_task("checking", total=n)
+        results = check_dataset(
+            ds,
+            cfg,
+            video=video,
+            max_episodes=n,
+            progress=lambda done: prog.update(task, completed=done),
+        )
+    report = build_report(results, cfg, name, str(source), video=video)
+    path = write_report(report, out) if out is not None else None
+    _print_quality(report, path, top)
+    console.print(f"checked {n} episodes in {time.perf_counter() - t0:.1f} s")
+    if fail_on not in ("never", "warn", "fail"):
+        raise typer.BadParameter("--fail-on must be fail, warn or never")
+    s = report["summary"]
+    if (fail_on == "fail" and s["fail"]) or (fail_on == "warn" and (s["fail"] or s["warn"])):
+        raise typer.Exit(code=1)
 
 
 @app.command()
