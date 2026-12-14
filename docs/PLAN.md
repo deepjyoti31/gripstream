@@ -17,7 +17,8 @@ In the MVP:
 - Stats: per-column mean, std, min, max and 1st/99th percentiles written at pack time.
 - Dataloader: PyTorch dataset with `delta_timestamps`, action chunks with padding masks, parallel
   decode workers, prefetch and global shuffle.
-- CLI: `ingest`, `pack`, `info`, `stats`, `verify`, `bench`.
+- CLI: `inspect`, `pack`, `info`, `stats`, `verify`, `bench` (`pack` reads the source directly,
+  so there is no separate on-disk ingest step).
 - Benchmark script comparing size and loader throughput against the LeRobot loader.
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes).
@@ -36,17 +37,19 @@ norm stats -> Dataloader -> Training loop. The CLI drives every step. Format spe
    CLAUDE.md. Done when: `uv run pytest` and `gripstream --help` pass in CI. (done)
 2. **M1 Core schema and HDF5 reader.** `Episode`, `Stream`, `DatasetSpec`; ALOHA and robomimic
    layouts plus a YAML mapping; rate detection. Done when: a robomimic sample and the synthetic set
-   load with correct shapes and timestamps.
+   load with correct shapes and timestamps. (done)
 3. **M2 LeRobot reader.** v2 and v3, local folder or Hub cache, task strings. Done when:
-   `lerobot/pusht` and one ALOHA sim dataset ingest with frame counts matching the source.
+   `lerobot/pusht` and one ALOHA sim dataset ingest with frame counts matching the source. (code done and tested on synthetic v2.1
+   and v3.0 datasets; real Hub datasets still to check)
 4. **M3 Shard format v0.** Writer and reader, PyAV encoding, keyframe-aligned chunks, manifest,
    norm stats. Done when: low-dim round-trip is bit-exact, video PSNR above a set floor, size
-   reported against source.
+   reported against source. (done)
 5. **M4 Dataloader.** Map-style dataset, `delta_timestamps`, `chunk_len`, padding masks, workers,
    prefetch, decoded-frame cache, cross-shard shuffle. Done when: training loop runs on packed
-   `pusht` and samples match the LeRobot loader for the same indices.
+   `pusht` and samples match the LeRobot loader for the same indices. (done on synthetic data;
+   the side-by-side check against LeRobot moves to M6)
 6. **M5 CLI.** Typer commands with progress output. Done when: one command goes from a LeRobot
-   repo id to a packed dataset and prints a size report.
+   repo id to a packed dataset and prints a size report. (done)
 7. **M6 Benchmark and v0.1.** Samples per second, GPU wait p95, disk size vs LeRobot on two public
    datasets; results in README. Done when: numbers reproduce from one script.
 

@@ -1,3 +1,9 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
 from typer.testing import CliRunner
 
 from gripstream import __version__
@@ -15,5 +21,51 @@ def test_version() -> None:
 def test_help_lists_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ["ingest", "pack", "info", "stats", "verify", "bench"]:
+    for cmd in ["inspect", "pack", "info", "stats", "verify", "bench"]:
         assert cmd in result.stdout
+
+
+def test_end_to_end_lerobot(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    pytest.importorskip("av")
+    from gripstream.testing.lerobot_fake import write_fake_lerobot
+
+    src = write_fake_lerobot(tmp_path / "src", version="v3.0", num_episodes=3)
+    out = tmp_path / "packed"
+
+    r = runner.invoke(app, ["inspect", str(src)])
+    assert r.exit_code == 0, r.output
+    assert "observation.images.top" in r.output
+
+    r = runner.invoke(app, ["pack", str(src), "-o", str(out), "--profile", "random_access"])
+    assert r.exit_code == 0, r.output
+    assert "packed 3 episodes" in r.output
+    assert json.loads((out / "manifest.json").read_text())["source_format"] == "lerobot"
+
+    for cmd in ("info", "stats", "verify"):
+        r = runner.invoke(app, [cmd, str(out)])
+        assert r.exit_code == 0, r.output
+
+    r = runner.invoke(
+        app, ["bench", str(out), "--batch-size", "4", "--num-workers", "0", "--batches", "5"]
+    )
+    assert r.exit_code == 0, r.output
+    assert "samples/s" in r.output
+
+
+def test_pack_hdf5(aloha_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path / "aloha_packed"
+    r = runner.invoke(app, ["pack", str(aloha_dir), "-o", str(out), "--max-episodes", "2"])
+    assert r.exit_code == 0, r.output
+    assert json.loads((out / "manifest.json").read_text())["num_episodes"] == 2
+
+
+def test_verify_detects_corruption(aloha_dir: Path, tmp_path: Path) -> None:
+    out = tmp_path / "p"
+    assert runner.invoke(app, ["pack", str(aloha_dir), "-o", str(out)]).exit_code == 0
+    shard = next((out / "shards").glob("*.gsx"))
+    data = bytearray(shard.read_bytes())
+    data[20:400] = b"\x00" * 380
+    shard.write_bytes(bytes(data))
+    r = runner.invoke(app, ["verify", str(out)])
+    assert r.exit_code == 1

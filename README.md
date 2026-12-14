@@ -5,7 +5,8 @@ packs them into compact sharded `.gsx` files (video codec for cameras, zstd for 
 action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
 own machines.
 
-Status: early scaffold (milestone M0). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+Status: pre-release. Milestones M0 to M5 are done (readers, shard format, dataloader, CLI);
+M6 (benchmarks against LeRobot on real datasets) is next. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Quick start (development)
 

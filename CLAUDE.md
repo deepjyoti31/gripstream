@@ -22,3 +22,11 @@ the shard format spec is `docs/FORMAT.md`.
 - Any change to the on-disk format updates `docs/FORMAT.md` and bumps the format version.
 - Low-dim streams must round-trip bit-exact; camera streams are checked by PSNR.
 - Never use the em dash character in code, comments or docs.
+- DataLoader workers use the "spawn" start method: FFmpeg decoder threads in the parent deadlock
+  forked workers. Do not switch the default to "fork".
+
+## Layout
+- `ingest/`: readers (`hdf5.py`, `lerobot.py`), `open_dataset()` picks one
+- `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout
+- `loader/`: `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+- `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

@@ -2,26 +2,52 @@
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
+from rich.progress import BarColumn, MofNCompleteColumn, Progress, TimeElapsedColumn
+from rich.table import Table
 
 from gripstream import __version__
 
 app = typer.Typer(
     name="gripstream",
-    help="On-prem data toolkit for robot learning: ingest, pack into shards, stream into training.",
+    help="On-prem data toolkit for robot learning: inspect, pack into shards, stream to training.",
     no_args_is_help=True,
 )
 console = Console()
 
 
-def _not_yet(milestone: str) -> None:
-    console.print(
-        f"[yellow]Not implemented yet[/yellow] (planned in {milestone}, see docs/PLAN.md)."
+def _open(source: str, fmt: str, layout: str, mapping: Path | None, fps: float | None) -> Any:
+    from gripstream.ingest import open_dataset
+
+    kwargs: dict[str, Any] = {}
+    if fps is not None:
+        kwargs["fps"] = fps
+    if fmt in ("auto", "hdf5") and (mapping is not None or layout != "auto"):
+        from gripstream.ingest.hdf5 import HDF5Mapping
+
+        fmt = "hdf5"
+        kwargs["layout"] = layout
+        if mapping is not None:
+            kwargs["mapping"] = HDF5Mapping.from_json(mapping)
+    if fmt == "lerobot":
+        kwargs.pop("fps", None)
+    return open_dataset(source, fmt, **kwargs)
+
+
+def _progress() -> Progress:
+    return Progress(
+        "[progress.description]{task.description}",
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console,
     )
-    raise typer.Exit(code=2)
 
 
 @app.command()
@@ -30,50 +56,188 @@ def version() -> None:
     console.print(__version__)
 
 
+SourceArg = typer.Argument(
+    ..., help="HDF5 file or folder, LeRobot folder, or Hugging Face repo id."
+)
+FormatOpt = typer.Option("auto", "--format", "-f", help="auto, lerobot or hdf5.")
+LayoutOpt = typer.Option("auto", help="HDF5 layout: auto, aloha, robomimic or mapping.")
+MappingOpt = typer.Option(None, help="JSON mapping file for custom HDF5 layouts.")
+FpsOpt = typer.Option(None, help="Override the sample rate when the source has no timestamps.")
+
+
 @app.command()
-def ingest(
-    source: str = typer.Argument(
-        ..., help="Path to an HDF5 file/folder or a LeRobot dataset path or repo id."
-    ),
-    out: Path = typer.Option(..., "--out", "-o", help="Output folder for normalised episodes."),
-    fmt: str = typer.Option("auto", "--format", "-f", help="auto, lerobot or hdf5."),
+def inspect(
+    source: str = SourceArg,
+    fmt: str = FormatOpt,
+    layout: str = LayoutOpt,
+    mapping: Path | None = MappingOpt,
+    fps: float | None = FpsOpt,
 ) -> None:
-    """Read a raw dataset into the common episode schema."""
-    _not_yet("M1/M2")
+    """Show what a source dataset contains (reads the first episode)."""
+    reader = _open(source, fmt, layout, mapping, fps)
+    spec = reader.spec()
+    ep = reader.read_episode(0)
+    table = Table(title=f"{spec.name}: {spec.num_episodes} episodes ({reader.format_name})")
+    for col in ("stream", "kind", "shape", "dtype", "rate Hz"):
+        table.add_column(col)
+    for name, s in spec.streams.items():
+        table.add_row(name, s.kind.value, str(s.shape), s.dtype, f"{s.rate_hz:.1f}")
+    console.print(table)
+    console.print(f"episode 0: {ep.duration_s:.2f} s, task: {ep.task!r}")
 
 
 @app.command()
 def pack(
-    source: Path = typer.Argument(..., help="Ingested dataset folder."),
-    out: Path = typer.Option(..., "--out", "-o", help="Output folder for .gsx shards."),
-    profile: str = typer.Option("compact", help="compact or random_access."),
+    source: str = SourceArg,
+    out: Path = typer.Option(..., "--out", "-o", help="Output folder for the packed dataset."),
+    fmt: str = FormatOpt,
+    layout: str = LayoutOpt,
+    mapping: Path | None = MappingOpt,
+    fps: float | None = FpsOpt,
+    profile: str = typer.Option(
+        "compact", help="compact (smallest) or random_access (faster seeks)."
+    ),
+    codec: str = typer.Option("h264", help="Camera codec: h264, av1 or ffv1 (lossless)."),
+    crf: int = typer.Option(23, help="Video quality, lower is better (h264/av1)."),
+    max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
 ) -> None:
-    """Compress episodes into .gsx shards plus manifest and norm stats."""
-    _not_yet("M3")
+    """Read a source dataset and write .gsx shards, manifest and norm stats."""
+    from gripstream.format import PackOptions
+    from gripstream.format.writer import DatasetWriter, human_bytes
+
+    reader = _open(source, fmt, layout, mapping, fps)
+    n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
+    source_bytes = 0
+    t0 = time.perf_counter()
+    writer = DatasetWriter(out, PackOptions(profile=profile, codec=codec, crf=crf), reader.name)
+    writer.source_format = reader.format_name
+    with _progress() as prog:
+        task = prog.add_task("packing", total=n)
+        for i in range(n):
+            ep = reader.read_episode(i)
+            source_bytes += sum(s.data.nbytes for s in ep.streams.values())
+            writer.add(ep)
+            prog.advance(task)
+    manifest = writer.close()
+    packed = manifest["total_bytes"]
+    ratio = source_bytes / packed if packed else 0.0
+    console.print(
+        f"[green]packed[/green] {n} episodes, {manifest['num_frames']} frames in "
+        f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded -> "
+        f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), {len(manifest['shards'])} shard(s)"
+    )
 
 
 @app.command()
 def info(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
     """Show episodes, streams, rates and sizes of a packed dataset."""
-    _not_yet("M5")
+    from gripstream.format.writer import human_bytes
+
+    m = json.loads((path / "manifest.json").read_text())
+    table = Table(title=f"{m['name']}: {m['num_episodes']} episodes, {m['num_frames']} frames")
+    for col in ("stream", "kind", "shape", "dtype", "rate Hz"):
+        table.add_column(col)
+    for name, s in m["streams"].items():
+        table.add_row(name, s["kind"], str(tuple(s["shape"])), s["dtype"], f"{s['rate_hz']:.1f}")
+    console.print(table)
+    p = m["pack"]
+    console.print(
+        f"size {human_bytes(m['total_bytes'])} in {len(m['shards'])} shard(s); "
+        f"profile {p['profile']}, codec {p['codec']}, crf {p['crf']}; source {m['source_format']}"
+    )
+    if m.get("tasks"):
+        console.print(f"tasks ({len(m['tasks'])}): " + "; ".join(m["tasks"][:5]))
 
 
 @app.command()
 def stats(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
-    """Print or recompute normalisation stats."""
-    _not_yet("M5")
+    """Print normalisation stats (mean, std, p01, p99 per column)."""
+    data = json.loads((path / "norm_stats.json").read_text())
+    for name, s in data.items():
+        table = Table(title=f"{name} ({s['count']} samples)")
+        for col in ("dim", "mean", "std", "min", "p01", "p99", "max"):
+            table.add_column(col, justify="right")
+        for d in range(len(s["mean"])):
+            table.add_row(
+                str(d), *(f"{s[k][d]:.4g}" for k in ("mean", "std", "min", "p01", "p99", "max"))
+            )
+        console.print(table)
 
 
 @app.command()
 def verify(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
-    """Check shard integrity and that every episode decodes."""
-    _not_yet("M5")
+    """Decode every stream of every episode and check lengths and timestamps."""
+    import numpy as np
+
+    from gripstream.format import GsxDataset
+
+    ds = GsxDataset(path, cache_bytes=0)
+    problems: list[str] = []
+    with _progress() as prog:
+        task = prog.add_task("verifying", total=ds.num_episodes)
+        for e in range(ds.num_episodes):
+            try:
+                ep = ds.episode(e)
+                for name, s in ep.streams.items():
+                    if s.data.shape[0] != s.timestamps.shape[0]:
+                        problems.append(f"episode {e} {name}: length mismatch")
+                    if s.data.dtype.kind == "f" and not np.isfinite(s.data).all():
+                        problems.append(f"episode {e} {name}: NaN or inf values")
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"episode {e}: {exc}")
+            prog.advance(task)
+    if problems:
+        for p in problems[:50]:
+            console.print(f"[red]x[/red] {p}")
+        console.print(f"[red]{len(problems)} problem(s)[/red]")
+        raise typer.Exit(code=1)
+    console.print(f"[green]ok[/green]: {ds.num_episodes} episodes decode cleanly")
 
 
 @app.command()
-def bench(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
-    """Measure loader throughput on this machine."""
-    _not_yet("M6")
+def bench(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    batch_size: int = typer.Option(64),
+    num_workers: int = typer.Option(4),
+    batches: int = typer.Option(100, help="Batches to time after warm-up."),
+    chunk_len: int | None = typer.Option(16, help="Action chunk length (0 to disable)."),
+    shuffle: str = typer.Option("block", help="block, global or none."),
+) -> None:
+    """Measure loader throughput (samples/s) and batch wait times on this machine."""
+    import numpy as np
+
+    from gripstream.loader import GsxTorchDataset, make_dataloader
+
+    ds = GsxTorchDataset(path, chunk_len=chunk_len or None, image_dtype="uint8")
+    dl = make_dataloader(
+        ds,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        shuffle=None if shuffle == "none" else shuffle,
+    )
+    it = iter(dl)
+    warm = min(5, max(1, batches // 10))
+    for _ in range(warm):
+        next(it)
+    waits = []
+    t0 = time.perf_counter()
+    done = 0
+    for _ in range(batches):
+        t = time.perf_counter()
+        try:
+            next(it)
+        except StopIteration:
+            it = iter(dl)
+            next(it)
+        waits.append(time.perf_counter() - t)
+        done += 1
+    total = time.perf_counter() - t0
+    w = np.asarray(waits) * 1000
+    console.print(
+        f"{done * batch_size / total:.0f} samples/s over {done} batches of {batch_size} "
+        f"({num_workers} workers, {shuffle} shuffle); "
+        f"batch wait p50 {np.percentile(w, 50):.1f} ms, p95 {np.percentile(w, 95):.1f} ms"
+    )
 
 
 if __name__ == "__main__":
