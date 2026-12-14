@@ -1219,7 +1219,6 @@ wheels = [
 
 [[package]]
 name = "gripstream"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1324,32 +1323,45 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", marker = "extra == 'all'", specifier = ">=3.8" },
     { name = "aiohttp", marker = "extra == 'remote'", specifier = ">=3.8" },
+    { name = "av", marker = "extra == 'all'", specifier = ">=12" },
     { name = "av", marker = "extra == 'video'", specifier = ">=12" },
+    { name = "fsspec", marker = "extra == 'all'", specifier = ">=2023.6" },
     { name = "fsspec", marker = "extra == 'remote'", specifier = ">=2023.6" },
-    { name = "gripstream", extras = ["hdf5", "lerobot", "video", "compress", "torch", "zarr", "ros", "rlds", "remote", "label"], marker = "extra == 'all'" },
+    { name = "h5py", marker = "extra == 'all'", specifier = ">=3.9" },
     { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.9" },
+    { name = "huggingface-hub", marker = "extra == 'all'", specifier = ">=0.23" },
     { name = "huggingface-hub", marker = "extra == 'lerobot'", specifier = ">=0.23" },
     { name = "jax", marker = "extra == 'jax'", specifier = ">=0.4.20" },
+    { name = "msgpack", marker = "extra == 'all'", specifier = ">=1.0" },
     { name = "msgpack", marker = "extra == 'compress'", specifier = ">=1.0" },
     { name = "numpy", specifier = ">=1.24" },
+    { name = "pillow", marker = "extra == 'all'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'hdf5'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'label'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'lerobot'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'rlds'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'ros'", specifier = ">=10" },
+    { name = "pyarrow", marker = "extra == 'all'", specifier = ">=15" },
     { name = "pyarrow", marker = "extra == 'lerobot'", specifier = ">=15" },
     { name = "rich", specifier = ">=13" },
+    { name = "rosbags", marker = "extra == 'all'", specifier = ">=0.11" },
     { name = "rosbags", marker = "extra == 'ros'", specifier = ">=0.11" },
+    { name = "torch", marker = "extra == 'all'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'label'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.1" },
+    { name = "torchvision", marker = "extra == 'all'", specifier = ">=0.16" },
     { name = "torchvision", marker = "extra == 'label'", specifier = ">=0.16" },
+    { name = "transformers", marker = "extra == 'all'", specifier = ">=4.57" },
     { name = "transformers", marker = "extra == 'label'", specifier = ">=4.57" },
     { name = "typer", specifier = ">=0.12" },
+    { name = "zarr", marker = "extra == 'all'", specifier = ">=2.16" },
     { name = "zarr", marker = "extra == 'zarr'", specifier = ">=2.16" },
+    { name = "zstandard", marker = "extra == 'all'", specifier = ">=0.22" },
     { name = "zstandard", marker = "extra == 'compress'", specifier = ">=0.22" },
 ]
-provides-extras = ["hdf5", "lerobot", "video", "compress", "torch", "zarr", "ros", "rlds", "label", "jax", "remote", "all"]
+provides-extras = ["all", "compress", "hdf5", "jax", "label", "lerobot", "remote", "rlds", "ros", "torch", "video", "zarr"]
 
 [package.metadata.requires-dev]
 dev = [

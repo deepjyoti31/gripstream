@@ -1,0 +1,46 @@
+# Changelog
+
+All notable changes to gripstream. Versions follow semantic versioning; the shard format has
+its own version (see `docs/FORMAT.md`).
+
+## 0.2.0
+
+Roadmap M9 to M18 (`docs/PLAN.md`). The shard format is still v1: everything new in the
+manifest is optional, and 0.1 datasets read as before (`gripstream hash` adds content hashes
+to them).
+
+### Added
+- Dataset tools: `gripstream subset`, `split` and `merge` (and `gripstream.tools`) copy
+  compressed segments without re-encoding; filters by episode, task, review rating or tag,
+  quality status and length; annotations and quality reports follow their episodes (M9).
+- Versioning: sha256 content hashes per stream and episode, a dataset fingerprint and lineage
+  in the manifest; `gripstream diff`, `log` and `hash`; `verify` checks hashes first and has
+  `--hash-only` (M10).
+- Large datasets: `pack --append`, `pack --resume` after a crash or Ctrl-C (the manifest is
+  checkpointed after every shard), `--workers auto --memory-budget`, `--shard-mb` (M11).
+- NumPy loader (`GsxFrameDataset`, `NumpyLoader`) and a JAX helper; the PyTorch loader now
+  wraps the NumPy sample path (M12).
+- Multi-dataset mixing: `MixtureDataset`, `MixtureSampler` with weights, key mapping,
+  padding with masks and per-dataset normalisation (M13).
+- Remote streaming: open packed datasets from `s3://`, `gs://` and `https://` through fsspec
+  with a sparse on-disk block cache and read-ahead (`remote` extra) (M14).
+- VLM auto-labelling: `gripstream label` writes captions, timed steps and a success guess per
+  episode to a `labels.json` sidecar with a local Hugging Face model (default Qwen3-VL-4B, runs
+  on CPU) or any OpenAI-compatible server; the review dashboard shows them; `gripstream labels`
+  lists or selects them; new `label` extra (M15).
+- Release tooling: version read from `gripstream/__init__.py`, CI builds the wheel and sdist
+  and runs `scripts/smoke_test.py` against the wheel in a clean venv, and a tag-triggered
+  workflow attaches them to a GitHub release (PyPI publishing is opt-in) (M17).
+
+### Changed
+- Video decode writes frames into one preallocated array per camera, halving peak memory
+  while packing (an ALOHA episode with four 480x640 cameras: 8.9 GB to 4.2 GB).
+
+## 0.1.0
+
+First release (M0 to M8): readers for LeRobot v2/v3, HDF5 (ALOHA, robomimic, mappings),
+Zarr, ROS1/ROS2 bags and MCAP, RLDS and video folders; `.gsx` shard format v1 with H.264,
+AV1 or FFV1 cameras and zstd low-dim streams; PyTorch loader with `delta_timestamps`, action
+chunks and block or chunk shuffle; CLI (`inspect`, `pack`, `info`, `stats`, `verify`,
+`bench`, `export`); benchmarks against LeRobot; local review dashboard; rule-based quality
+checks.

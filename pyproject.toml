@@ -1,10 +1,23 @@
 [project]
 name = "gripstream"
-version = "0.1.0"
+dynamic = ["version"]
 description = "On-prem data toolkit for robot learning: ingest, compress into shards, stream into training."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Proprietary" }
+authors = [{ name = "gripstream authors" }]
+keywords = ["robotics", "robot learning", "dataset", "dataloader", "lerobot", "pytorch"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
 dependencies = [
     "numpy>=1.24",
     "typer>=0.12",
@@ -35,8 +48,14 @@ dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "src/gripstream/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/gripstream"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/gripstream", "tests", "docs", "scripts", "README.md", "CHANGELOG.md", "pyproject.toml"]
 
 [tool.ruff]
 line-length = 100
