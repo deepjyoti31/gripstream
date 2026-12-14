@@ -5,7 +5,9 @@ packs them into compact sharded `.gsx` files (video codec for cameras, zstd for 
 action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
 own machines.
 
-Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release. See [docs/PLAN.md](docs/PLAN.md).
+Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
+[docs/PLAN.md](docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
+`uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
 
 ## Install
 

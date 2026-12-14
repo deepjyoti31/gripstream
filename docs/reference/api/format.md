@@ -1,0 +1,13 @@
+# Packing and the .gsx format
+
+Write and read packed datasets. The on-disk layout is in the [shard format spec](../../FORMAT.md).
+
+::: gripstream.format.writer.pack
+
+::: gripstream.format.writer.pack_reader
+
+::: gripstream.format.writer.PackOptions
+
+::: gripstream.format.writer.DatasetWriter
+
+::: gripstream.format.reader.GsxDataset

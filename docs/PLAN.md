@@ -133,7 +133,9 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 19. **M18 Docs site.** MkDocs site with guides (quick start, formats, packing, loaders, review,
     quality, dataset tools, labelling), a CLI reference generated from Typer and an API
     reference from docstrings, built with `--strict` in CI. Done when: the site builds strictly
-    in CI and every CLI command and public class has a page entry.
+    in CI and every CLI command and public class has a page entry. (done: `mkdocs build --strict` in
+    CI; `tests/test_docs.py` fails if a CLI command or public name lacks a page entry) (done: CI `package` job installs
+    the wheel in a clean venv and runs `scripts/smoke_test.py`; `release.yml` on `v*` tags)
 
 ## Risks
 
