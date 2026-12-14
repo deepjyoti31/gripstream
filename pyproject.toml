@@ -20,6 +20,7 @@ torch = ["torch>=2.1"]
 zarr = ["zarr>=2.16"]
 ros = ["rosbags>=0.11", "pillow>=10"]
 rlds = ["pillow>=10"]
+jax = ["jax>=0.4.20"]
 all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds]"]
 
 [project.scripts]

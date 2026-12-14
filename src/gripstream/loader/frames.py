@@ -1,0 +1,182 @@
+"""Framework-free frame dataset over a packed .gsx dataset: samples are dicts of numpy arrays.
+
+`GsxFrameDataset` builds every sample; the PyTorch, NumPy and JAX loaders only change how
+samples are batched and where the arrays end up, so all of them return the same values.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from gripstream.format.reader import GsxDataset
+from gripstream.loader.sampling import FrameIndex, nearest_indices
+from gripstream.schema import StreamKind
+
+_INV_255 = np.float32(255.0)
+
+
+class GsxFrameDataset:
+    """Map-style dataset: one item per frame of the anchor stream, as numpy arrays.
+
+    delta_timestamps: LeRobot-style `{stream: [seconds offsets]}`. Each listed stream returns
+        `len(offsets)` samples stacked on a new first axis, plus `<stream>_is_pad`.
+    chunk_len: shortcut for action chunking: `action` returns the next `chunk_len` samples
+        (`action_is_pad` marks samples past the episode end). Ignored for streams already in
+        `delta_timestamps`.
+    streams: which streams to load (default: all).
+    image_dtype: "float" gives float32 CHW in [0, 1] (LeRobot's convention); "uint8" gives uint8
+        CHW, four times less memory traffic, normalise on the accelerator.
+    image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
+    normalize: subtract mean and divide by std from norm_stats.json for state and action.
+    episodes: restrict to these episode positions (for train/val splits).
+    """
+
+    def __init__(
+        self,
+        root: str | Path,
+        delta_timestamps: dict[str, Sequence[float]] | None = None,
+        chunk_len: int | None = None,
+        streams: Sequence[str] | None = None,
+        image_dtype: str = "float",
+        normalize: bool = False,
+        episodes: Sequence[int] | None = None,
+        anchor: str | None = None,
+        cache_bytes: int = 512 * 1024 * 1024,
+        image_layout: str = "chw",
+    ) -> None:
+        self.ds = GsxDataset(root, cache_bytes=cache_bytes)
+        self.cache_bytes = cache_bytes
+        self.streams = list(streams) if streams is not None else self.ds.stream_names
+        meta = self.ds.manifest["streams"]
+        missing = [s for s in self.streams if s not in meta]
+        if missing:
+            raise KeyError(f"unknown streams {missing}; available: {list(meta)}")
+        self.kinds = {s: StreamKind(meta[s]["kind"]) for s in self.streams}
+        self.delta = {
+            k: np.asarray(v, dtype=np.float64) for k, v in (delta_timestamps or {}).items()
+        }
+        if chunk_len is not None and "action" in self.streams and "action" not in self.delta:
+            self.chunk_len: int | None = int(chunk_len)
+        else:
+            self.chunk_len = None
+        if image_dtype not in ("float", "uint8"):
+            raise ValueError("image_dtype must be 'float' or 'uint8'")
+        if image_layout not in ("chw", "hwc"):
+            raise ValueError("image_layout must be 'chw' or 'hwc'")
+        self.image_dtype = image_dtype
+        self.image_layout = image_layout
+        self.normalize = normalize
+        self.anchor = anchor or next(
+            (s for s in ("action", "observation.state") if s in meta),
+            next(s for s in meta if StreamKind(meta[s]["kind"]) is not StreamKind.CAMERA),
+        )
+        lengths = [e["length"] for e in self.ds.episodes]
+        self.index = FrameIndex(lengths, episodes)
+        rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
+        self.tolerance = 0.5 / max(rates) if rates else 1e-4
+        self._aligned: dict[tuple[int, str], bool] = {}
+        self._norm = {
+            k: (
+                np.asarray(v["mean"], dtype=np.float32),
+                np.maximum(np.asarray(v["std"], dtype=np.float32), 1e-8),
+            )
+            for k, v in self.ds.norm_stats.items()
+        }
+
+    def __len__(self) -> int:
+        return len(self.index)
+
+    @property
+    def norm_stats(self) -> dict[str, Any]:
+        return self.ds.norm_stats
+
+    def video_segment(self) -> tuple[int, int]:
+        """(anchor frames per camera GOP, decoded bytes of one GOP over the loaded cameras)."""
+        m = self.ds.manifest
+        pack = m.get("pack", {})
+        gop_s = pack.get("gop_seconds") or {"compact": 4.0, "random_access": 0.5}.get(
+            pack.get("profile"), 1.0
+        )
+        meta = m["streams"]
+        anchor_rate = float(meta[self.anchor]["rate_hz"]) or 1.0
+        seg_bytes = 0
+        for s in self.streams:
+            if self.kinds[s] is StreamKind.CAMERA:
+                h, w = meta[s]["shape"][:2]
+                frames = max(1, round(gop_s * (float(meta[s]["rate_hz"]) or anchor_rate)))
+                seg_bytes += int(h) * int(w) * 3 // 2 * frames
+        return max(1, round(gop_s * anchor_rate)), seg_bytes
+
+    def convert(self, name: str, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
+        """Turn raw stream samples into model inputs: image layout and dtype, normalisation."""
+        if self.kinds[name] is StreamKind.CAMERA:
+            if self.image_layout == "chw":
+                arr = np.moveaxis(arr, -1, -3)
+            arr = np.ascontiguousarray(arr)
+            return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+        if self.normalize and name in self._norm:
+            mean, std = self._norm[name]
+            arr = ((arr - mean) / std).astype(np.float32)
+        return np.ascontiguousarray(arr)
+
+    def _is_aligned(self, ep: int, name: str, anchor_ts: npt.NDArray[np.float64]) -> bool:
+        """True when a stream shares the anchor's timestamps, so sample j is frame j."""
+        key = (ep, name)
+        hit = self._aligned.get(key)
+        if hit is None:
+            ts = self.ds.timestamps(ep, name)
+            hit = ts.shape == anchor_ts.shape and bool(np.array_equal(ts, anchor_ts))
+            self._aligned[key] = hit
+        return hit
+
+    def __getitem__(self, i: int) -> dict[str, Any]:
+        ep, frame = self.index.locate(int(i))
+        anchor_ts = self.ds.timestamps(ep, self.anchor)
+        t0 = float(anchor_ts[min(frame, anchor_ts.shape[0] - 1)])
+        info = self.ds.episodes[ep]
+        item: dict[str, Any] = {
+            "episode_index": np.int64(info["index"]),
+            "frame_index": np.int64(frame),
+            "timestamp": np.float32(t0),
+            "task": info.get("task") or "",
+        }
+        for name in self.streams:
+            ts = self.ds.timestamps(ep, name)
+            if name in self.delta:
+                idx, pad = nearest_indices(ts, t0 + self.delta[name], self.tolerance)
+                item[name] = self.convert(name, self.ds.read_indices(ep, name, idx))
+                item[f"{name}_is_pad"] = pad
+            else:
+                if self._is_aligned(ep, name, anchor_ts):
+                    j = frame
+                else:
+                    (j,), _ = nearest_indices(ts, np.array([t0]), self.tolerance)
+                    j = int(j)
+                if name == "action" and self.chunk_len is not None:
+                    n = ts.shape[0]
+                    block = self.ds.read(ep, name, j, j + self.chunk_len)
+                    pad = np.arange(j, j + self.chunk_len) >= n
+                    if block.shape[0] < self.chunk_len:  # repeat the last action past the end
+                        fill = np.repeat(block[-1:], self.chunk_len - block.shape[0], axis=0)
+                        block = np.concatenate([block, fill])
+                    item[name] = self.convert(name, block)
+                    item[f"{name}_is_pad"] = pad
+                else:
+                    item[name] = self.convert(name, self.ds.read(ep, name, j, j + 1)[0])
+        return item
+
+
+def collate(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Stack a list of samples into a batch: arrays gain a leading axis, strings become lists."""
+    out: dict[str, Any] = {}
+    for key, first in items[0].items():
+        if isinstance(first, str):
+            out[key] = [it[key] for it in items]
+        else:
+            out[key] = np.stack([np.asarray(it[key]) for it in items])
+    return out

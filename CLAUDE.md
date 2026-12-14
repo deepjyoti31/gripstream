@@ -30,5 +30,6 @@ the shard format spec is `docs/FORMAT.md`.
   `video_folder.py`), `open_dataset()` picks one; see `docs/FORMATS.md`
 - `export/`: writers back to other formats (`lerobot.py`: LeRobot v3.0)
 - `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout
-- `loader/`: `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+- `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
+  `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data
