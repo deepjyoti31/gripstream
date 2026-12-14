@@ -34,5 +34,7 @@ the shard format spec is `docs/FORMAT.md`.
 - `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
   `MixtureDataset` and `MixtureSampler` (`mixture.py`),
   `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+- `integrations/lerobot.py`: `LeRobotAdapter` (features, stats, loader for LeRobot policies);
+  `examples/`: diffusion and ACT-style training scripts
 - `labels/`: `gripstream label` (VLM captions, steps, success guess -> `labels.json`)
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

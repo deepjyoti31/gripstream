@@ -28,6 +28,10 @@ to them).
   episode to a `labels.json` sidecar with a local Hugging Face model (default Qwen3-VL-4B, runs
   on CPU) or any OpenAI-compatible server; the review dashboard shows them; `gripstream labels`
   lists or selects them; new `label` extra (M15).
+- Training examples: a small Diffusion Policy and an ACT-style policy in plain PyTorch
+  (`examples/`), and `gripstream.integrations.lerobot.LeRobotAdapter`, which trains LeRobot's
+  own policies on packed data; on pusht the diffusion example's loss matches the same run fed
+  by LeRobot's loader (`benchmarks/m16_loss_parity.py`) (M16).
 - Release tooling: version read from `gripstream/__init__.py`, CI builds the wheel and sdist
   and runs `scripts/smoke_test.py` against the wheel in a clean venv, and a tag-triggered
   workflow attaches them to a GitHub release (PyPI publishing is opt-in) (M17).

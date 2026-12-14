@@ -125,7 +125,8 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 17. **M16 Training examples.** Runnable examples that train a small diffusion policy and an
     ACT-style policy from packed data, plus an adapter that hands gripstream batches to
     LeRobot policies. Done when: the diffusion example trains on packed pusht on CPU and its
-    loss curve tracks the same run fed by the LeRobot loader.
+    loss curve tracks the same run fed by the LeRobot loader. (done: 1500 CPU steps on pusht,
+    smoothed loss within 1.5% on average of the LeRobot-fed run; see README)
 18. **M17 Packaging and release.** Wheel and sdist build, an install smoke test in a clean
     venv in CI, a tag-triggered release workflow that attaches artifacts to a GitHub release,
     CHANGELOG and version 0.2.0. Publishing to PyPI and the licence stay Deep's call. Done

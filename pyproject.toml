@@ -79,5 +79,5 @@ testpaths = ["tests"]
 "src/gripstream/labels/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*"]
 ignore_missing_imports = true
