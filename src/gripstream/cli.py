@@ -23,20 +23,35 @@ console = Console()
 
 
 def _open(source: str, fmt: str, layout: str, mapping: Path | None, fps: float | None) -> Any:
-    from gripstream.ingest import open_dataset
+    from gripstream.ingest import detect_format, open_dataset
 
     kwargs: dict[str, Any] = {}
-    if fps is not None:
+    if fmt == "auto" and (
+        layout != "auto" or (mapping is not None and Path(source).suffix in (".hdf5", ".h5"))
+    ):
+        fmt = "hdf5"
+    if fmt == "auto":
+        fmt = detect_format(source)
+    if fps is not None and fmt in ("hdf5", "zarr", "rlds", "video"):
         kwargs["fps"] = fps
-    if fmt in ("auto", "hdf5") and (mapping is not None or layout != "auto"):
+    if fmt == "hdf5":
         from gripstream.ingest.hdf5 import HDF5Mapping
 
-        fmt = "hdf5"
         kwargs["layout"] = layout
         if mapping is not None:
             kwargs["mapping"] = HDF5Mapping.from_json(mapping)
-    if fmt == "lerobot":
-        kwargs.pop("fps", None)
+    elif mapping is not None:
+        m = json.loads(mapping.read_text())
+        if fmt == "zarr":
+            kwargs["streams"] = m["streams"]
+        elif fmt == "ros":
+            kwargs["topics"] = m["topics"]
+        else:
+            raise typer.BadParameter(f"--mapping is not used for {fmt} sources")
+        if m.get("task"):
+            kwargs["task"] = m["task"]
+        if fmt == "zarr" and "fps" in m and fps is None:
+            kwargs["fps"] = float(m["fps"])
     return open_dataset(source, fmt, **kwargs)
 
 
@@ -57,11 +72,17 @@ def version() -> None:
 
 
 SourceArg = typer.Argument(
-    ..., help="HDF5 file or folder, LeRobot folder, or Hugging Face repo id."
+    ...,
+    help="HDF5, LeRobot (folder or Hugging Face repo id), Zarr replay buffer, ROS bag/MCAP, "
+    "RLDS (TFDS folder) or a folder of videos.",
 )
-FormatOpt = typer.Option("auto", "--format", "-f", help="auto, lerobot or hdf5.")
+FormatOpt = typer.Option(
+    "auto", "--format", "-f", help="auto, lerobot, hdf5, zarr, ros, rlds or video."
+)
 LayoutOpt = typer.Option("auto", help="HDF5 layout: auto, aloha, robomimic or mapping.")
-MappingOpt = typer.Option(None, help="JSON mapping file for custom HDF5 layouts.")
+MappingOpt = typer.Option(
+    None, help="JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md)."
+)
 FpsOpt = typer.Option(None, help="Override the sample rate when the source has no timestamps.")
 
 
@@ -125,6 +146,58 @@ def pack(
         f"[green]packed[/green] {n} episodes, {manifest['num_frames']} frames in "
         f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded -> "
         f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), {len(manifest['shards'])} shard(s)"
+    )
+
+
+@app.command()
+def export(
+    source: str = SourceArg,
+    out: Path = typer.Option(..., "--out", "-o", help="Output folder."),
+    to: str = typer.Option("lerobot", help="Target format (lerobot: LeRobot v3.0)."),
+    fmt: str = FormatOpt,
+    layout: str = LayoutOpt,
+    mapping: Path | None = MappingOpt,
+    fps: float | None = typer.Option(None, help="Source sample rate override (as for pack)."),
+    out_fps: float | None = typer.Option(None, help="Frame rate of the export (default: source)."),
+    codec: str = typer.Option("h264", help="Video codec for cameras: h264 or av1."),
+    robot_type: str | None = typer.Option(None, help="robot_type written to info.json."),
+    max_episodes: int | None = typer.Option(None, help="Only export the first N episodes."),
+) -> None:
+    """Export a packed .gsx dataset or any readable source to another format."""
+    from itertools import islice
+
+    from gripstream.export import export_lerobot
+
+    if to != "lerobot":
+        raise typer.BadParameter(f"unknown target {to!r}; only 'lerobot' is supported")
+    src_path = Path(source)
+    if (src_path / "manifest.json").exists():
+        from gripstream.format import GsxDataset
+
+        ds = GsxDataset(src_path, cache_bytes=0)
+        n = ds.num_episodes
+        episodes: Any = (ds.episode(i) for i in range(n))
+    else:
+        reader = _open(source, fmt, layout, mapping, fps)
+        n = reader.num_episodes
+        episodes = iter(reader)
+    if max_episodes is not None:
+        n = min(n, max_episodes)
+        episodes = islice(episodes, n)
+    t0 = time.perf_counter()
+    with _progress() as prog:
+        task = prog.add_task("exporting", total=n)
+
+        def tracked() -> Any:
+            for ep in episodes:
+                yield ep
+                prog.advance(task)
+
+        result = export_lerobot(tracked(), out, fps=out_fps, codec=codec, robot_type=robot_type)
+    console.print(
+        f"[green]exported[/green] {result['total_episodes']} episodes, "
+        f"{result['total_frames']} frames at {result['fps']} fps to {out} (LeRobot v3.0) in "
+        f"{time.perf_counter() - t0:.1f} s"
     )
 
 

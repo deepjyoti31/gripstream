@@ -21,7 +21,7 @@ def test_version() -> None:
 def test_help_lists_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ["inspect", "pack", "info", "stats", "verify", "bench"]:
+    for cmd in ["inspect", "pack", "export", "info", "stats", "verify", "bench"]:
         assert cmd in result.stdout
 
 
@@ -51,6 +51,28 @@ def test_end_to_end_lerobot(tmp_path: Path) -> None:
     )
     assert r.exit_code == 0, r.output
     assert "samples/s" in r.output
+
+
+def test_pack_and_export_zarr(tmp_path: Path) -> None:
+    pytest.importorskip("zarr")
+    pytest.importorskip("av")
+    pytest.importorskip("pyarrow")
+    from gripstream.ingest.lerobot import LeRobotReader
+    from gripstream.testing.zarr_fake import write_fake_zarr
+
+    src = write_fake_zarr(tmp_path / "buf.zarr")
+    packed = tmp_path / "packed"
+    r = runner.invoke(app, ["pack", str(src), "-o", str(packed), "--fps", "10"])
+    assert r.exit_code == 0, r.output
+    assert json.loads((packed / "manifest.json").read_text())["source_format"] == "zarr"
+
+    # from the packed dataset, and straight from the source
+    for name, source in (("from_gsx", packed), ("from_src", src)):
+        out = tmp_path / name
+        r = runner.invoke(app, ["export", str(source), "-o", str(out), "--max-episodes", "2"])
+        assert r.exit_code == 0, r.output
+        assert "exported 2 episodes" in r.output
+        assert LeRobotReader(out).num_episodes == 2
 
 
 def test_pack_hdf5(aloha_dir: Path, tmp_path: Path) -> None:
