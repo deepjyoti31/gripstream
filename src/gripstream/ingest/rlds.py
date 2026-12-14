@@ -1,0 +1,349 @@
+"""RLDS reader for TFDS datasets on disk (Open X-Embodiment and friends), without TensorFlow.
+
+A TFDS dataset folder holds `features.json`, `dataset_info.json` and TFRecord shards named
+`<name>-<split>.tfrecord-XXXXX-of-YYYYY`. Each record is one episode serialized as a
+`tf.train.Example` whose keys are flattened feature paths (`steps/observation/image`, ...);
+per-step values are concatenated in step order. This module parses TFRecord framing and the
+`Example` protobuf directly, so it needs neither TensorFlow nor protobuf.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import struct
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from gripstream.ingest.base import Reader
+from gripstream.schema import Episode, Stream, StreamKind
+
+# RLDS step fields that do not become streams: they only mark episode boundaries
+_SKIP_STEP_FIELDS = {"is_first", "is_last"}
+_RENAME = {"reward": "next.reward", "is_terminal": "next.done", "discount": "discount"}
+
+# --------------------------------------------------------------------------------------------
+# TFRecord framing and tf.train.Example decoding
+# --------------------------------------------------------------------------------------------
+
+_U64 = struct.Struct("<Q")
+
+
+def index_tfrecord(path: Path) -> list[tuple[int, int]]:
+    """(offset, length) of every record in a TFRecord file, reading only the headers."""
+    out: list[tuple[int, int]] = []
+    with open(path, "rb") as f:
+        pos = 0
+        while True:
+            head = f.read(12)
+            if not head:
+                break
+            if len(head) < 12:
+                raise ValueError(f"{path}: truncated record header at byte {pos}")
+            (length,) = _U64.unpack_from(head)
+            out.append((pos + 12, length))
+            pos += 12 + length + 4
+            f.seek(pos)
+    return out
+
+
+def _varint(buf: bytes, pos: int) -> tuple[int, int]:
+    result = shift = 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if b < 0x80:
+            return result, pos
+        shift += 7
+
+
+def _fields(buf: bytes) -> list[tuple[int, int, Any]]:
+    """Decode one protobuf message level into (field number, wire type, value) triples."""
+    out: list[tuple[int, int, Any]] = []
+    pos, end = 0, len(buf)
+    while pos < end:
+        key, pos = _varint(buf, pos)
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            val, pos = _varint(buf, pos)
+            out.append((num, wire, val))
+        elif wire == 2:
+            ln, pos = _varint(buf, pos)
+            out.append((num, wire, buf[pos : pos + ln]))
+            pos += ln
+        elif wire == 5:
+            out.append((num, wire, buf[pos : pos + 4]))
+            pos += 4
+        elif wire == 1:
+            out.append((num, wire, buf[pos : pos + 8]))
+            pos += 8
+        else:
+            raise ValueError(f"unsupported protobuf wire type {wire}")
+    return out
+
+
+def _signed64(v: int) -> int:
+    return v - (1 << 64) if v >= 1 << 63 else v
+
+
+def _decode_feature(buf: bytes) -> list[bytes] | npt.NDArray[Any]:
+    for num, _, payload in _fields(buf):
+        items = _fields(payload)
+        if num == 1:  # BytesList
+            return [bytes(v) for _, _, v in items]
+        if num == 2:  # FloatList: packed (wire 2) or not (wire 5)
+            return np.frombuffer(b"".join(v for _, _, v in items), dtype="<f4")
+        if num == 3:  # Int64List: packed varints (wire 2) or repeated varints (wire 0)
+            vals: list[int] = []
+            for _, w, v in items:
+                if w == 0:
+                    vals.append(_signed64(v))
+                else:
+                    p = 0
+                    while p < len(v):
+                        x, p = _varint(v, p)
+                        vals.append(_signed64(x))
+            return np.asarray(vals, dtype=np.int64)
+    return np.zeros(0, dtype=np.float32)
+
+
+def parse_example(buf: bytes) -> dict[str, list[bytes] | npt.NDArray[Any]]:
+    """Decode a serialized `tf.train.Example` into {key: bytes list or numpy array}."""
+    out: dict[str, list[bytes] | npt.NDArray[Any]] = {}
+    for num, _, features in _fields(buf):
+        if num != 1:
+            continue
+        for fnum, _, entry in _fields(features):
+            if fnum != 1:
+                continue
+            key, value = "", b""
+            for enum_, _, v in _fields(entry):
+                if enum_ == 1:
+                    key = bytes(v).decode()
+                elif enum_ == 2:
+                    value = v
+            out[key] = _decode_feature(value)
+    return out
+
+
+# --------------------------------------------------------------------------------------------
+# features.json
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Leaf:
+    path: str  # flattened Example key, e.g. "steps/observation/image"
+    kind: str  # "image", "tensor", "text"
+    shape: tuple[int, ...]
+    dtype: str
+    encoding: str = "none"
+
+
+def _leaves(feature: dict[str, Any], prefix: str = "") -> list[_Leaf]:
+    if "featuresDict" in feature:
+        out: list[_Leaf] = []
+        for k, v in feature["featuresDict"]["features"].items():
+            out.extend(_leaves(v, f"{prefix}/{k}" if prefix else k))
+        return out
+    if "sequence" in feature:
+        return _leaves(feature["sequence"]["feature"], prefix)
+    cls = feature.get("pythonClassName", "").split(".")[-1]
+    if "image" in feature:
+        img = feature["image"]
+        dims = tuple(int(d) for d in img["shape"]["dimensions"])
+        return [_Leaf(prefix, "image", dims, img.get("dtype", "uint8"))]
+    if "text" in feature or cls == "Text":
+        return [_Leaf(prefix, "text", (), "string")]
+    if "tensor" in feature:
+        t = feature["tensor"]
+        dims = tuple(int(d) for d in t.get("shape", {}).get("dimensions", []))
+        return [_Leaf(prefix, "tensor", dims, t["dtype"], t.get("encoding", "none"))]
+    raise ValueError(f"unsupported TFDS feature at {prefix!r}: {cls}")
+
+
+def _stream_name(step_path: str, leaf: _Leaf) -> str | None:
+    parts = step_path.split("/")
+    last = parts[-1]
+    if len(parts) == 1 and last in _SKIP_STEP_FIELDS:
+        return None
+    if len(parts) == 1 and last in _RENAME:
+        return _RENAME[last]
+    if leaf.kind == "image" and parts[0] == "observation":
+        return "observation.images." + ".".join(parts[1:])
+    return ".".join(parts)
+
+
+def _stream_kind(name: str, leaf: _Leaf) -> StreamKind:
+    if leaf.kind == "image":
+        return StreamKind.CAMERA
+    if name == "action" or name.startswith("action."):
+        return StreamKind.ACTION
+    if name.startswith("observation."):
+        return StreamKind.STATE
+    return StreamKind.OTHER
+
+
+def _decode_images(rows: list[bytes]) -> npt.NDArray[np.uint8]:
+    try:
+        from PIL import Image
+    except ImportError as e:  # pragma: no cover
+        raise ImportError("RLDS images need Pillow: pip install 'gripstream[rlds]'") from e
+    frames = [np.asarray(Image.open(io.BytesIO(r)).convert("RGB")) for r in rows]
+    return np.stack(frames) if frames else np.zeros((0, 0, 0, 3), dtype=np.uint8)
+
+
+def _tensor(raw: list[bytes] | npt.NDArray[Any], leaf: _Leaf, n: int) -> npt.NDArray[Any]:
+    dtype = np.dtype("bool" if leaf.dtype == "bool" else leaf.dtype)
+    if isinstance(raw, list):  # encoding "bytes" or "zlib": one raw buffer per step
+        bufs = [zlib.decompress(b) if leaf.encoding == "zlib" else b for b in raw]
+        arr = np.frombuffer(b"".join(bufs), dtype=dtype)
+    else:
+        arr = raw.astype(dtype, copy=False)
+    return arr.reshape((n, *leaf.shape))
+
+
+# --------------------------------------------------------------------------------------------
+# Reader
+# --------------------------------------------------------------------------------------------
+
+
+def find_tfds_dir(path: Path) -> Path | None:
+    """The TFDS version folder at or under `path` (highest version wins), or None."""
+    if (path / "features.json").exists() and (path / "dataset_info.json").exists():
+        return path
+    if path.is_dir():
+        for pattern in ("*/features.json", "*/*/features.json"):  # <name>/<version>/
+            cands = sorted(
+                (p.parent for p in path.glob(pattern) if (p.parent / "dataset_info.json").exists()),
+                key=lambda p: [int(x) if x.isdigit() else x for x in p.name.split(".")],
+            )
+            if cands:
+                return cands[-1]
+    return None
+
+
+@dataclass
+class _RecordRef:
+    file: Path
+    offset: int
+    length: int
+
+
+@dataclass
+class RLDSReader(Reader):
+    """Read an RLDS (TFDS) dataset folder, one `Episode` per TFRecord record.
+
+    RLDS stores no timestamps, so `fps` sets the step rate (look it up in the dataset card;
+    Open X-Embodiment datasets range from 3 to 30 Hz). `split` picks the TFDS split.
+    """
+
+    path: Path
+    split: str = "train"
+    fps: float = 10.0
+    _dir: Path = field(init=False, repr=False)
+    _info: dict[str, Any] = field(init=False, repr=False)
+    _step_leaves: list[tuple[str, _Leaf]] = field(init=False, repr=False)
+    _records: list[_RecordRef] = field(init=False, repr=False)
+
+    format_name = "rlds"
+
+    def __post_init__(self) -> None:
+        self.path = Path(self.path)
+        found = find_tfds_dir(self.path)
+        if found is None:
+            raise FileNotFoundError(f"{self.path}: no features.json and dataset_info.json")
+        self._dir = found
+        self._info = json.loads((found / "dataset_info.json").read_text())
+        features = json.loads((found / "features.json").read_text())
+        leaves = _leaves(features)
+        self._step_leaves = [
+            (lf.path.removeprefix("steps/"), lf) for lf in leaves if lf.path.startswith("steps/")
+        ]
+        if not self._step_leaves:
+            raise ValueError(f"{found}: features.json has no 'steps'; is this an RLDS dataset?")
+        files = sorted(found.glob(f"*-{self.split}.tfrecord*"))
+        if not files:
+            splits = sorted({s["name"] for s in self._info.get("splits", [])})
+            raise FileNotFoundError(
+                f"{found}: no TFRecord files for split {self.split!r}; splits: {splits}"
+            )
+        self._records = [_RecordRef(f, off, ln) for f in files for off, ln in index_tfrecord(f)]
+
+    @property
+    def name(self) -> str:
+        return str(self._info.get("name") or self._dir.parent.name)
+
+    @property
+    def num_episodes(self) -> int:
+        return len(self._records)
+
+    def read_raw(self, index: int) -> dict[str, list[bytes] | npt.NDArray[Any]]:
+        ref = self._records[index]
+        with open(ref.file, "rb") as f:
+            f.seek(ref.offset)
+            buf = f.read(ref.length)
+        return parse_example(buf)
+
+    def read_episode(self, index: int) -> Episode:
+        ex = self.read_raw(index)
+        n = self._num_steps(ex)
+        t = np.arange(n, dtype=np.float64) / self.fps
+        streams: dict[str, Stream] = {}
+        task: str | None = None
+        for step_path, leaf in self._step_leaves:
+            raw = ex.get(leaf.path)
+            if raw is None:
+                continue
+            if leaf.kind == "text":
+                texts = [b.decode("utf-8", "replace") for b in raw if isinstance(b, bytes)]
+                if task is None:
+                    task = next((s for s in texts if s), None)
+                continue
+            name = _stream_name(step_path, leaf)
+            if name is None:
+                continue
+            kind = _stream_kind(name, leaf)
+            if leaf.kind == "image":
+                assert isinstance(raw, list)
+                data: npt.NDArray[Any] = _decode_images(raw)
+            else:
+                data = _tensor(raw, leaf, n)
+                if data.dtype == np.bool_:
+                    data = data.astype(np.uint8)
+                elif data.dtype.kind == "f":
+                    data = data.astype(np.float32, copy=False)
+                if data.ndim == 1:
+                    data = data.reshape(n, 1)
+            if data.shape[0] != n:
+                raise ValueError(f"episode {index}, {name}: {data.shape[0]} steps, expected {n}")
+            streams[name] = Stream(name, kind, data, t.copy())
+        metadata: dict[str, object] = {"source_file": str(self._records[index].file)}
+        for key, raw in ex.items():
+            if key.startswith("episode_metadata/"):
+                short = key.removeprefix("episode_metadata/")
+                if isinstance(raw, list):
+                    metadata[short] = raw[0].decode("utf-8", "replace") if raw else ""
+                elif raw.size == 1:
+                    metadata[short] = raw.item()
+        return Episode(index=index, streams=streams, task=task, metadata=metadata)
+
+    def _num_steps(self, ex: dict[str, list[bytes] | npt.NDArray[Any]]) -> int:
+        for marker in ("steps/is_first", "steps/is_last", "steps/reward"):
+            if marker in ex:
+                return len(ex[marker])
+        for _, leaf in self._step_leaves:
+            raw = ex.get(leaf.path)
+            if raw is None:
+                continue
+            if leaf.kind in ("image", "text") or isinstance(raw, list):
+                return len(raw)
+            per = int(np.prod(leaf.shape)) if leaf.shape else 1
+            return len(raw) // per
+        return 0

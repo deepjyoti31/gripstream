@@ -1,6 +1,6 @@
 # gripstream
 
-On-prem data toolkit for robot learning. gripstream ingests robot datasets (LeRobot, HDF5),
+On-prem data toolkit for robot learning. gripstream ingests robot datasets (LeRobot, HDF5, Zarr, ROS bag and MCAP, RLDS, video folders),
 packs them into compact sharded `.gsx` files (video codec for cameras, zstd for state and
 action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
 own machines.
@@ -24,7 +24,21 @@ gripstream pack lerobot/pusht --out data/pusht_gsx
 gripstream info data/pusht_gsx
 gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle chunk
+gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
 ```
+
+Sources (format detected from the path, or pass `--format`):
+
+| Format | What to point at | Extra |
+|---|---|---|
+| LeRobot v2/v3 | dataset folder or Hub repo id | `lerobot` |
+| HDF5 | ALOHA/robomimic file or folder, or `--mapping` | `hdf5` |
+| Zarr | diffusion-policy replay buffer (`.zarr` folder or `.zarr.zip`) | `zarr` |
+| ROS | ROS1 `.bag`, ROS2 `.mcap`/`.db3`, rosbag2 folder, or a folder of them | `ros` |
+| RLDS | TFDS folder (Open X-Embodiment), no TensorFlow needed | `rlds` |
+| Video | folder of videos, optional `.npz` sidecars | `video` |
+
+Details, topic and key mappings, and real-data checks: [docs/FORMATS.md](docs/FORMATS.md).
 
 ```python
 from gripstream.loader import GsxTorchDataset, make_dataloader

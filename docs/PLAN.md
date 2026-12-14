@@ -23,8 +23,12 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: more formats (ROS bag, MCAP, Zarr, RLDS, video folders) and export; rule-based quality
-checks; VLM auto-labelling; multi-dataset mixing, multi-node and S3 streaming.
+Later: rule-based quality checks; VLM auto-labelling; multi-dataset mixing, multi-node and S3
+streaming.
+
+After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
+MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
+v3.0. Each was checked on real public data; see `FORMATS.md`.
 
 ## Pipeline
 
