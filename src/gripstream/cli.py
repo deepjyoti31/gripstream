@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -116,56 +117,149 @@ def pack(
     layout: str = LayoutOpt,
     mapping: Path | None = MappingOpt,
     fps: float | None = FpsOpt,
-    profile: str = typer.Option(
-        "compact", help="compact (smallest) or random_access (faster seeks)."
+    profile: str | None = typer.Option(
+        None, help="compact (default, smallest) or random_access (faster seeks)."
     ),
-    codec: str = typer.Option("h264", help="Camera codec: h264, av1 or ffv1 (lossless)."),
-    crf: int = typer.Option(23, help="Video quality, lower is better (h264/av1)."),
+    codec: str | None = typer.Option(
+        None, help="Camera codec: h264 (default), av1 or ffv1 (lossless)."
+    ),
+    crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
     check: bool = typer.Option(
         False, "--check", help="Also run quality checks and write quality.json."
     ),
     check_profile: str = typer.Option("standard", help="Quality profile used with --check."),
+    append: bool = typer.Option(
+        False, "--append", help="Add the episodes after those already in --out."
+    ),
+    resume: bool = typer.Option(
+        False, "--resume", help="Continue an interrupted pack of the same source into --out."
+    ),
+    workers: str = typer.Option(
+        "auto", help="Episodes read ahead in parallel, or auto (fits --memory-budget)."
+    ),
+    memory_budget: str | None = typer.Option(
+        None, help="Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM)."
+    ),
+    shard_mb: int = typer.Option(
+        256, "--shard-mb", help="Close a shard (and checkpoint) once it passes this size."
+    ),
 ) -> None:
-    """Read a source dataset and write .gsx shards, manifest and norm stats."""
-    from gripstream.format import PackOptions
-    from gripstream.format.writer import DatasetWriter, human_bytes
+    """Read a source dataset and write .gsx shards, manifest and norm stats.
 
+    Packing is checkpointed after every shard: if it stops, run the same command with
+    --resume to carry on from the last finished shard.
+    """
+    from gripstream.format import PackOptions
+    from gripstream.format.writer import human_bytes, pack_reader, parse_bytes
+
+    if append and resume:
+        raise typer.BadParameter("use --append or --resume, not both")
+    if workers != "auto" and not workers.isdigit():
+        raise typer.BadParameter("--workers takes a number or auto")
+    budget = parse_bytes(memory_budget) if memory_budget else _default_budget()
     reader = _open(source, fmt, layout, mapping, fps)
     n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
     source_bytes = 0
     t0 = time.perf_counter()
-    writer = DatasetWriter(out, PackOptions(profile=profile, codec=codec, crf=crf), reader.name)
-    writer.source_format = reader.format_name
-    writer.source = source
+    given = profile is not None or codec is not None or crf is not None
+    opts = (
+        None  # keep the existing dataset's settings
+        if (append or resume) and not given
+        else PackOptions(
+            profile=profile or "compact",
+            codec=codec or "h264",
+            crf=23 if crf is None else crf,
+            shard_bytes=shard_mb * 1024 * 1024,
+        )
+    )
     collector = None
-    if check:
+    if check and not (append or resume):
         from gripstream.quality import QualityCollector, QualityConfig
 
         collector = QualityCollector(QualityConfig.for_profile(check_profile))
-    with _progress() as prog:
-        task = prog.add_task("packing", total=n)
-        for i in range(n):
-            ep = reader.read_episode(i)
-            source_bytes += sum(s.data.nbytes for s in ep.streams.values())
-            writer.add(ep)
-            if collector is not None:
-                collector.add(ep)
-            prog.advance(task)
-    manifest = writer.close()
-    packed = manifest["total_bytes"]
-    ratio = source_bytes / packed if packed else 0.0
-    console.print(
-        f"[green]packed[/green] {n} episodes, {manifest['num_frames']} frames in "
-        f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded -> "
-        f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), {len(manifest['shards'])} shard(s)"
-    )
-    if collector is not None:
-        from gripstream.quality import write_report
 
-        report = collector.report(reader.name, source)
+    def seen(ep: Any) -> None:
+        nonlocal source_bytes
+        source_bytes += sum(s.data.nbytes for s in ep.streams.values())
+        if collector is not None:
+            collector.add(ep)
+
+    with _progress() as prog:
+        task = prog.add_task("packing", total=None)
+
+        def tick(done: int, total: int) -> None:
+            prog.update(task, completed=done, total=total)
+
+        def plan(ahead: int, ep_bytes: int) -> None:
+            how = f"budget {human_bytes(budget)}" if workers == "auto" else "--workers"
+            prog.console.print(
+                f"reading {ahead} episode(s) ahead ({human_bytes(ep_bytes)} per decoded "
+                f"episode, {how})"
+            )
+
+        try:
+            manifest = pack_reader(
+                reader,
+                out,
+                opts,
+                positions=range(n),
+                read_workers="auto" if workers == "auto" else int(workers),
+                memory_budget=budget,
+                append=append,
+                resume=resume,
+                source=source,
+                progress=tick,
+                on_episode=seen,
+                shard_bytes=shard_mb * 1024 * 1024,
+                on_plan=plan,
+            )
+        except (ValueError, FileNotFoundError) as e:
+            console.print(f"[red]error[/red]: {escape(str(e))}")
+            raise typer.Exit(code=2) from e
+        except KeyboardInterrupt:
+            console.print(
+                f"[yellow]stopped[/yellow]: finished shards are kept; run again with --resume "
+                f"to continue packing into {out}"
+            )
+            raise typer.Exit(code=130) from None
+    packed = manifest["total_bytes"]
+    ratio = source_bytes / packed if packed and source_bytes else 0.0
+    added = f"{manifest['num_episodes']} episodes"
+    if source_bytes == 0:
+        console.print(f"[green]nothing to do[/green]: {out} already holds {added}")
+    else:
+        console.print(
+            f"[green]packed[/green] {added}, {manifest['num_frames']} frames in "
+            f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded this run, "
+            f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), "
+            f"{len(manifest['shards'])} shard(s)"
+        )
+    if check:
+        from gripstream.quality import QualityConfig, build_report, check_dataset, write_report
+
+        if collector is not None:
+            report = collector.report(reader.name, source)
+        else:  # appended or resumed: check the whole packed dataset
+            cfg = QualityConfig.for_profile(check_profile)
+            report = build_report(check_dataset(out, cfg), cfg, manifest["name"], source)
         write_report(report, out)
         _print_quality(report, out / "quality.json", top=5)
+    elif (append or resume) and (out / "quality.json").exists():
+        console.print(
+            "[yellow]note[/yellow]: quality.json does not cover the new episodes; run "
+            f"`gripstream check {out}`"
+        )
+
+
+def _default_budget() -> int:
+    """60% of physical memory, or 8 GB if it cannot be read."""
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        size = os.sysconf("SC_PAGE_SIZE")
+        return int(pages * size * 0.6)
+    except (ValueError, OSError, AttributeError):
+        return 8 * 1024**3
 
 
 def _print_quality(report: dict[str, Any], path: Path | None, top: int) -> None:
