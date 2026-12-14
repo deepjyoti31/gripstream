@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-hdf5 = ["h5py>=3.9"]
+hdf5 = ["h5py>=3.9", "pillow>=10"]
 lerobot = ["pyarrow>=15"]
 video = ["av>=12"]
 compress = ["zstandard>=0.22", "msgpack>=1.0"]
@@ -50,3 +50,7 @@ testpaths = ["tests"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults
+
+[[tool.mypy.overrides]]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*"]
+ignore_missing_imports = true

@@ -1,0 +1,290 @@
+"""HDF5 readers: ALOHA (one file per episode), robomimic (one file, demos as groups) and a
+generic mapping for custom layouts."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from gripstream.ingest.base import Reader
+from gripstream.schema import Episode, Stream, StreamKind
+
+
+def _h5py() -> Any:
+    try:
+        import h5py
+    except ImportError as e:  # pragma: no cover
+        raise ImportError("HDF5 support needs h5py: pip install 'gripstream[hdf5]'") from e
+    return h5py
+
+
+def _natural_key(s: str) -> list[object]:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", s)]
+
+
+def _uniform_timestamps(n: int, fps: float) -> npt.NDArray[np.float64]:
+    return np.arange(n, dtype=np.float64) / fps
+
+
+def _decode_jpeg_rows(rows: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
+    """Decode padded JPEG/PNG byte rows (ALOHA `compress=True`) into (T, H, W, 3) uint8."""
+    try:
+        from PIL import Image
+    except ImportError as e:  # pragma: no cover
+        raise ImportError("compressed HDF5 images need Pillow: pip install pillow") from e
+    frames = [np.asarray(Image.open(io.BytesIO(r.tobytes())).convert("RGB")) for r in rows]
+    return np.stack(frames)
+
+
+def _is_image(ds: Any) -> bool:
+    return ds.dtype == np.uint8 and ds.ndim == 4 and ds.shape[-1] in (1, 3, 4)
+
+
+# --------------------------------------------------------------------------------------------
+# Generic mapping
+# --------------------------------------------------------------------------------------------
+
+
+@dataclass
+class StreamMapping:
+    """Where one output stream lives inside an episode group."""
+
+    path: str
+    kind: StreamKind
+    timestamps: str | None = None  # dataset path with per-sample timestamps in seconds
+
+
+@dataclass
+class HDF5Mapping:
+    """Describes a custom HDF5 layout.
+
+    `episodes` is either `"files"` (one episode per file, root group) or a group path whose
+    children are episodes (for example `"data"` for robomimic-style files).
+    """
+
+    streams: dict[str, StreamMapping]
+    episodes: str = "files"
+    fps: float = 30.0
+    task: str | None = None
+    task_attr: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> HDF5Mapping:
+        streams = {
+            name: StreamMapping(
+                path=s["path"],
+                kind=StreamKind(s.get("kind", "other")),
+                timestamps=s.get("timestamps"),
+            )
+            for name, s in d["streams"].items()
+        }
+        return cls(
+            streams=streams,
+            episodes=d.get("episodes", "files"),
+            fps=float(d.get("fps", 30.0)),
+            task=d.get("task"),
+            task_attr=d.get("task_attr"),
+        )
+
+    @classmethod
+    def from_json(cls, path: str | Path) -> HDF5Mapping:
+        return cls.from_dict(json.loads(Path(path).read_text()))
+
+
+ALOHA_MAPPING_FPS = 50.0
+ROBOMIMIC_FPS = 20.0
+
+
+@dataclass
+class _EpisodeRef:
+    file: Path
+    group: str  # "/" for the file root
+
+
+@dataclass
+class HDF5Reader(Reader):
+    """Read an HDF5 dataset.
+
+    `path` is a single `.hdf5`/`.h5` file or a folder of them. `layout` is `"auto"`, `"aloha"`,
+    `"robomimic"` or `"mapping"` (requires `mapping`).
+    """
+
+    path: Path
+    layout: str = "auto"
+    mapping: HDF5Mapping | None = None
+    fps: float | None = None
+    _refs: list[_EpisodeRef] = field(default_factory=list, init=False, repr=False)
+
+    format_name = "hdf5"
+
+    def __post_init__(self) -> None:
+        self.path = Path(self.path)
+        if self.mapping is not None and self.layout == "auto":
+            self.layout = "mapping"
+        files = self._files()
+        if not files:
+            raise FileNotFoundError(f"no .hdf5/.h5 files under {self.path}")
+        if self.layout == "auto":
+            self.layout = self._detect(files[0])
+        if self.layout == "mapping" and self.mapping is None:
+            raise ValueError("layout='mapping' needs a mapping")
+        self._refs = self._index(files)
+
+    @property
+    def name(self) -> str:
+        return self.path.stem
+
+    @property
+    def num_episodes(self) -> int:
+        return len(self._refs)
+
+    # -- discovery ---------------------------------------------------------------------------
+
+    def _files(self) -> list[Path]:
+        if self.path.is_file():
+            return [self.path]
+        found = [p for p in self.path.rglob("*") if p.suffix in (".hdf5", ".h5")]
+        return sorted(found, key=lambda p: _natural_key(str(p)))
+
+    def _detect(self, file: Path) -> str:
+        h5py = _h5py()
+        with h5py.File(file, "r") as f:
+            if "data" in f and any(k.startswith("demo") for k in f["data"].keys()):
+                return "robomimic"
+            if "observations" in f and "action" in f:
+                return "aloha"
+        raise ValueError(
+            f"could not detect the HDF5 layout of {file}; pass layout='aloha'/'robomimic' "
+            "or a mapping (see docs)"
+        )
+
+    def _episode_group_path(self) -> str:
+        if self.layout == "robomimic":
+            return "data"
+        if self.layout == "mapping":
+            assert self.mapping is not None
+            return self.mapping.episodes
+        return "files"
+
+    def _index(self, files: list[Path]) -> list[_EpisodeRef]:
+        where = self._episode_group_path()
+        if where == "files":
+            return [_EpisodeRef(f, "/") for f in files]
+        h5py = _h5py()
+        refs: list[_EpisodeRef] = []
+        for file in files:
+            with h5py.File(file, "r") as f:
+                if where not in f:
+                    continue
+                for key in sorted(f[where].keys(), key=_natural_key):
+                    refs.append(_EpisodeRef(file, f"{where}/{key}"))
+        return refs
+
+    # -- reading -----------------------------------------------------------------------------
+
+    def read_episode(self, index: int) -> Episode:
+        ref = self._refs[index]
+        h5py = _h5py()
+        with h5py.File(ref.file, "r") as f:
+            g = f[ref.group]
+            if self.layout == "aloha":
+                ep = self._read_aloha(f, g, index)
+            elif self.layout == "robomimic":
+                ep = self._read_robomimic(f, g, index)
+            else:
+                ep = self._read_mapping(g, index)
+        ep.metadata.update({"source_file": str(ref.file), "source_group": ref.group})
+        return ep
+
+    def _read_aloha(self, f: Any, g: Any, index: int) -> Episode:
+        fps = self.fps or ALOHA_MAPPING_FPS
+        compressed = bool(f.attrs.get("compress", False))
+        action = np.asarray(g["action"][()], dtype=np.float32)
+        t = _uniform_timestamps(action.shape[0], fps)
+        streams: dict[str, Stream] = {"action": Stream("action", StreamKind.ACTION, action, t)}
+        obs = g["observations"]
+        for key in ("qpos", "qvel", "effort"):
+            if key in obs:
+                data = np.asarray(obs[key][()], dtype=np.float32)
+                name = "observation.state" if key == "qpos" else f"observation.{key}"
+                streams[name] = Stream(name, StreamKind.STATE, data, t.copy())
+        if "images" in obs:
+            for cam in sorted(obs["images"].keys()):
+                raw = obs["images"][cam][()]
+                frames = _decode_jpeg_rows(raw) if compressed or raw.ndim == 2 else raw
+                name = f"observation.images.{cam}"
+                streams[name] = Stream(name, StreamKind.CAMERA, np.asarray(frames), t.copy())
+        task = f.attrs.get("task") or f.attrs.get("language_instruction")
+        return Episode(index=index, streams=streams, task=_as_str(task))
+
+    def _read_robomimic(self, f: Any, g: Any, index: int) -> Episode:
+        fps = self.fps or ROBOMIMIC_FPS
+        action = np.asarray(g["actions"][()], dtype=np.float32)
+        t = _uniform_timestamps(action.shape[0], fps)
+        streams: dict[str, Stream] = {"action": Stream("action", StreamKind.ACTION, action, t)}
+        if "obs" in g:
+            for key in sorted(g["obs"].keys()):
+                ds = g["obs"][key]
+                if _is_image(ds):
+                    name = f"observation.images.{key}"
+                    streams[name] = Stream(name, StreamKind.CAMERA, ds[()], t.copy())
+                else:
+                    name = f"observation.{key}"
+                    data = np.asarray(ds[()], dtype=np.float32)
+                    streams[name] = Stream(name, StreamKind.STATE, data, t.copy())
+        for extra in ("rewards", "dones"):
+            if extra in g:
+                data = np.asarray(g[extra][()], dtype=np.float32)
+                streams[f"next.{extra[:-1]}"] = Stream(
+                    f"next.{extra[:-1]}", StreamKind.OTHER, data, t.copy()
+                )
+        task = None
+        if "data" in f and "env_args" in f["data"].attrs:
+            try:
+                task = json.loads(f["data"].attrs["env_args"]).get("env_name")
+            except (ValueError, TypeError):
+                task = None
+        return Episode(
+            index=index, streams=streams, task=task, metadata={"demo": g.name.split("/")[-1]}
+        )
+
+    def _read_mapping(self, g: Any, index: int) -> Episode:
+        m = self.mapping
+        assert m is not None
+        fps = self.fps or m.fps
+        streams: dict[str, Stream] = {}
+        for name, sm in m.streams.items():
+            if sm.path not in g:
+                raise KeyError(f"episode {index}: missing dataset {sm.path!r} for stream {name!r}")
+            raw = g[sm.path][()]
+            if sm.kind is StreamKind.CAMERA and raw.ndim == 2:
+                data: npt.NDArray[Any] = _decode_jpeg_rows(raw)
+            elif sm.kind is StreamKind.CAMERA:
+                data = np.asarray(raw)
+            else:
+                data = np.asarray(raw, dtype=np.float32)
+            if sm.timestamps is not None:
+                ts = np.asarray(g[sm.timestamps][()], dtype=np.float64)
+                ts = ts - ts[0] if ts.size else ts
+            else:
+                ts = _uniform_timestamps(data.shape[0], fps)
+            streams[name] = Stream(name, sm.kind, data, ts)
+        task = m.task
+        if m.task_attr is not None and m.task_attr in g.attrs:
+            task = _as_str(g.attrs[m.task_attr])
+        return Episode(index=index, streams=streams, task=task)
+
+
+def _as_str(v: object) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, bytes):
+        return v.decode()
+    return str(v)
