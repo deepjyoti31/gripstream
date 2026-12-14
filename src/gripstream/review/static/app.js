@@ -751,8 +751,8 @@ function drawTimeline() {
   // Model steps as an alternating band along the top.
   labelSteps().forEach((s, k) => {
     const x0 = X(s.t_start), x1 = X(s.t_end);
-    ctx.fillStyle = STEP_COLORS[k % 2] + "66";
-    ctx.fillRect(x0, 0, Math.max(2, x1 - x0 - 1), 4);
+    ctx.fillStyle = STEP_COLORS[k % 2] + "b3";
+    ctx.fillRect(x0, 0, Math.max(2, x1 - x0 - 2), 4); // 2 px gap keeps neighbours apart
   });
   // Played portion.
   ctx.fillStyle = "#1b64be";

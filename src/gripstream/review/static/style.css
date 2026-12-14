@@ -165,7 +165,7 @@ kbd { background: var(--surface-3); border: 1px solid #555; border-radius: 3px; 
 .caption { margin: 0 0 8px; font-size: 13px; line-height: 1.45; }
 .steps li { border-left-color: var(--accent); }
 .steps .t { font-variant-numeric: tabular-nums; color: var(--text-secondary); margin-right: 6px; }
-.steps li.now { background: var(--surface-3); }
+.steps li.now { background: var(--surface-3); border-left-color: #efefef; }
 .badge.success { color: var(--good); }
 .badge.failure { color: var(--critical); }
 .card > .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
