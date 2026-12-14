@@ -34,4 +34,5 @@ the shard format spec is `docs/FORMAT.md`.
 - `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
   `MixtureDataset` and `MixtureSampler` (`mixture.py`),
   `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+- `labels/`: `gripstream label` (VLM captions, steps, success guess -> `labels.json`)
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

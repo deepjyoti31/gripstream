@@ -1,0 +1,1442 @@
+{
+ "format": "gsx-labels",
+ "version": 1,
+ "updated": "2026-12-14T19:19:47+00:00",
+ "dataset": "svla_so101_pickplace",
+ "model": "Qwen/Qwen3-VL-4B-Instruct",
+ "config": {
+  "camera": null,
+  "caption_frames": 4,
+  "segment_frames": 3,
+  "segment_s": 3.0,
+  "max_segments": 8,
+  "min_segment_s": 0.6,
+  "gripper": null,
+  "task_hint": false,
+  "success": true,
+  "caption_tokens": 72,
+  "segment_tokens": 16
+ },
+ "episodes": {
+  "0": {
+   "index": 0,
+   "caption": "The robot picks up an orange object from the white surface and places it into the transparent container with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 3.4666666984558105,
+     "label": "moves towards the orange object"
+    },
+    {
+     "t_start": 3.4666666984558105,
+     "t_end": 5.666666507720947,
+     "label": "grasps the orange object"
+    },
+    {
+     "t_start": 5.666666507720947,
+     "t_end": 7.5,
+     "label": "places object in container"
+    },
+    {
+     "t_start": 7.5,
+     "t_end": 10.066666603088379,
+     "label": "releases object into container"
+    }
+   ],
+   "success": true,
+   "success_p": 0.989,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 33.19,
+   "created": "2026-12-14T18:51:27+00:00"
+  },
+  "1": {
+   "index": 1,
+   "caption": "The robot picks up a small red object from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.6333333253860474,
+     "label": "moves toward the red object"
+    },
+    {
+     "t_start": 1.6333333253860474,
+     "t_end": 4.199999809265137,
+     "label": "grasps the red object"
+    },
+    {
+     "t_start": 4.199999809265137,
+     "t_end": 8.833333015441895,
+     "label": "places object in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.3776,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.83,
+   "created": "2026-12-14T18:51:55+00:00"
+  },
+  "2": {
+   "index": 2,
+   "caption": "The robot picks up an orange LEGO brick from the white table and places it into a transparent container with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.4333332777023315,
+     "label": "moves toward the orange brick"
+    },
+    {
+     "t_start": 1.4333332777023315,
+     "t_end": 3.133333444595337,
+     "label": "grasps orange brick firmly"
+    },
+    {
+     "t_start": 3.133333444595337,
+     "t_end": 7.633333206176758,
+     "label": "places brick in container"
+    }
+   ],
+   "success": true,
+   "success_p": 0.852,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.36,
+   "created": "2026-12-14T18:52:23+00:00"
+  },
+  "3": {
+   "index": 3,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.0666667222976685,
+     "label": "moves towards the orange object"
+    },
+    {
+     "t_start": 1.0666667222976685,
+     "t_end": 2.299999952316284,
+     "label": "grasps orange object firmly"
+    },
+    {
+     "t_start": 2.299999952316284,
+     "t_end": 6.066666603088379,
+     "label": "places object in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.982,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.86,
+   "created": "2026-12-14T18:52:51+00:00"
+  },
+  "4": {
+   "index": 4,
+   "caption": "The robot picks up an orange block and places it into a transparent tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.1333333253860474,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.1333333253860474,
+     "t_end": 2.866666555404663,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 2.866666555404663,
+     "t_end": 7.133333206176758,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.8808,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 63.01,
+   "created": "2026-12-14T18:53:54+00:00"
+  },
+  "5": {
+   "index": 5,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.6666666269302368,
+     "label": "moves towards the orange object"
+    },
+    {
+     "t_start": 1.6666666269302368,
+     "t_end": 3.4666666984558105,
+     "label": "grasps the orange object"
+    },
+    {
+     "t_start": 3.4666666984558105,
+     "t_end": 7.666666507720947,
+     "label": "places object in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.8808,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.9,
+   "created": "2026-12-14T18:54:21+00:00"
+  },
+  "6": {
+   "index": 6,
+   "caption": "The robot picks up an orange block from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.2333333492279053,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.2333333492279053,
+     "t_end": 3.1666667461395264,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 3.1666667461395264,
+     "t_end": 7.433333396911621,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.7311,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.11,
+   "created": "2026-12-14T18:54:49+00:00"
+  },
+  "7": {
+   "index": 7,
+   "caption": "The robot picks up an orange LEGO brick from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.100000023841858,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 1.100000023841858,
+     "t_end": 2.700000047683716,
+     "label": "places brick in tray"
+    },
+    {
+     "t_start": 2.700000047683716,
+     "t_end": 6.733333110809326,
+     "label": "moves arm to tray position"
+    }
+   ],
+   "success": false,
+   "success_p": 0.1481,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.14,
+   "created": "2026-12-14T18:55:17+00:00"
+  },
+  "8": {
+   "index": 8,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.2999999523162842,
+     "label": "moves towards the orange object"
+    },
+    {
+     "t_start": 1.2999999523162842,
+     "t_end": 3.2333333492279053,
+     "label": "grasps the orange object"
+    },
+    {
+     "t_start": 3.2333333492279053,
+     "t_end": 7.5,
+     "label": "places object in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9859,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 157.63,
+   "created": "2026-12-14T18:57:54+00:00"
+  },
+  "9": {
+   "index": 9,
+   "caption": "The robot picks up a small orange block from the white table and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.4333332777023315,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.4333332777023315,
+     "t_end": 2.866666555404663,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 2.866666555404663,
+     "t_end": 6.766666889190674,
+     "label": "places block in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.0602,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 73.5,
+   "created": "2026-12-14T18:59:08+00:00"
+  },
+  "10": {
+   "index": 10,
+   "caption": "The robot picks up an orange block from the table and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.5,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.5,
+     "t_end": 3.2333333492279053,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 3.2333333492279053,
+     "t_end": 7.166666507720947,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.6793,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.85,
+   "created": "2026-12-14T18:59:37+00:00"
+  },
+  "11": {
+   "index": 11,
+   "caption": "The robot picks up an orange block from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.0666667222976685,
+     "label": "moves towards orange block"
+    },
+    {
+     "t_start": 1.0666667222976685,
+     "t_end": 2.700000047683716,
+     "label": "grasps orange block with gripper"
+    },
+    {
+     "t_start": 2.700000047683716,
+     "t_end": 6.666666507720947,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9994,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.92,
+   "created": "2026-12-14T19:00:05+00:00"
+  },
+  "12": {
+   "index": 12,
+   "caption": "The robot picks up an orange block from the table and places it into the transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.2000000476837158,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.2000000476837158,
+     "t_end": 3.1666667461395264,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 3.1666667461395264,
+     "t_end": 6.9666666984558105,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9959,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.9,
+   "created": "2026-12-14T19:00:33+00:00"
+  },
+  "13": {
+   "index": 13,
+   "caption": "The robot picks up an orange block and places it into the orange-bordered tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.4333332777023315,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.4333332777023315,
+     "t_end": 3.366666555404663,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 3.366666555404663,
+     "t_end": 7.666666507720947,
+     "label": "places block in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.0007,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 45.61,
+   "created": "2026-12-14T19:01:18+00:00"
+  },
+  "14": {
+   "index": 14,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.3333333730697632,
+     "label": "moves towards the orange object"
+    },
+    {
+     "t_start": 1.3333333730697632,
+     "t_end": 3.0333333015441895,
+     "label": "grasps the orange object"
+    },
+    {
+     "t_start": 3.0333333015441895,
+     "t_end": 7.400000095367432,
+     "label": "places object in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.3776,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 31.61,
+   "created": "2026-12-14T19:01:50+00:00"
+  },
+  "15": {
+   "index": 15,
+   "caption": "The robot picks up an orange block and places it into a clear plastic tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.399999976158142,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.399999976158142,
+     "t_end": 3.133333444595337,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.133333444595337,
+     "t_end": 7.5,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9959,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 68.9,
+   "created": "2026-12-14T19:02:59+00:00"
+  },
+  "16": {
+   "index": 16,
+   "caption": "The robot picks up an orange block from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.0333333015441895,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.0333333015441895,
+     "t_end": 2.4000000953674316,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 2.4000000953674316,
+     "t_end": 6.666666507720947,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.5001,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 39.31,
+   "created": "2026-12-14T19:03:38+00:00"
+  },
+  "17": {
+   "index": 17,
+   "caption": "The robot picks up an orange block from the white surface and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.133333444595337,
+     "label": "moves towards orange block"
+    },
+    {
+     "t_start": 2.133333444595337,
+     "t_end": 4.266666889190674,
+     "label": "grasps orange block with gripper"
+    },
+    {
+     "t_start": 4.266666889190674,
+     "t_end": 8.066666603088379,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9975,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 49.85,
+   "created": "2026-12-14T19:04:28+00:00"
+  },
+  "18": {
+   "index": 18,
+   "caption": "The robot picks up an orange rectangular block from the white surface and places it into the transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.2000000476837158,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.2000000476837158,
+     "t_end": 3.1666667461395264,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 3.1666667461395264,
+     "t_end": 7.099999904632568,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9526,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 29.25,
+   "created": "2026-12-14T19:04:57+00:00"
+  },
+  "19": {
+   "index": 19,
+   "caption": "The robot picks up an orange block from the white surface and places it into the transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.1333333253860474,
+     "label": "moves towards the orange block"
+    },
+    {
+     "t_start": 1.1333333253860474,
+     "t_end": 2.5999999046325684,
+     "label": "grasps the orange block"
+    },
+    {
+     "t_start": 2.5999999046325684,
+     "t_end": 6.9666666984558105,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9242,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 32.52,
+   "created": "2026-12-14T19:05:30+00:00"
+  },
+  "20": {
+   "index": 20,
+   "caption": "The robot picks up an orange block with its arm and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.2333333492279053,
+     "label": "moves arm toward orange block"
+    },
+    {
+     "t_start": 2.2333333492279053,
+     "t_end": 4.333333492279053,
+     "label": "grasps orange block with gripper"
+    },
+    {
+     "t_start": 4.333333492279053,
+     "t_end": 8.066666603088379,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.7773,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.4,
+   "created": "2026-12-14T19:05:58+00:00"
+  },
+  "21": {
+   "index": 21,
+   "caption": "The robot picks up the orange block and places it into the transparent tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.8333333730697632,
+     "label": "picks up orange block"
+    },
+    {
+     "t_start": 1.8333333730697632,
+     "t_end": 3.633333444595337,
+     "label": "places block in tray"
+    },
+    {
+     "t_start": 3.633333444595337,
+     "t_end": 7.433333396911621,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.982,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 30.13,
+   "created": "2026-12-14T19:06:28+00:00"
+  },
+  "22": {
+   "index": 22,
+   "caption": "The robot picks up an orange cone and places it into a transparent container with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.7333333492279053,
+     "label": "moves toward orange cone"
+    },
+    {
+     "t_start": 1.7333333492279053,
+     "t_end": 4.566666603088379,
+     "label": "grasps orange cone firmly"
+    },
+    {
+     "t_start": 4.566666603088379,
+     "t_end": 6.0333333015441895,
+     "label": "places cone in container"
+    },
+    {
+     "t_start": 6.0333333015441895,
+     "t_end": 7.866666793823242,
+     "label": "releases cone into container"
+    }
+   ],
+   "success": false,
+   "success_p": 0.0601,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 31.13,
+   "created": "2026-12-14T19:06:59+00:00"
+  },
+  "23": {
+   "index": 23,
+   "caption": "The robot picks up an orange block and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.5666667222976685,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.5666667222976685,
+     "t_end": 3.3333332538604736,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.3333332538604736,
+     "t_end": 7.0,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.7312,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.76,
+   "created": "2026-12-14T19:07:26+00:00"
+  },
+  "24": {
+   "index": 24,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.2666666507720947,
+     "label": "moves toward the orange object"
+    },
+    {
+     "t_start": 2.2666666507720947,
+     "t_end": 3.866666555404663,
+     "label": "grasps orange object with gripper"
+    },
+    {
+     "t_start": 3.866666555404663,
+     "t_end": 7.400000095367432,
+     "label": "places object in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.6225,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.09,
+   "created": "2026-12-14T19:07:53+00:00"
+  },
+  "25": {
+   "index": 25,
+   "caption": "The robot picks up a small red object and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.0999999046325684,
+     "label": "moves arm toward red object"
+    },
+    {
+     "t_start": 2.0999999046325684,
+     "t_end": 4.133333206176758,
+     "label": "grasps red object with gripper"
+    },
+    {
+     "t_start": 4.133333206176758,
+     "t_end": 7.300000190734863,
+     "label": "places red object in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.2228,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.63,
+   "created": "2026-12-14T19:08:22+00:00"
+  },
+  "26": {
+   "index": 26,
+   "caption": "The robot picks up an orange rectangular object and places it into a transparent container with an orange frame.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.399999976158142,
+     "label": "moves toward orange object"
+    },
+    {
+     "t_start": 1.399999976158142,
+     "t_end": 3.066666603088379,
+     "label": "grasps orange object firmly"
+    },
+    {
+     "t_start": 3.066666603088379,
+     "t_end": 6.599999904632568,
+     "label": "places object in container"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9985,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.22,
+   "created": "2026-12-14T19:08:50+00:00"
+  },
+  "27": {
+   "index": 27,
+   "caption": "The robot picks up the orange block and places it into the transparent tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.2999999523162842,
+     "label": "moves toward the orange block"
+    },
+    {
+     "t_start": 1.2999999523162842,
+     "t_end": 3.066666603088379,
+     "label": "picks up orange block"
+    },
+    {
+     "t_start": 3.066666603088379,
+     "t_end": 6.733333110809326,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.5624,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.7,
+   "created": "2026-12-14T19:09:17+00:00"
+  },
+  "28": {
+   "index": 28,
+   "caption": "The robot picks up a small orange object and places it into a transparent tray with an orange frame.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.1666667461395264,
+     "label": "moves toward orange object"
+    },
+    {
+     "t_start": 2.1666667461395264,
+     "t_end": 3.9000000953674316,
+     "label": "grasps orange object with gripper"
+    },
+    {
+     "t_start": 3.9000000953674316,
+     "t_end": 7.433333396911621,
+     "label": "places object in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.8176,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.4,
+   "created": "2026-12-14T19:09:45+00:00"
+  },
+  "29": {
+   "index": 29,
+   "caption": "The robot picks up an orange object and places it into a transparent tray with an orange frame.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.4333332777023315,
+     "label": "moves toward orange object"
+    },
+    {
+     "t_start": 1.4333332777023315,
+     "t_end": 3.5999999046325684,
+     "label": "grasps orange object firmly"
+    },
+    {
+     "t_start": 3.5999999046325684,
+     "t_end": 7.400000095367432,
+     "label": "places object in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.018,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.04,
+   "created": "2026-12-14T19:10:12+00:00"
+  },
+  "30": {
+   "index": 30,
+   "caption": "The robot picks up an orange block and places it into a clear plastic tray with an orange frame.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.0,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 2.0,
+     "t_end": 4.366666793823242,
+     "label": "grasps orange block"
+    },
+    {
+     "t_start": 4.366666793823242,
+     "t_end": 9.566666603088379,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.982,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.47,
+   "created": "2026-12-14T19:10:39+00:00"
+  },
+  "31": {
+   "index": 31,
+   "caption": "The robot picks up an orange block from the white table and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.6666666269302368,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.6666666269302368,
+     "t_end": 3.5333333015441895,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.5333333015441895,
+     "t_end": 9.033333778381348,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.7774,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.19,
+   "created": "2026-12-14T19:11:07+00:00"
+  },
+  "32": {
+   "index": 32,
+   "caption": "The robot picks up a red LEGO brick and places it into an orange-bordered transparent tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.4666666984558105,
+     "label": "moves toward the red brick"
+    },
+    {
+     "t_start": 1.4666666984558105,
+     "t_end": 3.6666667461395264,
+     "label": "grasps red brick and places it in tray"
+    },
+    {
+     "t_start": 3.6666667461395264,
+     "t_end": 8.966666221618652,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.982,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 37.95,
+   "created": "2026-12-14T19:11:45+00:00"
+  },
+  "33": {
+   "index": 33,
+   "caption": "The robot picks up an orange block and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.066666603088379,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 2.066666603088379,
+     "t_end": 3.5999999046325684,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.5999999046325684,
+     "t_end": 7.933333396911621,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9242,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.75,
+   "created": "2026-12-14T19:12:12+00:00"
+  },
+  "34": {
+   "index": 34,
+   "caption": "The robot picks up an orange block and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.3666666746139526,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.3666666746139526,
+     "t_end": 2.700000047683716,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 2.700000047683716,
+     "t_end": 4.5,
+     "label": "moves arm to place block in tray"
+    },
+    {
+     "t_start": 4.5,
+     "t_end": 6.866666793823242,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9243,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 32.12,
+   "created": "2026-12-14T19:12:44+00:00"
+  },
+  "35": {
+   "index": 35,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent orange tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.899999976158142,
+     "label": "moves toward the LEGO brick"
+    },
+    {
+     "t_start": 1.899999976158142,
+     "t_end": 4.099999904632568,
+     "label": "grasps orange LEGO brick"
+    },
+    {
+     "t_start": 4.099999904632568,
+     "t_end": 8.699999809265137,
+     "label": "places brick in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9914,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.05,
+   "created": "2026-12-14T19:13:10+00:00"
+  },
+  "36": {
+   "index": 36,
+   "caption": "The robot picks up an orange block and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.7000000476837158,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.7000000476837158,
+     "t_end": 3.5,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.5,
+     "t_end": 8.433333396911621,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.8808,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.38,
+   "created": "2026-12-14T19:13:36+00:00"
+  },
+  "37": {
+   "index": 37,
+   "caption": "The robot picks up an orange block with its end effector, moves it to a transparent tray with an orange border, and places it inside the tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.9666666984558105,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.9666666984558105,
+     "t_end": 3.633333444595337,
+     "label": "grasps orange block with end effector"
+    },
+    {
+     "t_start": 3.633333444595337,
+     "t_end": 7.5333333015441895,
+     "label": "places block in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.3209,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 30.58,
+   "created": "2026-12-14T19:14:07+00:00"
+  },
+  "38": {
+   "index": 38,
+   "caption": "The robot picks up an orange LEGO brick from the white surface and places it into the transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.6333333253860474,
+     "label": "moves toward orange brick"
+    },
+    {
+     "t_start": 1.6333333253860474,
+     "t_end": 3.7666666507720947,
+     "label": "grasps orange brick firmly"
+    },
+    {
+     "t_start": 3.7666666507720947,
+     "t_end": 8.5,
+     "label": "places brick in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9997,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.8,
+   "created": "2026-12-14T19:14:34+00:00"
+  },
+  "39": {
+   "index": 39,
+   "caption": "The robot picks up an orange block and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.899999976158142,
+     "label": "moves toward orange block"
+    },
+    {
+     "t_start": 1.899999976158142,
+     "t_end": 3.5333333015441895,
+     "label": "grasps orange block firmly"
+    },
+    {
+     "t_start": 3.5333333015441895,
+     "t_end": 7.900000095367432,
+     "label": "places block in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.6792,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 26.27,
+   "created": "2026-12-14T19:15:00+00:00"
+  },
+  "40": {
+   "index": 40,
+   "caption": "The robot picks up an orange LEGO brick with its gripper and places it into a transparent tray.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.700000047683716,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 2.700000047683716,
+     "t_end": 5.099999904632568,
+     "label": "places orange brick in tray"
+    },
+    {
+     "t_start": 5.099999904632568,
+     "t_end": 9.733333587646484,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.977,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.19,
+   "created": "2026-12-14T19:15:27+00:00"
+  },
+  "41": {
+   "index": 41,
+   "caption": "The robot picks up an orange LEGO brick with its gripper, moves it to a transparent tray, and places it inside.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.4000000953674316,
+     "label": "moves toward orange LEGO brick"
+    },
+    {
+     "t_start": 2.4000000953674316,
+     "t_end": 7.5333333015441895,
+     "label": "moves orange brick to tray"
+    },
+    {
+     "t_start": 7.5333333015441895,
+     "t_end": 10.166666984558105,
+     "label": "places brick in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9241,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.01,
+   "created": "2026-12-14T19:15:55+00:00"
+  },
+  "42": {
+   "index": 42,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.2333333492279053,
+     "label": "moves toward orange LEGO brick"
+    },
+    {
+     "t_start": 2.2333333492279053,
+     "t_end": 4.099999904632568,
+     "label": "places orange brick in tray"
+    },
+    {
+     "t_start": 4.099999904632568,
+     "t_end": 8.733333587646484,
+     "label": "moves away from the tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9399,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.1,
+   "created": "2026-12-14T19:16:22+00:00"
+  },
+  "43": {
+   "index": 43,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.433333396911621,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 2.433333396911621,
+     "t_end": 4.699999809265137,
+     "label": "places brick in tray"
+    },
+    {
+     "t_start": 4.699999809265137,
+     "t_end": 9.333333015441895,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.3776,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.76,
+   "created": "2026-12-14T19:16:50+00:00"
+  },
+  "44": {
+   "index": 44,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.6666666269302368,
+     "label": "moves toward orange LEGO brick"
+    },
+    {
+     "t_start": 1.6666666269302368,
+     "t_end": 3.799999952316284,
+     "label": "grasps orange LEGO brick"
+    },
+    {
+     "t_start": 3.799999952316284,
+     "t_end": 8.666666984558105,
+     "label": "places brick in tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.1825,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.76,
+   "created": "2026-12-14T19:17:19+00:00"
+  },
+  "45": {
+   "index": 45,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.200000047683716,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 2.200000047683716,
+     "t_end": 3.566666603088379,
+     "label": "places brick in tray"
+    },
+    {
+     "t_start": 3.566666603088379,
+     "t_end": 8.300000190734863,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": false,
+   "success_p": 0.269,
+   "success_answer": "no",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 29.86,
+   "created": "2026-12-14T19:17:49+00:00"
+  },
+  "46": {
+   "index": 46,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 3.0,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 3.0,
+     "t_end": 5.233333110809326,
+     "label": "places brick in tray"
+    },
+    {
+     "t_start": 5.233333110809326,
+     "t_end": 10.066666603088379,
+     "label": "moves arm away from tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9948,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.95,
+   "created": "2026-12-14T19:18:18+00:00"
+  },
+  "47": {
+   "index": 47,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent container with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 3.366666555404663,
+     "label": "picks up orange LEGO brick"
+    },
+    {
+     "t_start": 3.366666555404663,
+     "t_end": 4.599999904632568,
+     "label": "places brick in container"
+    },
+    {
+     "t_start": 4.599999904632568,
+     "t_end": 8.600000381469727,
+     "label": "moves away from the container"
+    }
+   ],
+   "success": true,
+   "success_p": 0.977,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 27.92,
+   "created": "2026-12-14T19:18:45+00:00"
+  },
+  "48": {
+   "index": 48,
+   "caption": "The robot picks up an orange LEGO brick and places it into a transparent tray with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 1.8666666746139526,
+     "label": "moves toward the orange brick"
+    },
+    {
+     "t_start": 1.8666666746139526,
+     "t_end": 4.133333206176758,
+     "label": "grasps orange brick firmly"
+    },
+    {
+     "t_start": 4.133333206176758,
+     "t_end": 6.666666507720947,
+     "label": "moves arm to place brick in tray"
+    },
+    {
+     "t_start": 6.666666507720947,
+     "t_end": 9.033333778381348,
+     "label": "places brick in tray"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9399,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 33.09,
+   "created": "2026-12-14T19:19:19+00:00"
+  },
+  "49": {
+   "index": 49,
+   "caption": "The robot picks up an orange LEGO brick with its gripper and places it into a transparent container with an orange border.",
+   "segments": [
+    {
+     "t_start": 0.0,
+     "t_end": 2.5999999046325684,
+     "label": "moves toward the orange brick"
+    },
+    {
+     "t_start": 2.5999999046325684,
+     "t_end": 4.400000095367432,
+     "label": "grasps orange brick firmly"
+    },
+    {
+     "t_start": 4.400000095367432,
+     "t_end": 9.0,
+     "label": "places brick in container"
+    }
+   ],
+   "success": true,
+   "success_p": 0.9242,
+   "success_answer": "yes",
+   "camera": "observation.images.up",
+   "model": "Qwen/Qwen3-VL-4B-Instruct",
+   "seconds": 28.5,
+   "created": "2026-12-14T19:19:47+00:00"
+  }
+ }
+}

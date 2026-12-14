@@ -7,6 +7,7 @@ const SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23"
 const DASHES = [[], [5, 3], [1.5, 2.5]];
 const SEVERITY_COLOR = { fail: "#dc3c3d", warn: "#fbb315", info: "#338ced" };
 const MARK_COLOR = "#9887ef";
+const STEP_COLORS = ["#338ced", "#00a888"]; // alternate so neighbouring steps stay distinct
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -144,6 +145,8 @@ async function openDataset(id, pos, t) {
   $("ds-meta").textContent = parts.join(" · ");
   $("ds-meta").title = d.path;
   $("f-quality").hidden = !d.has_quality;
+  $("f-success").hidden = !d.has_labels;
+  if (!d.has_labels) $("f-success").value = "";
   S.episodes = await api(`/api/datasets/${encodeURIComponent(id)}/episodes`);
   refreshTagFilter();
   applyFilters();
@@ -184,10 +187,13 @@ function matches(e) {
   if (q && (!e.quality || e.quality.status !== q)) return false;
   const tag = $("f-tag").value;
   if (tag && !a.tags.includes(tag)) return false;
+  const sv = $("f-success").value;
+  if (sv === "unlabelled" ? e.labels : sv && (!e.labels || e.labels.success !== (sv === "yes"))) return false;
   const text = $("search").value.trim().toLowerCase();
   if (text) {
     const hay = [e.task || "", a.notes, ...a.tags, `#${e.index}`, `ep ${e.pos}`, String(e.index),
-      ...(e.quality ? e.quality.checks : []), ...a.marks.map((m) => m.label)].join(" \u0001 ").toLowerCase();
+      ...(e.quality ? e.quality.checks : []), ...a.marks.map((m) => m.label),
+      ...(e.labels ? [e.labels.caption || "", ...(e.labels.steps || [])] : [])].join(" \u0001 ").toLowerCase();
     if (!text.split(/\s+/).every((w) => hay.includes(w))) return false;
   }
   return true;
@@ -228,8 +234,9 @@ function listItem(e) {
   mid.append(el("div", "title", `Episode ${e.index}`));
   const sub = [dur, `${e.length} frames`, e.task || ""].filter(Boolean).join(" · ");
   const tags = a.tags.length ? ` · ${a.tags.join(", ")}` : "";
-  mid.append(el("div", "sub", sub + tags));
-  mid.title = `${e.task || ""}${a.notes ? `\n\n${a.notes}` : ""}`;
+  const guess = e.labels && e.labels.success === false ? " · model: failure" : "";
+  mid.append(el("div", "sub", sub + tags + guess));
+  mid.title = `${e.task || ""}${e.labels && e.labels.caption ? `\n\nModel: ${e.labels.caption}` : ""}${a.notes ? `\n\n${a.notes}` : ""}`;
   li.append(dot, mid);
   if (e.quality && e.quality.status && e.quality.status !== "pass") {
     const b = el("span", `badge ${e.quality.status}`, e.quality.status === "fail" ? "✗ fail" : "! warn");
@@ -327,6 +334,7 @@ async function openEpisode(pos, t) {
   buildPlots(streams);
   renderAnnotation();
   renderQuality();
+  renderLabels();
   seek(t != null && isFinite(t) ? t : t0);
 }
 
@@ -665,6 +673,7 @@ function drawCursor() {
     }
   }
   drawTimeline();
+  highlightStep();
   const frame = S.videos[0] ? sampleAt(S.videos[0].ts, S.t) : null;
   $("clock").textContent = `${fmtTime(S.t - S.t0)} / ${fmtTime(S.t1 - S.t0)}` + (frame !== null ? `  ·  frame ${frame}` : "");
 }
@@ -716,6 +725,10 @@ function showPlotTooltip(p, t, x, y) {
 
 // -- timeline --------------------------------------------------------------------------------
 
+function labelSteps() {
+  return (S.ep && S.ep.labels && Array.isArray(S.ep.labels.segments)) ? S.ep.labels.segments : [];
+}
+
 function qualityFlags() {
   return (S.ep && S.ep.quality && Array.isArray(S.ep.quality.flags)) ? S.ep.quality.flags : [];
 }
@@ -735,6 +748,12 @@ function drawTimeline() {
     ctx.fillStyle = SEVERITY_COLOR[f.severity] || SEVERITY_COLOR.info;
     ctx.fillRect(x0, h - 8, Math.max(3, x1 - x0), 6);
   }
+  // Model steps as an alternating band along the top.
+  labelSteps().forEach((s, k) => {
+    const x0 = X(s.t_start), x1 = X(s.t_end);
+    ctx.fillStyle = STEP_COLORS[k % 2] + "b3";
+    ctx.fillRect(x0, 0, Math.max(2, x1 - x0 - 2), 4); // 2 px gap keeps neighbours apart
+  });
   // Played portion.
   ctx.fillStyle = "#1b64be";
   ctx.fillRect(0, 4, X(S.t), h - 16);
@@ -765,6 +784,7 @@ function bindTimeline() {
     const near = [];
     const tol = (8 / r.width) * (S.t1 - S.t0);
     for (const m of S.ann ? S.ann.marks : []) if (Math.abs(m.t - t) <= tol) near.push(`Mark: ${m.label || "(no label)"}`);
+    for (const s of labelSteps()) if (t >= s.t_start && t <= s.t_end) near.push(`Step: ${s.label}`);
     for (const f of qualityFlags()) {
       if (f.t_start == null) continue;
       if (t >= f.t_start - tol && t <= (f.t_end ?? f.t_start) + tol) near.push(`${f.severity}: ${f.check}${f.message ? `: ${f.message}` : ""}`);
@@ -907,6 +927,69 @@ async function flushSave() {
   await S.saving;
 }
 
+// -- model labels panel ----------------------------------------------------------------------
+
+function renderLabels() {
+  const L = S.ep.labels;
+  $("labels-card").hidden = !S.ds.has_labels;
+  const st = $("labels-status");
+  const ul = $("labels-steps");
+  ul.replaceChildren();
+  if (!L) {
+    st.textContent = "";
+    st.className = "status";
+    $("labels-caption").textContent = "";
+    $("labels-meta").textContent = "";
+    ul.append(el("li", "muted small", "Not labelled. Run gripstream label on this dataset."));
+    for (const id of ["labels-to-notes", "labels-to-marks"]) $(id).disabled = true;
+    return;
+  }
+  for (const id of ["labels-to-notes", "labels-to-marks"]) $(id).disabled = false;
+  const p = L.success_p != null ? ` ${(L.success_p * 100).toFixed(0)}%` : "";
+  st.textContent = L.success === true ? `success${p}` : L.success === false ? `failure${p}` : "outcome ?";
+  st.className = `status ${L.success === true ? "pass" : L.success === false ? "fail" : ""}`;
+  st.title = "The model's guess whether the task was completed (P(yes) in percent)";
+  $("labels-caption").textContent = L.caption || "";
+  for (const s of L.segments || []) {
+    const li = el("li", "seekable");
+    li.dataset.t0 = s.t_start;
+    li.dataset.t1 = s.t_end;
+    li.append(el("span", "t", `${fmtTime(s.t_start - S.t0)}`), el("span", null, s.label || "(no label)"));
+    li.title = `${fmtTime(s.t_start - S.t0)} to ${fmtTime(s.t_end - S.t0)}. Click to jump.`;
+    li.addEventListener("click", () => { setPlaying(false); seek(s.t_start); });
+    ul.append(li);
+  }
+  if (!(L.segments || []).length) ul.append(el("li", "muted small", "No steps."));
+  const meta = [L.model, L.camera, L.seconds != null ? `${L.seconds.toFixed(0)} s` : null].filter(Boolean);
+  $("labels-meta").textContent = meta.join(" · ");
+}
+
+function highlightStep() {
+  for (const li of $("labels-steps").children) {
+    if (li.dataset.t0 === undefined) continue;
+    li.classList.toggle("now", S.t >= Number(li.dataset.t0) && S.t <= Number(li.dataset.t1));
+  }
+}
+
+function labelsToNotes() {
+  const L = S.ep && S.ep.labels;
+  if (!S.ann || !L || !L.caption) return;
+  if (S.ann.notes.includes(L.caption)) return;
+  S.ann.notes = S.ann.notes ? `${S.ann.notes}\n${L.caption}` : L.caption;
+  renderAnnotation();
+  save();
+}
+
+function labelsToMarks() {
+  const L = S.ep && S.ep.labels;
+  if (!S.ann || !L) return;
+  for (const s of L.segments || []) {
+    const t = +Number(s.t_start).toFixed(4);
+    if (!S.ann.marks.some((m) => Math.abs(m.t - t) < 1e-3)) S.ann.marks.push({ t, label: s.label || "" });
+  }
+  afterMarksChange();
+}
+
 // -- quality panel ---------------------------------------------------------------------------
 
 function renderQuality() {
@@ -951,7 +1034,9 @@ function typing(target) {
 
 function bindUI() {
   $("dataset").addEventListener("change", (e) => openDataset(e.target.value, null, null));
-  for (const id of ["f-rating", "f-quality", "f-tag"]) $(id).addEventListener("change", applyFilters);
+  for (const id of ["f-rating", "f-quality", "f-tag", "f-success"]) $(id).addEventListener("change", applyFilters);
+  $("labels-to-notes").addEventListener("click", labelsToNotes);
+  $("labels-to-marks").addEventListener("click", labelsToMarks);
   $("search").addEventListener("input", applyFilters);
   $("play").addEventListener("click", () => setPlaying(!S.playing));
   $("step-back").addEventListener("click", () => frameStep(-1));

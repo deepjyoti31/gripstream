@@ -2,7 +2,7 @@
 
 API (all JSON unless noted):
     GET  /api/datasets                          datasets with stream specs and counts
-    GET  /api/datasets/<ds>/episodes            per-episode summary, annotation and quality
+    GET  /api/datasets/<ds>/episodes            per-episode summary, annotation, quality, labels
     GET  /api/datasets/<ds>/episodes/<pos>      low-dim streams (base64), cameras, details
     GET  /api/datasets/<ds>/episodes/<pos>/video/<camera>.mp4   (supports Range)
     PUT  /api/datasets/<ds>/episodes/<pos>/annotation           save one annotation
@@ -33,6 +33,7 @@ from gripstream.format.reader import GsxDataset
 from gripstream.schema import StreamKind
 
 QUALITY_FILE = "quality.json"
+LABELS_FILE = "labels.json"
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
@@ -74,13 +75,13 @@ def _b64(arr: np.ndarray[Any, Any], dtype: str) -> dict[str, Any]:
 
 
 @dataclass
-class _Quality:
+class _Sidecar:
     path: Path
     mtime: float | None = None
     data: dict[str, Any] = field(default_factory=dict)
 
     def get(self) -> dict[str, Any]:
-        """Parsed quality.json (written by the quality checks), re-read when it changes."""
+        """Parsed sidecar (quality.json or labels.json), re-read when the file changes."""
         try:
             mtime = self.path.stat().st_mtime
         except OSError:
@@ -90,6 +91,8 @@ class _Quality:
             try:
                 self.data = json.loads(self.path.read_text())
             except ValueError:
+                self.data = {}
+            if not isinstance(self.data, dict):
                 self.data = {}
             self.mtime = mtime
         return self.data
@@ -103,7 +106,8 @@ class _Dataset:
         self.annotations = Annotations.load(root)
         if self.annotations.name is None:
             self.annotations.name = str(self.gsx.manifest.get("name"))
-        self.quality = _Quality(root / QUALITY_FILE)
+        self.quality = _Sidecar(root / QUALITY_FILE)
+        self.labels = _Sidecar(root / LABELS_FILE)
         self.lock = threading.Lock()
 
     @property
@@ -128,11 +132,18 @@ class _Dataset:
             "quality_checks": q.get("checks", {}),
             "quality_summary": q.get("summary"),
             "tags": self.annotations.tags(),
+            "has_labels": bool(self.labels.get().get("episodes")),
+            "labels_model": self.labels.get().get("model"),
         }
 
     def quality_for(self, pos: int) -> dict[str, Any] | None:
         eps = self.quality.get().get("episodes") or {}
         val = eps.get(str(pos))
+        return val if isinstance(val, dict) else None
+
+    def labels_for(self, pos: int) -> dict[str, Any] | None:
+        eps = self.labels.get().get("episodes") or {}
+        val = eps.get(str(pos)) if isinstance(eps, dict) else None
         return val if isinstance(val, dict) else None
 
     def episodes(self) -> list[dict[str, Any]]:
@@ -141,6 +152,7 @@ class _Dataset:
         for pos, e in enumerate(self.manifest["episodes"]):
             q = self.quality_for(pos)
             flags = (q or {}).get("flags") or []
+            lab = self.labels_for(pos)
             out.append(
                 {
                     "pos": pos,
@@ -155,6 +167,18 @@ class _Dataset:
                         "status": q.get("status"),
                         "score": q.get("score"),
                         "checks": sorted({str(f.get("check")) for f in flags}),
+                    },
+                    "labels": None
+                    if lab is None
+                    else {
+                        "caption": lab.get("caption"),
+                        "success": lab.get("success"),
+                        "success_p": lab.get("success_p"),
+                        "steps": [
+                            str(s.get("label"))
+                            for s in lab.get("segments") or []
+                            if isinstance(s, dict)
+                        ],
                     },
                 }
             )
@@ -201,6 +225,7 @@ class _Dataset:
             "cameras": cameras,
             "annotation": self.annotations.get(pos).to_json(),
             "quality": self.quality_for(pos),
+            "labels": self.labels_for(pos),
         }
 
 

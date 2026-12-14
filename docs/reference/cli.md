@@ -8,6 +8,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`inspect`](#inspect) | Show what a source dataset contains (reads the first episode). |
 | [`pack`](#pack) | Read a source dataset and write .gsx shards, manifest and norm stats. |
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
+| [`label`](#label) | Caption episodes, name their steps and guess success with a local vision-language model. |
+| [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
 | [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
@@ -109,6 +111,54 @@ gripstream check [OPTIONS] SOURCE
 | `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
+
+## label
+
+Caption episodes, name their steps and guess success with a local vision-language model.
+
+Writes labels.json next to the manifest (the review dashboard shows it). Saves after every
+episode, so an interrupted run continues where it stopped.
+
+```
+gripstream label [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Hugging Face model id, or the model name on --server. Default: Qwen/Qwen3-VL-4B-Instruct (use Qwen/Qwen3-VL-2B-Instruct for speed). |
+| `--server` |  | Base URL of an OpenAI-compatible server (vLLM, Ollama, llama.cpp), for example http://localhost:11434/v1. Default: run the model in this process. |
+| `--camera` |  | Camera stream to look at (default: first). |
+| `--episodes` |  | Positions to label, e.g. 0-9,12. |
+| `--task-hint`, `--no-task-hint` |  | Tell the model the dataset's task text when writing captions. |
+| `--gripper` |  | Gripper column STREAM:DIM for step boundaries (default: named *gripper*). |
+| `--segment-s` | `3.0` | Step length when there is no gripper signal. |
+| `--max-segments` | `8` | Most steps per episode. |
+| `--caption-frames` | `4` | Frames shown for the caption. |
+| `--success`, `--no-success` |  | Ask whether each episode succeeded. |
+| `--device` | `cpu` | Torch device for the in-process model. |
+| `--dtype` | `auto` | auto, bfloat16, float16 or float32. |
+| `--max-side` | `448` | Frames are shrunk to this many pixels per side. |
+| `--overwrite`, `--no-overwrite` |  | Label again episodes that this model already labelled. |
+
+## labels
+
+Show the labels written by `gripstream label`, or list episodes by success guess.
+
+```
+gripstream labels [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--select` |  | Print matching episode positions, comma separated: success, failure or unknown. |
 
 ## export
 

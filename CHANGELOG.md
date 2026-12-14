@@ -24,6 +24,10 @@ to them).
   padding with masks and per-dataset normalisation (M13).
 - Remote streaming: open packed datasets from `s3://`, `gs://` and `https://` through fsspec
   with a sparse on-disk block cache and read-ahead (`remote` extra) (M14).
+- VLM auto-labelling: `gripstream label` writes captions, timed steps and a success guess per
+  episode to a `labels.json` sidecar with a local Hugging Face model (default Qwen3-VL-4B, runs
+  on CPU) or any OpenAI-compatible server; the review dashboard shows them; `gripstream labels`
+  lists or selects them; new `label` extra (M15).
 - Release tooling: version read from `gripstream/__init__.py`, CI builds the wheel and sdist
   and runs `scripts/smoke_test.py` against the wheel in a clean venv, and a tag-triggered
   workflow attaches them to a GitHub release (PyPI publishing is opt-in) (M17).
