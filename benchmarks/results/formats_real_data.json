@@ -1,0 +1,181 @@
+{
+  "zarr": {
+    "format": "zarr",
+    "episodes": 206,
+    "packed_episodes": 30,
+    "streams": {
+      "action": {
+        "kind": "action",
+        "shape": [
+          2
+        ],
+        "rate_hz": 10.0
+      },
+      "observation.images.img": {
+        "kind": "camera",
+        "shape": [
+          96,
+          96,
+          3
+        ],
+        "rate_hz": 10.0
+      },
+      "observation.keypoint": {
+        "kind": "state",
+        "shape": [
+          9,
+          2
+        ],
+        "rate_hz": 10.0
+      },
+      "observation.n_contacts": {
+        "kind": "other",
+        "shape": [
+          1
+        ],
+        "rate_hz": 10.0
+      },
+      "observation.state": {
+        "kind": "state",
+        "shape": [
+          5
+        ],
+        "rate_hz": 10.0
+      }
+    },
+    "first_episode_read_s": 0.24,
+    "pack_s": 1.73,
+    "decoded_bytes": 105374344,
+    "packed_bytes": 1369543,
+    "lowdim_bit_exact": true,
+    "camera_psnr_min_db": 36.7,
+    "ok": true
+  },
+  "rlds": {
+    "format": "rlds",
+    "episodes": 14,
+    "packed_episodes": 14,
+    "streams": {
+      "observation.state": {
+        "kind": "state",
+        "shape": [
+          7
+        ],
+        "rate_hz": 10.0
+      },
+      "observation.images.image": {
+        "kind": "camera",
+        "shape": [
+          128,
+          128,
+          3
+        ],
+        "rate_hz": 10.0
+      },
+      "language_embedding": {
+        "kind": "other",
+        "shape": [
+          512
+        ],
+        "rate_hz": 10.0
+      },
+      "action": {
+        "kind": "action",
+        "shape": [
+          8
+        ],
+        "rate_hz": 10.0
+      },
+      "next.reward": {
+        "kind": "other",
+        "shape": [
+          1
+        ],
+        "rate_hz": 10.0
+      },
+      "discount": {
+        "kind": "other",
+        "shape": [
+          1
+        ],
+        "rate_hz": 10.0
+      },
+      "next.done": {
+        "kind": "other",
+        "shape": [
+          1
+        ],
+        "rate_hz": 10.0
+      }
+    },
+    "first_episode_read_s": 0.13,
+    "pack_s": 1.64,
+    "decoded_bytes": 105203988,
+    "packed_bytes": 3510473,
+    "lowdim_bit_exact": true,
+    "camera_psnr_min_db": 31.9,
+    "ok": true
+  },
+  "mcap": {
+    "format": "ros",
+    "episodes": 1,
+    "packed_episodes": 1,
+    "streams": {
+      "observation.images.camera_rgb": {
+        "kind": "camera",
+        "shape": [
+          480,
+          640,
+          3
+        ],
+        "rate_hz": 31.15
+      },
+      "observation.imu": {
+        "kind": "state",
+        "shape": [
+          10
+        ],
+        "rate_hz": 863.68
+      }
+    },
+    "first_episode_read_s": 1.54,
+    "pack_s": 1.26,
+    "decoded_bytes": 736043120,
+    "packed_bytes": 5270206,
+    "lowdim_bit_exact": true,
+    "camera_psnr_min_db": 30.9,
+    "ok": true
+  },
+  "video": {
+    "format": "video",
+    "episodes": 3,
+    "packed_episodes": 3,
+    "streams": {
+      "observation.images.main": {
+        "kind": "camera",
+        "shape": [
+          96,
+          96,
+          3
+        ],
+        "rate_hz": 10.0
+      }
+    },
+    "first_episode_read_s": 0.03,
+    "pack_s": 0.13,
+    "decoded_bytes": 11612160,
+    "packed_bytes": 125768,
+    "lowdim_bit_exact": true,
+    "camera_psnr_min_db": 39.4,
+    "ok": true
+  },
+  "ros1_vs_mcap_identical": true,
+  "export_lerobot": {
+    "episodes": 30,
+    "frames": 3797,
+    "fps": 10,
+    "actions_bit_exact": true,
+    "frame_psnr_db": 45.6,
+    "ok": true
+  }
+}

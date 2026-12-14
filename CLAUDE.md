@@ -26,7 +26,9 @@ the shard format spec is `docs/FORMAT.md`.
   forked workers. Do not switch the default to "fork".
 
 ## Layout
-- `ingest/`: readers (`hdf5.py`, `lerobot.py`), `open_dataset()` picks one
+- `ingest/`: readers (`hdf5.py`, `lerobot.py`, `zarr.py`, `ros.py`, `rlds.py`,
+  `video_folder.py`), `open_dataset()` picks one; see `docs/FORMATS.md`
+- `export/`: writers back to other formats (`lerobot.py`: LeRobot v3.0)
 - `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout
 - `loader/`: `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data
