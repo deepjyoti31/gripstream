@@ -220,16 +220,29 @@ class LeRobotReader(Reader):
         else:
             ts = np.arange(n, dtype=np.float64) / self.fps
 
+        # decode every camera at once: FFmpeg releases the GIL, so this scales with cores
+        decoded: dict[str, Any] = {}
+        videos = [k for k in self.video_keys if k not in _SKIP_COLUMNS]
+        if videos:
+            from concurrent.futures import ThreadPoolExecutor
+
+            def _decode(key: str) -> npt.NDArray[np.uint8]:
+                path, start, end = ep.videos[key]
+                if end is None:  # v2: one file per episode
+                    end = start + n / self.fps
+                frames, _ = decode_time_range(path, start, end)
+                return frames
+
+            with ThreadPoolExecutor(len(videos)) as pool:
+                decoded = dict(zip(videos, pool.map(_decode, videos), strict=True))
+
         streams: dict[str, Stream] = {}
         for name, feat in self.features.items():
             if name in _SKIP_COLUMNS:
                 continue
             kind = _kind(name, feat)
             if feat.get("dtype") == "video":
-                path, start, end = ep.videos[name]
-                if end is None:  # v2: one file per episode
-                    end = start + n / self.fps
-                frames, _ = decode_time_range(path, start, end)
+                frames = decoded[name]
                 if frames.shape[0] != n:
                     frames = _fit_length(frames, n, name, ep.index)
                 streams[name] = Stream(name, kind, frames, ts.copy())

@@ -118,3 +118,69 @@ def test_bad_file(tmp_path: Path) -> None:
     p.write_bytes(b"nope" * 10)
     with pytest.raises(ValueError):
         read_footer(p)
+
+
+@pytest.mark.parametrize("codec", ["h264", "ffv1"])
+def test_packet_chunk_partial_decode(codec: str) -> None:
+    from gripstream.video import PacketDecoder, encode_packets
+
+    frames = (
+        make_episode(0, num_frames=20, image_size=(32, 48)).streams["observation.images.cam0"].data
+    )
+    chunk = encode_packets(frames, 10.0, codec=codec, gop=20)
+    dec = PacketDecoder()
+    full = dec.decode(chunk, codec, (32, 48))
+    assert len(full) == 20
+    first = dec.decode(chunk, codec, (32, 48), count=7)  # same decoder, reused after a flush
+    assert len(first) == 7
+    for a, b in zip(first, full[:7], strict=True):
+        np.testing.assert_array_equal(a.to_ndarray(format="rgb24"), b.to_ndarray(format="rgb24"))
+    got = np.stack([f.to_ndarray(format="rgb24") for f in full])
+    if codec == "ffv1":
+        np.testing.assert_array_equal(got, frames)
+    else:
+        assert psnr(got, frames) > 30
+
+
+def test_reads_v0_mp4_chunks(tmp_path: Path) -> None:
+    """Datasets packed before v1 (one MP4 per camera chunk) still read."""
+    import msgpack
+
+    from gripstream.format.shard import _HEADER, _TRAILER, MAGIC
+    from gripstream.video import PacketDecoder, encode_frames
+
+    ep = make_episode(0, num_frames=30, image_size=(32, 48))
+    pack([ep], tmp_path / "o", PackOptions(profile="random_access"))
+    shard = tmp_path / "o" / "shards" / "shard-00000.gsx"
+    raw = shard.read_bytes()
+    off, ln, _ = _TRAILER.unpack(raw[-_TRAILER.size :])
+    footer = msgpack.unpackb(raw[off : off + ln], raw=False)
+    out = bytearray(_HEADER.pack(MAGIC, 0, 0, 0))
+    dec = PacketDecoder()
+    for e in footer["episodes"]:
+        for s in e["streams"].values():
+            ts = s["timestamps"]
+            s["timestamps"] = [len(out), ts[1]]
+            out += raw[ts[0] : ts[0] + ts[1]]
+            camera = s.pop("container", None) == "packets"
+            new_chunks = []
+            for c_off, c_len, start, count in s["chunks"]:
+                data = raw[c_off : c_off + c_len]
+                if camera:
+                    frames = dec.decode(data, s["codec"], (32, 48))
+                    rgb = np.stack([f.to_ndarray(format="rgb24") for f in frames])
+                    data = encode_frames(rgb, 10.0, gop=count)
+                new_chunks.append([len(out), len(data), start, count])
+                out += data
+            s["chunks"] = new_chunks
+    footer["version"] = 0
+    packed = msgpack.packb(footer, use_bin_type=True)
+    foot_off = len(out)
+    out += packed + _TRAILER.pack(foot_off, len(packed), MAGIC)
+    shard.write_bytes(bytes(out))
+
+    ds = GsxDataset(tmp_path / "o")
+    assert "container" not in ds._episode_footer(0)["streams"]["observation.images.cam0"]
+    cam = ds.read(0, "observation.images.cam0", 3, 12)
+    assert psnr(cam, ep.streams["observation.images.cam0"].data[3:12]) > 28
+    np.testing.assert_array_equal(ds.read(0, "action"), ep.streams["action"].data)

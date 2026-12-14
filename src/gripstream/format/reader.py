@@ -18,26 +18,38 @@ from gripstream.format.shard import read_footer
 from gripstream.schema import Episode, Stream, StreamKind
 
 
+class _Frames:
+    """A decoded prefix of one video chunk, kept as av.VideoFrame (YUV, converted on read)."""
+
+    def __init__(self, frames: list[Any], complete: bool) -> None:
+        self.frames = frames
+        self.complete = complete
+        self.nbytes = sum(int(f.width) * int(f.height) * 3 // 2 for f in frames)
+
+
 class _LRU:
+    """Least-recently-used cache of numpy arrays or `_Frames`, bounded by `nbytes`."""
+
     def __init__(self, max_bytes: int) -> None:
         self.max_bytes = max_bytes
-        self._d: OrderedDict[tuple[Any, ...], npt.NDArray[Any]] = OrderedDict()
+        self._d: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self._bytes = 0
         self._lock = threading.Lock()
 
-    def get(self, key: tuple[Any, ...]) -> npt.NDArray[Any] | None:
+    def get(self, key: tuple[Any, ...]) -> Any:
         with self._lock:
             v = self._d.get(key)
             if v is not None:
                 self._d.move_to_end(key)
             return v
 
-    def put(self, key: tuple[Any, ...], value: npt.NDArray[Any]) -> None:
+    def put(self, key: tuple[Any, ...], value: Any) -> None:
         if self.max_bytes <= 0 or value.nbytes > self.max_bytes:
             return
         with self._lock:
-            if key in self._d:
-                return
+            old = self._d.pop(key, None)
+            if old is not None:
+                self._bytes -= old.nbytes
             self._d[key] = value
             self._bytes += value.nbytes
             while self._bytes > self.max_bytes:
@@ -52,6 +64,7 @@ class _StreamIndex:
     shape: tuple[int, ...]
     length: int
     codec: str
+    container: str  # "packets" (v1) or "file" (v0: one MP4/MKV per chunk)
     chunks: list[tuple[int, int, int, int]]  # offset, length, start, count
     timestamps: tuple[int, int]
 
@@ -77,6 +90,7 @@ class GsxDataset:
         self._pid = os.getpid()
         self._cache = _LRU(cache_bytes)
         self._lock = threading.Lock()
+        self._decoder: Any = None
 
     # -- metadata ----------------------------------------------------------------------------
 
@@ -104,6 +118,7 @@ class GsxDataset:
         if os.getpid() != self._pid:  # forked into a worker: reopen files
             self._fds, self._pid = {}, os.getpid()
             self._cache = _LRU(self._cache.max_bytes)
+            self._decoder = None
         fd = self._fds.get(shard)
         if fd is None:
             path = self.root / self.manifest["shards"][shard]["file"]
@@ -139,6 +154,7 @@ class GsxDataset:
             shape=tuple(m["shape"]),
             length=int(m["length"]),
             codec=m["codec"] if "codec" in m else "zstd-shuffle",
+            container=m.get("container", "file"),
             chunks=[(int(c[0]), int(c[1]), int(c[2]), int(c[3])) for c in m.get("chunks", [])],
             timestamps=(int(m["timestamps"][0]), int(m["timestamps"][1])),
         )
@@ -147,7 +163,7 @@ class GsxDataset:
 
     def _chunk(self, ep: int, name: str, ci: int) -> npt.NDArray[Any]:
         key = (ep, name, ci)
-        cached = self._cache.get(key)
+        cached: npt.NDArray[Any] | None = self._cache.get(key)
         if cached is not None:
             return cached
         idx = self._stream(ep, name)
@@ -165,11 +181,53 @@ class GsxDataset:
         self._cache.put(key, arr)
         return arr
 
+    def _video(self, ep: int, name: str, ci: int, need: int) -> list[Any]:
+        """At least the first `need` decoded frames of a packet chunk.
+
+        The first read of a chunk decodes only up to `need`, which is all a random read pays.
+        If a later read needs more of the same chunk, the whole chunk is decoded, so a chunk is
+        decoded at most about twice however its frames are visited.
+        """
+        key = (ep, name, ci, "v")
+        cached = self._cache.get(key)
+        if cached is not None and (cached.complete or len(cached.frames) >= need):
+            return list(cached.frames)
+        if self._decoder is None:
+            from gripstream.video import PacketDecoder
+
+            self._decoder = PacketDecoder()
+        idx = self._stream(ep, name)
+        off, ln, _, count = idx.chunks[ci]
+        shard = int(self.manifest["episodes"][ep]["shard"])
+        h, w = idx.shape[0], idx.shape[1]
+        if idx.codec != "ffv1":  # 4:2:0 codecs were edge-padded to even sizes
+            h, w = h + h % 2, w + w % 2
+        if cached is not None:  # second miss on this chunk: decode all of it this time
+            need = count
+        frames = self._decoder.decode(self._pread(shard, off, ln), idx.codec, (h, w), need)
+        self._cache.put(key, _Frames(frames, complete=need >= count))
+        return list(frames)
+
+    def _read_camera(
+        self, ep: int, idx: _StreamIndex, name: str, start: int, stop: int
+    ) -> npt.NDArray[np.uint8]:
+        h, w = idx.shape[0], idx.shape[1]
+        out = np.empty((stop - start, *idx.shape), dtype=np.uint8)
+        for ci, (_, _, cstart, count) in enumerate(idx.chunks):
+            cend = cstart + count
+            if cend <= start or cstart >= stop:
+                continue
+            lo, hi = max(start, cstart), min(stop, cend)
+            frames = self._video(ep, name, ci, hi - cstart)
+            for k in range(lo, hi):
+                out[k - start] = frames[k - cstart].to_ndarray(format="rgb24")[:h, :w]
+        return out
+
     # -- public reads ------------------------------------------------------------------------
 
     def timestamps(self, ep: int, name: str) -> npt.NDArray[np.float64]:
         key = (ep, name, "ts")
-        cached = self._cache.get(key)
+        cached: npt.NDArray[np.float64] | None = self._cache.get(key)
         if cached is not None:
             return cached
         idx = self._stream(ep, name)
@@ -186,6 +244,8 @@ class GsxDataset:
         start = max(0, start)
         if stop <= start:
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
+        if idx.kind is StreamKind.CAMERA and idx.container == "packets":
+            return self._read_camera(ep, idx, name, start, stop)
         parts = []
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
             cend = cstart + count
@@ -200,6 +260,11 @@ class GsxDataset:
         if indices.size == 0:
             idx = self._stream(ep, name)
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
+        idx = self._stream(ep, name)
+        if idx.kind is StreamKind.CAMERA and idx.container == "packets":
+            uniq, inverse = np.unique(indices, return_inverse=True)
+            frames = [self.read(ep, name, int(i), int(i) + 1)[0] for i in uniq]
+            return np.stack(frames)[inverse.reshape(-1)]
         lo, hi = int(np.min(indices)), int(np.max(indices)) + 1
         block = self.read(ep, name, lo, hi)
         return block[indices - lo]
@@ -228,7 +293,7 @@ class GsxDataset:
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
-        state.update({"_fds": {}, "_lock": None, "_cache": self._cache.max_bytes})
+        state.update({"_fds": {}, "_lock": None, "_cache": self._cache.max_bytes, "_decoder": None})
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:

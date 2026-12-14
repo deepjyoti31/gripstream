@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,7 @@ class PackOptions:
     lowdim_chunk: int = 1024  # samples per low-dim chunk
     shard_bytes: int = 256 * 1024 * 1024
     zstd_level: int = 9
+    workers: int | None = None  # encoder threads (default: CPU count)
 
     def gop_frames(self, fps: float) -> int:
         seconds = self.gop_seconds
@@ -43,10 +46,15 @@ class PackOptions:
 
 
 def _encode_camera(
-    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions
-) -> list[tuple[bytes, int, int]]:
-    """Split frames into GOP-sized chunks, each its own small video file starting on a keyframe."""
-    from gripstream.video import encode_frames
+    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions, pool: ThreadPoolExecutor
+) -> list[tuple[Future[bytes], int, int]]:
+    """Split frames into GOP-sized chunks, each encoded on its own from a keyframe.
+
+    Chunks are encoded in parallel on `pool`, one single-threaded encoder each: FFmpeg
+    releases the GIL, and chunk-level parallelism scales better than x264's own threads on
+    short GOPs.
+    """
+    from gripstream.video import encode_packets
 
     t, h, w, _ = frames.shape
     if opts.codec != "ffv1" and (h % 2 or w % 2):
@@ -55,9 +63,8 @@ def _encode_camera(
     out = []
     for start in range(0, t, gop):
         chunk = frames[start : start + gop]
-        out.append(
-            (encode_frames(chunk, fps, codec=opts.codec, crf=opts.crf, gop=gop), start, len(chunk))
-        )
+        fut = pool.submit(encode_packets, chunk, fps, opts.codec, opts.crf, gop, 1)
+        out.append((fut, start, len(chunk)))
     return out
 
 
@@ -78,6 +85,7 @@ class DatasetWriter:
         self._stats = StatsAccumulator()
         self._spec: DatasetSpec | None = None
         self.source_format: str | None = None
+        self._pool: ThreadPoolExecutor | None = None
 
     def __enter__(self) -> DatasetWriter:
         return self
@@ -110,6 +118,13 @@ class DatasetWriter:
         if self._spec is None:
             self._spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
         shard = self._open_shard()
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
+        encoded = {  # start every camera at once so all cores stay busy
+            name: _encode_camera(np.asarray(s.data), s.rate_hz or 30.0, self.opts, self._pool)
+            for name, s in episode.streams.items()
+            if s.kind is StreamKind.CAMERA and s.num_samples
+        }
         streams_meta: dict[str, Any] = {}
         for name, s in episode.streams.items():
             ts_off, ts_len = shard.append(
@@ -122,13 +137,12 @@ class DatasetWriter:
                 "length": s.num_samples,
                 "timestamps": [ts_off, ts_len],
             }
-            if s.kind is StreamKind.CAMERA and s.num_samples:
-                fps = s.rate_hz or 30.0
+            if name in encoded:
                 chunks = []
-                for data, start, count in _encode_camera(np.asarray(s.data), fps, self.opts):
-                    off, ln = shard.append(data)
+                for fut, start, count in encoded[name]:
+                    off, ln = shard.append(fut.result())
                     chunks.append([off, ln, start, count])
-                meta.update({"codec": self.opts.codec, "chunks": chunks})
+                meta.update({"codec": self.opts.codec, "container": "packets", "chunks": chunks})
             else:
                 chunks = []
                 step = self.opts.lowdim_chunk
@@ -163,6 +177,9 @@ class DatasetWriter:
 
     def close(self) -> dict[str, Any]:
         self._close_shard()
+        if self._pool is not None:
+            self._pool.shutdown()
+            self._pool = None
         spec = self._spec
         manifest: dict[str, Any] = {
             "format": "gsx",
@@ -173,6 +190,7 @@ class DatasetWriter:
                 "profile": self.opts.profile,
                 "codec": self.opts.codec,
                 "crf": self.opts.crf,
+                "gop_seconds": self.opts.gop_frames(1000.0) / 1000.0,
                 "lowdim_chunk": self.opts.lowdim_chunk,
             },
             "streams": {

@@ -5,8 +5,8 @@ packs them into compact sharded `.gsx` files (video codec for cameras, zstd for 
 action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
 own machines.
 
-Status: pre-release. Milestones M0 to M5 are done (readers, shard format, dataloader, CLI);
-M6 (benchmarks against LeRobot on real datasets) is next. See [docs/PLAN.md](docs/PLAN.md).
+Status: v0.1.0. Milestones M0 to M6 are done: readers, shard format, dataloader, CLI, and
+benchmarks against LeRobot on real Hugging Face datasets. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Quick start (development)
 
@@ -16,16 +16,103 @@ uv run pytest -q
 uv run gripstream --help
 ```
 
-## Planned usage
+## Usage
 
 ```bash
-gripstream ingest lerobot/pusht --out data/pusht_raw
-gripstream pack data/pusht_raw --out data/pusht_gsx
+gripstream inspect lerobot/pusht                  # Hub repo id or local folder, LeRobot or HDF5
+gripstream pack lerobot/pusht --out data/pusht_gsx
 gripstream info data/pusht_gsx
+gripstream verify data/pusht_gsx
+gripstream bench data/pusht_gsx --shuffle chunk
 ```
 
 ```python
-from gripstream.loader import GsxDataset
+from gripstream.loader import GsxTorchDataset, make_dataloader
 
-ds = GsxDataset("data/pusht_gsx", delta_timestamps={"action": [i / 10 for i in range(16)]})
+ds = GsxTorchDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8")
+loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
+for batch in loader:
+    ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
 ```
+
+Pick the profile and shuffle by camera load:
+
+- small images (pusht-sized): `--profile compact`, any shuffle.
+- large or many cameras (ALOHA-sized): `--profile random_access` with `shuffle="chunk"`.
+  The chunk sampler gives each loader worker a pool of short video segments, so a GOP is
+  decoded about once instead of once per sample. Batches mix fewer episodes than a global
+  shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
+
+## Benchmarks vs LeRobot
+
+Reproduce with one script (it downloads, packs, checks quality and parity, and times both
+loaders; LeRobot runs in its own environment because it pins another PyAV):
+
+```bash
+uv venv ../lerobot-env/.venv
+uv pip install --python ../lerobot-env/.venv/bin/python 'lerobot[dataset]'
+uv run python benchmarks/m6_vs_lerobot.py --lerobot-python ../lerobot-env/.venv/bin/python
+```
+
+Results below: 4-core Intel Xeon 2.3 GHz cloud VM, no GPU, 4 loader workers, 300 timed batches,
+gripstream 0.1.0 (H.264, CRF 23) vs LeRobot 0.7.1 (torchcodec, AV1 originals from the Hub),
+2026-12-14. Both loaders return uint8 images, every stream and a 16-step action chunk. "Wait"
+is the time the training loop blocks in `next()` with no model step, so it is the loader's
+worst case; with a GPU step in between, waits shrink. Raw numbers:
+[benchmarks/results/cloud-4core.json](benchmarks/results/cloud-4core.json).
+
+#### lerobot/pusht
+
+206 episodes, 25650 frames at 10 Hz; cameras: image 96x96
+
+| | Size on disk | vs LeRobot | Camera PSNR (mean / min) | State, action | Pack time |
+| --- | --- | --- | --- | --- | --- |
+| LeRobot original | 7.2 MB | 1.00x | reference | reference | |
+| gripstream `compact` | 4.1 MB | 1.77x smaller | 39.6 / 39.3 dB | bit-exact | 13 s |
+| gripstream `random_access` | 8.0 MB | 0.90x smaller | 39.0 / 38.7 dB | bit-exact | 14 s |
+
+| Loader | Shuffle | Samples/s | Wait p50 | Wait p95 | Episodes per batch |
+| --- | --- | --- | --- | --- | --- |
+| gripstream `compact` | chunk | 7271 | 0.5 ms | 37.2 ms | 36.4 |
+| gripstream `compact` | block | 6555 | 0.5 ms | 51.8 ms | 8.4 |
+| gripstream `compact` | global | 5499 | 0.5 ms | 58.8 ms | 54.8 |
+| gripstream `random_access` | chunk | 6639 | 0.5 ms | 47.3 ms | 39.6 |
+| gripstream `random_access` | block | 5476 | 0.5 ms | 52.9 ms | 8.4 |
+| gripstream `random_access` | global | 5241 | 0.6 ms | 52.0 ms | 54.8 |
+| lerobot | global | 3722 | 0.5 ms | 82.5 ms | 54.4 |
+
+Sample parity on 24 items at the same (episode, frame) as LeRobot: state and 16-step action chunk bit-exact, padding masks equal, images at least 38.4 dB PSNR.
+
+#### lerobot/aloha_static_coffee
+
+50 episodes, 55000 frames at 50 Hz; cameras: cam_high 480x640, cam_left_wrist 480x640, cam_low 480x640, cam_right_wrist 480x640
+
+| | Size on disk | vs LeRobot | Camera PSNR (mean / min) | State, action | Pack time |
+| --- | --- | --- | --- | --- | --- |
+| LeRobot original | 1.5 GB | 1.00x | reference | reference | |
+| gripstream `compact` | 294.6 MB | 5.07x smaller | 38.3 / 37.9 dB | bit-exact | 462 s |
+| gripstream `random_access` | 343.6 MB | 4.35x smaller | 38.3 / 37.8 dB | bit-exact | 427 s |
+
+| Loader | Shuffle | Samples/s | Wait p50 | Wait p95 | Episodes per batch |
+| --- | --- | --- | --- | --- | --- |
+| gripstream `compact` | chunk | 327 | 3.0 ms | 76.9 ms | 1.0 |
+| gripstream `compact` | block | 23 | 6.4 ms | 1468.2 ms | 5.3 |
+| gripstream `compact` | global | 23 | 5.9 ms | 1537.3 ms | 7.4 |
+| gripstream `random_access` | chunk | 414 | 3.3 ms | 76.8 ms | 5.2 |
+| gripstream `random_access` | block | 127 | 5.2 ms | 259.3 ms | 5.3 |
+| gripstream `random_access` | global | 116 | 7.4 ms | 263.9 ms | 7.4 |
+| lerobot | global | 159 | 32.2 ms | 149.5 ms | 7.4 |
+
+Sample parity on 24 items at the same (episode, frame) as LeRobot: state and 16-step action chunk bit-exact, padding masks equal, images at least 36.7 dB PSNR.
+
+What the first run exposed, and what changed:
+
+- **Random reads of small frames were slow** (pusht global shuffle 789 samples/s vs LeRobot's
+  2980). Opening one MP4 per GOP chunk cost about 1 ms, and every read decoded the whole GOP.
+  Shard format v1 stores raw packets that go into a long-lived decoder and decodes only up to
+  the requested frame.
+- **Packing 4 cameras at 480x640 was on track for an hour.** Cameras are now decoded and GOP
+  chunks encoded in parallel threads: about 8 minutes for aloha_static_coffee on 4 cores.
+- **Long GOPs and big frames starve a global shuffle** (23 samples/s vs LeRobot's 159). The
+  `random_access` profile gets 116, and the new `chunk` shuffle 414 (2.6x LeRobot) while the
+  files stay 4.3x smaller.
