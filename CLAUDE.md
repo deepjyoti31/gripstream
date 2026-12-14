@@ -31,4 +31,5 @@ the shard format spec is `docs/FORMAT.md`.
 - `export/`: writers back to other formats (`lerobot.py`: LeRobot v3.0)
 - `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout
 - `loader/`: `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+- `labels/`: `gripstream label` (VLM captions, steps, success guess -> `labels.json`)
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

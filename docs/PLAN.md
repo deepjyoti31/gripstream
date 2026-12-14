@@ -112,7 +112,8 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     such as vLLM or Ollama) to write episode captions, subtask segments with times and a
     success guess to a `labels.json` sidecar that the review dashboard shows. Done when: every
     episode of a real dataset gets labels on a CPU-only machine and a spot check of 10
-    episodes finds the right objects and actions in most captions.
+    episodes finds the right objects and actions in most captions. (done: 50 so101 episodes on
+    4 CPU cores in 29 min with Qwen3-VL-4B, 10 of 10 spot-checked captions right; see README)
 17. **M16 Training examples.** Runnable examples that train a small diffusion policy and an
     ACT-style policy from packed data, plus an adapter that hands gripstream batches to
     LeRobot policies. Done when: the diffusion example trains on packed pusht on CPU and its
