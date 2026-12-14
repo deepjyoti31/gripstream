@@ -1,1 +1,6 @@
-"""format: see docs/PLAN.md for the milestone that fills this in."""
+"""The .gsx on-disk format: writer, reader and codecs. Spec in docs/FORMAT.md."""
+
+from gripstream.format.reader import GsxDataset
+from gripstream.format.writer import DatasetWriter, PackOptions, pack
+
+__all__ = ["DatasetWriter", "GsxDataset", "PackOptions", "pack"]

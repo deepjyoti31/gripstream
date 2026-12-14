@@ -1,0 +1,222 @@
+"""Pack episodes into a .gsx dataset folder: shards, manifest.json and norm_stats.json."""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from gripstream.format.codecs import encode_array
+from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
+from gripstream.schema import DatasetSpec, Episode, StreamKind
+from gripstream.stats import StatsAccumulator
+
+
+@dataclass
+class PackOptions:
+    """Pack settings.
+
+    profile: "compact" (long GOP, smallest files) or "random_access" (short GOP, faster seeks).
+    codec:   "h264" (default), "av1", or "ffv1" (lossless).
+    """
+
+    profile: str = "compact"
+    codec: str = "h264"
+    crf: int = 23
+    gop_seconds: float | None = None  # overrides the profile default
+    lowdim_chunk: int = 1024  # samples per low-dim chunk
+    shard_bytes: int = 256 * 1024 * 1024
+    zstd_level: int = 9
+
+    def gop_frames(self, fps: float) -> int:
+        seconds = self.gop_seconds
+        if seconds is None:
+            seconds = {"compact": 4.0, "random_access": 0.5}.get(self.profile)
+            if seconds is None:
+                raise ValueError(f"unknown profile {self.profile!r}")
+        return max(1, int(round(seconds * fps)))
+
+
+def _encode_camera(
+    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions
+) -> list[tuple[bytes, int, int]]:
+    """Split frames into GOP-sized chunks, each its own small video file starting on a keyframe."""
+    from gripstream.video import encode_frames
+
+    t, h, w, _ = frames.shape
+    if opts.codec != "ffv1" and (h % 2 or w % 2):
+        frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
+    gop = opts.gop_frames(fps)
+    out = []
+    for start in range(0, t, gop):
+        chunk = frames[start : start + gop]
+        out.append(
+            (encode_frames(chunk, fps, codec=opts.codec, crf=opts.crf, gop=gop), start, len(chunk))
+        )
+    return out
+
+
+class DatasetWriter:
+    """Writes episodes into rolling shards. Use as a context manager or call `close()`."""
+
+    def __init__(
+        self, out_dir: str | Path, options: PackOptions | None = None, name: str = "dataset"
+    ) -> None:
+        self.out = Path(out_dir)
+        self.opts = options or PackOptions()
+        self.name = name
+        (self.out / "shards").mkdir(parents=True, exist_ok=True)
+        self._shard: ShardFileWriter | None = None
+        self._shard_eps: list[dict[str, Any]] = []
+        self._shards: list[dict[str, Any]] = []
+        self._episodes: list[dict[str, Any]] = []
+        self._stats = StatsAccumulator()
+        self._spec: DatasetSpec | None = None
+        self.source_format: str | None = None
+
+    def __enter__(self) -> DatasetWriter:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _open_shard(self) -> ShardFileWriter:
+        if self._shard is None:
+            path = self.out / "shards" / f"shard-{len(self._shards):05d}.gsx"
+            self._shard = ShardFileWriter(path)
+            self._shard_eps = []
+        return self._shard
+
+    def _close_shard(self) -> None:
+        if self._shard is None:
+            return
+        footer = {"version": FORMAT_VERSION, "episodes": self._shard_eps}
+        size = self._shard.close(footer)
+        self._shards.append(
+            {
+                "file": f"shards/{self._shard.path.name}",
+                "num_episodes": len(self._shard_eps),
+                "bytes": size,
+            }
+        )
+        self._shard = None
+
+    def add(self, episode: Episode) -> None:
+        if self._spec is None:
+            self._spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
+        shard = self._open_shard()
+        streams_meta: dict[str, Any] = {}
+        for name, s in episode.streams.items():
+            ts_off, ts_len = shard.append(
+                encode_array(s.timestamps.astype(np.float64), self.opts.zstd_level)
+            )
+            meta: dict[str, Any] = {
+                "kind": s.kind.value,
+                "dtype": str(s.data.dtype),
+                "shape": [int(d) for d in s.data.shape[1:]],
+                "length": s.num_samples,
+                "timestamps": [ts_off, ts_len],
+            }
+            if s.kind is StreamKind.CAMERA and s.num_samples:
+                fps = s.rate_hz or 30.0
+                chunks = []
+                for data, start, count in _encode_camera(np.asarray(s.data), fps, self.opts):
+                    off, ln = shard.append(data)
+                    chunks.append([off, ln, start, count])
+                meta.update({"codec": self.opts.codec, "chunks": chunks})
+            else:
+                chunks = []
+                step = self.opts.lowdim_chunk
+                for start in range(0, s.num_samples, step):
+                    part = np.asarray(s.data[start : start + step])
+                    off, ln = shard.append(encode_array(part, self.opts.zstd_level))
+                    chunks.append([off, ln, start, int(part.shape[0])])
+                meta.update({"codec": "zstd-shuffle", "chunks": chunks})
+            streams_meta[name] = meta
+        length = max((s.num_samples for s in episode.streams.values()), default=0)
+        self._shard_eps.append(
+            {
+                "index": episode.index,
+                "task": episode.task,
+                "length": length,
+                "streams": streams_meta,
+            }
+        )
+        self._episodes.append(
+            {
+                "index": episode.index,
+                "shard": len(self._shards),
+                "local": len(self._shard_eps) - 1,
+                "length": length,
+                "duration_s": episode.duration_s,
+                "task": episode.task,
+            }
+        )
+        self._stats.add(episode)
+        if shard.size >= self.opts.shard_bytes:
+            self._close_shard()
+
+    def close(self) -> dict[str, Any]:
+        self._close_shard()
+        spec = self._spec
+        manifest: dict[str, Any] = {
+            "format": "gsx",
+            "version": FORMAT_VERSION,
+            "name": self.name,
+            "source_format": self.source_format,
+            "pack": {
+                "profile": self.opts.profile,
+                "codec": self.opts.codec,
+                "crf": self.opts.crf,
+                "lowdim_chunk": self.opts.lowdim_chunk,
+            },
+            "streams": {
+                n: {
+                    "kind": sp.kind.value,
+                    "shape": list(sp.shape),
+                    "dtype": sp.dtype,
+                    "rate_hz": sp.rate_hz,
+                }
+                for n, sp in (spec.streams.items() if spec else [])
+            },
+            "num_episodes": len(self._episodes),
+            "num_frames": int(sum(e["length"] for e in self._episodes)),
+            "total_bytes": int(sum(s["bytes"] for s in self._shards)),
+            "tasks": sorted({e["task"] for e in self._episodes if e["task"]}),
+            "episodes": self._episodes,
+            "shards": self._shards,
+        }
+        (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+        (self.out / "norm_stats.json").write_text(json.dumps(self._stats.compute(), indent=1))
+        return manifest
+
+
+def pack(
+    episodes: Iterable[Episode],
+    out_dir: str | Path,
+    options: PackOptions | None = None,
+    name: str = "dataset",
+    source_format: str | None = None,
+    progress: Callable[[int], None] | None = None,
+) -> dict[str, Any]:
+    """Pack an iterable of episodes (for example a Reader) into `out_dir`. Returns the manifest."""
+    writer = DatasetWriter(out_dir, options, name)
+    writer.source_format = source_format
+    for i, ep in enumerate(episodes):
+        writer.add(ep)
+        if progress:
+            progress(i + 1)
+    return writer.close()
+
+
+def human_bytes(n: float) -> str:
+    if n <= 0:
+        return "0 B"
+    units = ["B", "KB", "MB", "GB", "TB"]
+    k = min(int(math.log(n, 1024)), len(units) - 1)
+    return f"{n / 1024**k:.1f} {units[k]}"

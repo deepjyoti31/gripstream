@@ -1,0 +1,239 @@
+"""Read .gsx datasets: random access to any stream range of any episode."""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from gripstream.format.codecs import decode_array
+from gripstream.format.shard import read_footer
+from gripstream.schema import Episode, Stream, StreamKind
+
+
+class _LRU:
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self._d: OrderedDict[tuple[Any, ...], npt.NDArray[Any]] = OrderedDict()
+        self._bytes = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[Any, ...]) -> npt.NDArray[Any] | None:
+        with self._lock:
+            v = self._d.get(key)
+            if v is not None:
+                self._d.move_to_end(key)
+            return v
+
+    def put(self, key: tuple[Any, ...], value: npt.NDArray[Any]) -> None:
+        if self.max_bytes <= 0 or value.nbytes > self.max_bytes:
+            return
+        with self._lock:
+            if key in self._d:
+                return
+            self._d[key] = value
+            self._bytes += value.nbytes
+            while self._bytes > self.max_bytes:
+                _, old = self._d.popitem(last=False)
+                self._bytes -= old.nbytes
+
+
+@dataclass
+class _StreamIndex:
+    kind: StreamKind
+    dtype: str
+    shape: tuple[int, ...]
+    length: int
+    codec: str
+    chunks: list[tuple[int, int, int, int]]  # offset, length, start, count
+    timestamps: tuple[int, int]
+
+
+class GsxDataset:
+    """A packed dataset folder. Thread-safe for reads; open one per worker process.
+
+    `cache_bytes` bounds the decoded-chunk cache (default 512 MB).
+    """
+
+    def __init__(self, root: str | Path, cache_bytes: int = 512 * 1024 * 1024) -> None:
+        self.root = Path(root)
+        self.manifest: dict[str, Any] = json.loads((self.root / "manifest.json").read_text())
+        if self.manifest.get("format") != "gsx":
+            raise ValueError(f"{root}: not a gripstream dataset")
+        stats_path = self.root / "norm_stats.json"
+        self.norm_stats: dict[str, Any] = (
+            json.loads(stats_path.read_text()) if stats_path.exists() else {}
+        )
+        self._footers: dict[int, list[dict[str, Any]]] = {}
+        self._index: dict[tuple[int, str], _StreamIndex] = {}
+        self._fds: dict[int, int] = {}
+        self._pid = os.getpid()
+        self._cache = _LRU(cache_bytes)
+        self._lock = threading.Lock()
+
+    # -- metadata ----------------------------------------------------------------------------
+
+    @property
+    def num_episodes(self) -> int:
+        return int(self.manifest["num_episodes"])
+
+    @property
+    def episodes(self) -> list[dict[str, Any]]:
+        return list(self.manifest["episodes"])
+
+    @property
+    def stream_names(self) -> list[str]:
+        return list(self.manifest["streams"])
+
+    def episode_length(self, ep: int) -> int:
+        return int(self.manifest["episodes"][ep]["length"])
+
+    def __len__(self) -> int:
+        return self.num_episodes
+
+    # -- low level ---------------------------------------------------------------------------
+
+    def _fd(self, shard: int) -> int:
+        if os.getpid() != self._pid:  # forked into a worker: reopen files
+            self._fds, self._pid = {}, os.getpid()
+            self._cache = _LRU(self._cache.max_bytes)
+        fd = self._fds.get(shard)
+        if fd is None:
+            path = self.root / self.manifest["shards"][shard]["file"]
+            fd = os.open(path, os.O_RDONLY)
+            self._fds[shard] = fd
+        return fd
+
+    def _pread(self, shard: int, offset: int, length: int) -> bytes:
+        return os.pread(self._fd(shard), length, offset)
+
+    def _episode_footer(self, ep: int) -> dict[str, Any]:
+        info = self.manifest["episodes"][ep]
+        shard = int(info["shard"])
+        with self._lock:
+            footer = self._footers.get(shard)
+            if footer is None:
+                path = self.root / self.manifest["shards"][shard]["file"]
+                footer = read_footer(path)["episodes"]
+                self._footers[shard] = footer
+        return footer[int(info["local"])]
+
+    def _stream(self, ep: int, name: str) -> _StreamIndex:
+        key = (ep, name)
+        idx = self._index.get(key)
+        if idx is not None:
+            return idx
+        m = self._episode_footer(ep)["streams"].get(name)
+        if m is None:
+            raise KeyError(f"episode {ep} has no stream {name!r}")
+        idx = _StreamIndex(
+            kind=StreamKind(m["kind"]),
+            dtype=m["dtype"],
+            shape=tuple(m["shape"]),
+            length=int(m["length"]),
+            codec=m["codec"] if "codec" in m else "zstd-shuffle",
+            chunks=[(int(c[0]), int(c[1]), int(c[2]), int(c[3])) for c in m.get("chunks", [])],
+            timestamps=(int(m["timestamps"][0]), int(m["timestamps"][1])),
+        )
+        self._index[key] = idx
+        return idx
+
+    def _chunk(self, ep: int, name: str, ci: int) -> npt.NDArray[Any]:
+        key = (ep, name, ci)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        idx = self._stream(ep, name)
+        off, ln, _, count = idx.chunks[ci]
+        shard = int(self.manifest["episodes"][ep]["shard"])
+        raw = self._pread(shard, off, ln)
+        if idx.kind is StreamKind.CAMERA:
+            from gripstream.video import decode_frames
+
+            arr: npt.NDArray[Any] = decode_frames(raw)
+            h, w = idx.shape[0], idx.shape[1]
+            arr = arr[:count, :h, :w]
+        else:
+            arr = decode_array(raw, idx.dtype, (count, *idx.shape))
+        self._cache.put(key, arr)
+        return arr
+
+    # -- public reads ------------------------------------------------------------------------
+
+    def timestamps(self, ep: int, name: str) -> npt.NDArray[np.float64]:
+        key = (ep, name, "ts")
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        idx = self._stream(ep, name)
+        shard = int(self.manifest["episodes"][ep]["shard"])
+        raw = self._pread(shard, *idx.timestamps)
+        ts = decode_array(raw, "float64", (idx.length,))
+        self._cache.put(key, ts)
+        return ts
+
+    def read(self, ep: int, name: str, start: int = 0, stop: int | None = None) -> npt.NDArray[Any]:
+        """Samples [start, stop) of one stream; decodes only the chunks that overlap."""
+        idx = self._stream(ep, name)
+        stop = idx.length if stop is None else min(stop, idx.length)
+        start = max(0, start)
+        if stop <= start:
+            return np.zeros((0, *idx.shape), dtype=idx.dtype)
+        parts = []
+        for ci, (_, _, cstart, count) in enumerate(idx.chunks):
+            cend = cstart + count
+            if cend <= start or cstart >= stop:
+                continue
+            arr = self._chunk(ep, name, ci)
+            parts.append(arr[max(start - cstart, 0) : min(stop, cend) - cstart])
+        return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
+    def read_indices(self, ep: int, name: str, indices: npt.NDArray[np.int64]) -> npt.NDArray[Any]:
+        """Gather arbitrary sample indices (already clipped to range) from one stream."""
+        if indices.size == 0:
+            idx = self._stream(ep, name)
+            return np.zeros((0, *idx.shape), dtype=idx.dtype)
+        lo, hi = int(np.min(indices)), int(np.max(indices)) + 1
+        block = self.read(ep, name, lo, hi)
+        return block[indices - lo]
+
+    def episode(self, ep: int) -> Episode:
+        """Decode a whole episode back into the in-memory schema."""
+        info = self.manifest["episodes"][ep]
+        footer = self._episode_footer(ep)
+        streams = {}
+        for name in footer["streams"]:
+            idx = self._stream(ep, name)
+            streams[name] = Stream(name, idx.kind, self.read(ep, name), self.timestamps(ep, name))
+        return Episode(index=int(info["index"]), streams=streams, task=info.get("task"))
+
+    def close(self) -> None:
+        for fd in self._fds.values():
+            os.close(fd)
+        self._fds = {}
+
+    def __del__(self) -> None:
+        try:
+            if os.getpid() == self._pid:
+                self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __getstate__(self) -> dict[str, Any]:
+        state = self.__dict__.copy()
+        state.update({"_fds": {}, "_lock": None, "_cache": self._cache.max_bytes})
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        cache_bytes = int(state.pop("_cache"))
+        self.__dict__.update(state)
+        self._cache = _LRU(cache_bytes)
+        self._lock = threading.Lock()
+        self._pid = os.getpid()
