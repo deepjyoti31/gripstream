@@ -12,6 +12,7 @@ dataset/
   norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact)
   annotations.json   optional: human review (rating, tags, notes, marks); see below
   quality.json       optional: automatic quality-check report, read by the review dashboard
+  labels.json        optional: model captions, steps and success guesses (gripstream label)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -73,7 +74,7 @@ to sample `i` and no further.
 ## Sidecar files
 
 Sidecars sit next to `manifest.json`, never inside shards, so editing them does not touch the
-shard format or its version. Both key episodes by their position in `manifest.json`
+shard format or its version. All of them key episodes by their position in `manifest.json`
 `episodes` (as a string), which is the number the loader's `episodes=` argument takes, and
 repeat the source `index` so the file reads on its own.
 
@@ -94,6 +95,25 @@ never leaves half a file. Episode times are the stream timestamps (seconds from 
 `quality.json` is the report of the automatic quality checks (spec below). The dashboard
 reads, per episode, `status`, `score` and `flags` (`check`, `severity`, `message`, `t_start`,
 `t_end`, `stream`), plus each check's `description`; it ignores any other fields.
+
+`labels.json` is written by `gripstream label` and read with `gripstream.labels.Labels`; the
+dashboard shows the caption, the steps (on the timeline and in a list) and the success guess:
+
+```
+{"format": "gsx-labels", "version": 1, "updated": ISO-8601 UTC, "dataset": str,
+ "model": str (model of the last run), "config": {label options of the last run},
+ "episodes": {
+   "<position>": {"index": int, "caption": str,
+                  "segments": [{"t_start": s, "t_end": s, "label": str}],
+                  "success": true | false | null, "success_p": float | null,
+                  "success_answer": str, "camera": str, "model": str,
+                  "seconds": float, "created": ISO-8601 UTC}}}
+```
+
+`success_p` is the model's probability of answering "yes" when the backend exposes token
+probabilities (the in-process `transformers` backend does); `success` is `success_p >= 0.5`,
+or parsed from the text answer otherwise. Segment times use the camera's timestamps. The
+version is the file's own and is independent of `FORMAT_VERSION`.
 
 ### quality.json (report version 1)
 

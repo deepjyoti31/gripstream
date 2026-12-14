@@ -277,6 +277,13 @@ def check(
         raise typer.Exit(code=1)
 
 
+from gripstream.labels.cli import label as _label_cmd  # noqa: E402
+from gripstream.labels.cli import labels_show as _labels_cmd  # noqa: E402
+
+app.command("label")(_label_cmd)
+app.command("labels")(_labels_cmd)
+
+
 @app.command()
 def export(
     source: str = SourceArg,

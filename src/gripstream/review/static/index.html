@@ -20,7 +20,7 @@
 <div class="layout">
   <aside class="sidebar">
     <div class="filters">
-      <input id="search" type="search" placeholder="Search task, tag, note, index  ( / )" autocomplete="off">
+      <input id="search" type="search" placeholder="Search task, caption, tag, note, index  ( / )" autocomplete="off">
       <div class="filter-row">
         <select id="f-rating" title="Filter by review rating">
           <option value="">Any rating</option>
@@ -33,6 +33,12 @@
           <option value="fail">Quality: fail</option>
           <option value="warn">Quality: warn</option>
           <option value="pass">Quality: pass</option>
+        </select>
+        <select id="f-success" title="Filter by the model's success guess (gripstream label)" hidden>
+          <option value="">Any outcome</option>
+          <option value="yes">Model: success</option>
+          <option value="no">Model: failure</option>
+          <option value="unlabelled">Not labelled</option>
         </select>
       </div>
       <select id="f-tag" title="Filter by tag"><option value="">Any tag</option></select>
@@ -88,6 +94,16 @@
       <div class="field-label row">Marks <button id="add-mark" class="ghost small-btn" title="Mark the current moment (m)">+ Mark at cursor</button></div>
       <ul id="marks" class="marks"></ul>
       <div id="save-state" class="small muted"></div>
+    </section>
+    <section class="card" id="labels-card" hidden>
+      <h2>Model labels <span id="labels-status" class="status"></span></h2>
+      <p id="labels-caption" class="caption"></p>
+      <ul id="labels-steps" class="flags steps"></ul>
+      <div class="row small">
+        <button id="labels-to-notes" class="ghost small-btn" title="Copy the caption into the notes">Use caption as notes</button>
+        <button id="labels-to-marks" class="ghost small-btn" title="Add a mark at the start of each step">Steps to marks</button>
+      </div>
+      <div id="labels-meta" class="small muted"></div>
     </section>
     <section class="card" id="quality-card" hidden>
       <h2>Quality checks <span id="quality-status" class="status"></span></h2>
