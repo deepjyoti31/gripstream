@@ -1,0 +1,227 @@
+"""Feed LeRobot policies (ACT, Diffusion Policy, ...) from a packed gripstream dataset.
+
+Batches from `GsxTorchDataset` already use LeRobot's conventions: stream names are LeRobot
+keys, images are float32 CHW in [0, 1], and offsets from `delta_timestamps` come with
+`<key>_is_pad` masks. What a LeRobot policy still needs is its features, the normalisation
+stats and delta timestamps that match its config; this module builds those from the
+manifest, so a policy can train on gripstream data without a `LeRobotDataset`:
+
+    from gripstream.integrations.lerobot import LeRobotAdapter
+    from lerobot.policies.diffusion.configuration_diffusion import DiffusionConfig
+    from lerobot.policies.factory import get_policy_class, make_pre_post_processors
+
+    adapter = LeRobotAdapter("data/pusht_gsx")
+    cfg = adapter.configure(DiffusionConfig(device="cpu"))
+    policy = get_policy_class(cfg.type)(cfg)
+    pre, post = make_pre_post_processors(cfg, dataset_stats=adapter.stats())
+    for batch in adapter.dataloader(cfg, batch_size=64):
+        loss, _ = policy.forward(pre(batch))
+
+`lerobot` is imported only by `configure()` and `policy_features()`; the rest needs torch.
+Tested with lerobot 0.7.1.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from gripstream.schema import StreamKind
+
+# ImageNet channel stats: what LeRobot uses for camera normalisation when asked to.
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
+OBS_ENV_STATE = "observation.environment_state"
+
+
+def feature_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, tuple[int, ...]]]:
+    """LeRobot feature type and shape per stream: ("VISUAL", (C, H, W)), ("STATE", (D,)), ...
+
+    Mirrors LeRobot's `dataset_to_policy_features`: cameras are VISUAL (channel first),
+    `observation.environment_state` is ENV, other `observation.*` streams are STATE and
+    `action*` streams are ACTION. Streams with other names are left out.
+    """
+    out: dict[str, tuple[str, tuple[int, ...]]] = {}
+    for key, s in manifest["streams"].items():
+        shape = tuple(int(x) for x in s["shape"])
+        if s["kind"] == StreamKind.CAMERA.value:
+            h, w = shape[:2]
+            c = shape[2] if len(shape) > 2 else 1
+            out[key] = ("VISUAL", (c, h, w))
+        elif key == OBS_ENV_STATE:
+            out[key] = ("ENV", shape)
+        elif key.startswith("observation"):
+            out[key] = ("STATE", shape)
+        elif key.startswith("action"):
+            out[key] = ("ACTION", shape)
+    return out
+
+
+def delta_timestamps(
+    config: Any, fps: float, features: dict[str, tuple[str, tuple[int, ...]]]
+) -> dict[str, list[float]]:
+    """LeRobot's `resolve_delta_timestamps` for a policy config, from frame offsets to seconds."""
+    out: dict[str, list[float]] = {}
+    obs = getattr(config, "observation_delta_indices", None)
+    act = getattr(config, "action_delta_indices", None)
+    rew = getattr(config, "reward_delta_indices", None)
+    for key, (ftype, _) in features.items():
+        idx = act if ftype == "ACTION" else obs
+        if key == "next.reward":
+            idx = rew
+        if idx is not None:
+            out[key] = [i / fps for i in idx]
+    return out
+
+
+class LeRobotAdapter:
+    """Features, stats, delta timestamps and a DataLoader for one packed dataset."""
+
+    def __init__(self, root: str | Path, rename_map: dict[str, str] | None = None) -> None:
+        self.root = Path(root)
+        self.manifest: dict[str, Any] = json.loads((self.root / "manifest.json").read_text())
+        stats_path = self.root / "norm_stats.json"
+        self.norm_stats: dict[str, Any] = (
+            json.loads(stats_path.read_text()) if stats_path.exists() else {}
+        )
+        self.rename_map = dict(rename_map or {})
+        self.specs = feature_specs(self.manifest)
+
+    @property
+    def fps(self) -> float:
+        """Rate of the action stream (or the first stream), which delta indices count in."""
+        streams = self.manifest["streams"]
+        key = "action" if "action" in streams else next(iter(streams))
+        fps = float(streams[key]["rate_hz"])
+        return float(round(fps)) if abs(fps - round(fps)) < 1e-3 else fps  # 9.999998 -> 10
+
+    def _key(self, stream: str) -> str:
+        return self.rename_map.get(stream, stream)
+
+    def policy_features(self) -> dict[str, Any]:
+        """`{key: PolicyFeature}` for every stream a LeRobot policy can use."""
+        from lerobot.configs.types import FeatureType, PolicyFeature
+
+        return {
+            self._key(k): PolicyFeature(type=FeatureType[t], shape=shape)
+            for k, (t, shape) in self.specs.items()
+        }
+
+    def configure(self, config: Any, cameras: Sequence[str] | None = None) -> Any:
+        """Fill a LeRobot policy config's input and output features from this dataset.
+
+        cameras: which camera streams to give the policy (default: all).
+        """
+        feats = self.policy_features()
+        if cameras is not None:
+            keep = {self._key(c) for c in cameras}
+            feats = {k: f for k, f in feats.items() if f.type.value != "VISUAL" or k in keep}
+        config.output_features = {k: f for k, f in feats.items() if f.type.value == "ACTION"}
+        config.input_features = {k: f for k, f in feats.items() if f.type.value != "ACTION"}
+        return config
+
+    def stats(self, as_tensors: bool = True) -> dict[str, dict[str, Any]]:
+        """Normalisation stats in LeRobot's layout (`mean`, `std`, `min`, `max`, `q01`, `q99`).
+
+        Low-dim stats come from norm_stats.json. Cameras get ImageNet mean and std with shape
+        (C, 1, 1), and min 0 and max 1 (images are in [0, 1]).
+        """
+        out: dict[str, dict[str, Any]] = {}
+        for k, (ftype, shape) in self.specs.items():
+            if ftype == "VISUAL":
+                c = shape[0]
+                mean = np.array(IMAGENET_MEAN[:c] if c == 3 else [0.5] * c, np.float32)
+                std = np.array(IMAGENET_STD[:c] if c == 3 else [0.25] * c, np.float32)
+                d = {
+                    "mean": mean.reshape(c, 1, 1),
+                    "std": std.reshape(c, 1, 1),
+                    "min": np.zeros((c, 1, 1), np.float32),
+                    "max": np.ones((c, 1, 1), np.float32),
+                }
+            elif k in self.norm_stats:
+                s = self.norm_stats[k]
+                d = {
+                    "mean": np.asarray(s["mean"], np.float32),
+                    "std": np.asarray(s["std"], np.float32),
+                    "min": np.asarray(s["min"], np.float32),
+                    "max": np.asarray(s["max"], np.float32),
+                }
+                if "p01" in s and "p99" in s:
+                    d["q01"] = np.asarray(s["p01"], np.float32)
+                    d["q99"] = np.asarray(s["p99"], np.float32)
+            else:
+                continue
+            out[self._key(k)] = d
+        if as_tensors:
+            import torch
+
+            return {k: {n: torch.from_numpy(v) for n, v in d.items()} for k, d in out.items()}
+        return out
+
+    def delta_timestamps(self, config: Any) -> dict[str, list[float]]:
+        """Seconds offsets per stream for the policy's observation and action windows."""
+        specs = self.specs
+        used = {*getattr(config, "input_features", {}), *getattr(config, "output_features", {})}
+        if used:
+            specs = {k: v for k, v in specs.items() if self._key(k) in used}
+        return delta_timestamps(config, self.fps, specs)
+
+    def dataset(self, config: Any, **kwargs: Any) -> Any:
+        """A `GsxTorchDataset` that yields what the configured policy reads."""
+        from gripstream.loader.torch import GsxTorchDataset
+
+        delta: dict[str, Sequence[float]] = dict(self.delta_timestamps(config))
+        used = {*getattr(config, "input_features", {}), *getattr(config, "output_features", {})}
+        streams = [k for k in self.specs if not used or self._key(k) in used]
+        return _Renamed(
+            GsxTorchDataset(self.root, delta_timestamps=delta, streams=streams, **kwargs),
+            self.rename_map,
+        )
+
+    def dataloader(
+        self,
+        config: Any,
+        batch_size: int = 64,
+        shuffle: str | None = "global",
+        num_workers: int = 2,
+        seed: int = 0,
+        dataset_kwargs: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """`make_dataloader` over `dataset(config)`; uniform shuffling by default, as LeRobot."""
+        from gripstream.loader.torch import make_dataloader
+
+        ds = self.dataset(config, **(dataset_kwargs or {}))
+        return make_dataloader(
+            ds, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers, seed=seed, **kwargs
+        )
+
+
+class _Renamed:
+    """Wraps a GsxTorchDataset and renames keys of every item (and their `_is_pad` masks)."""
+
+    def __init__(self, inner: Any, rename_map: dict[str, str]) -> None:
+        self.inner = inner
+        self.rename_map = rename_map
+
+    def __len__(self) -> int:
+        return len(self.inner)
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "inner":  # not set yet (during unpickling)
+            raise AttributeError(name)
+        return getattr(self.inner, name)
+
+    def __getitem__(self, i: int) -> dict[str, Any]:
+        item: dict[str, Any] = self.inner[i]
+        if not self.rename_map:
+            return item
+        out: dict[str, Any] = {}
+        for k, v in item.items():
+            base, pad = (k[: -len("_is_pad")], "_is_pad") if k.endswith("_is_pad") else (k, "")
+            out[self.rename_map.get(base, base) + pad] = v
+        return out

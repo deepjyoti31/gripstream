@@ -1,0 +1,109 @@
+"""Train a small ACT-style policy (action chunking with a CVAE transformer) from packed data.
+
+    uv run python examples/train_act.py --data gsx:data/so101_gsx --camera observation.images.side
+
+Uses one camera and the robot state; predicts `--chunk` future actions. Loss is L1 on the
+normalised actions plus `kl_weight` times the KL term, as in Zhao et al. 2023.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from data import camera_key, load, probe_fps  # noqa: E402
+from models import ACTConfig, ACTPolicy  # noqa: E402
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--data", required=True, help="gsx:PATH or lerobot:PATH")
+    ap.add_argument("--camera", help="camera stream (default: first)")
+    ap.add_argument("--image-size", type=int, default=0, help="resize frames to this square size")
+    ap.add_argument("--steps", type=int, default=2000)
+    ap.add_argument("--batch-size", type=int, default=32)
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--chunk", type=int, default=16)
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--log", type=Path)
+    ap.add_argument("--log-every", type=int, default=50)
+    ap.add_argument("--save", type=Path)
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = ap.parse_args()
+
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+
+    cam = camera_key(args.data, args.camera)
+    fps = probe_fps(args.data)
+    delta = {cam: [0.0], "observation.state": [0.0], "action": [i / fps for i in range(args.chunk)]}
+    batches, stats, _ = load(args.data, delta, args.batch_size, args.workers, args.seed)
+    size = args.image_size
+    cfg = ACTConfig(chunk=args.chunk, crop=int(size * 0.9) if size else 84)
+    torch.manual_seed(args.seed)
+    policy = ACTPolicy(stats["observation.state"], stats["action"], cfg).to(args.device)
+    backbone = [p for n, p in policy.named_parameters() if n.startswith("backbone.")]
+    rest = [p for n, p in policy.named_parameters() if not n.startswith("backbone.")]
+    opt = torch.optim.AdamW(
+        [{"params": rest}, {"params": backbone, "lr": args.lr / 10}], lr=args.lr, weight_decay=1e-4
+    )
+    n_params = sum(p.numel() for p in policy.parameters()) / 1e6
+    print(f"ACT policy, {n_params:.1f} M parameters, data {args.data}, camera {cam}")
+
+    log = args.log.open("w") if args.log else None
+    start = time.perf_counter()
+    running = None
+    policy.train()
+    for step in range(1, args.steps + 1):
+        b = next(batches)
+        img = b[cam][:, 0].to(args.device)
+        if size:
+            img = F.interpolate(img, size=(size, size), mode="bilinear", antialias=True)
+        batch = {
+            "observation.image": img,
+            "observation.state": b["observation.state"][:, 0].to(args.device),
+            "action": b["action"].to(args.device),
+            "action_is_pad": b["action_is_pad"].to(args.device),
+        }
+        loss, parts = policy.loss(batch)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(policy.parameters(), 10.0)
+        opt.step()
+        val = float(loss.detach())
+        running = val if running is None else 0.98 * running + 0.02 * val
+        elapsed = time.perf_counter() - start
+        if log:
+            log.write(
+                json.dumps({"step": step, "loss": val, **parts, "t": round(elapsed, 3)}) + "\n"
+            )
+        if step % args.log_every == 0 or step == args.steps:
+            print(
+                f"step {step:6d}  loss {val:.4f}  l1 {parts['l1']:.4f}  kl {parts['kl']:.3f}  "
+                f"smoothed {running:.4f}  {step / elapsed:.2f} steps/s",
+                flush=True,
+            )
+    if log:
+        log.close()
+    if args.save:
+        torch.save({"config": cfg.__dict__, "state_dict": policy.state_dict()}, args.save)
+        print(f"saved {args.save}")
+
+
+if __name__ == "__main__":
+    main()
