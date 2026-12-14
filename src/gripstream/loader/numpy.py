@@ -133,6 +133,10 @@ class NumpyLoader:
         if batch_sampler is None:
             if sampler is not None:
                 self.sampler = sampler
+            elif hasattr(dataset, "default_sampler"):  # e.g. MixtureDataset
+                self.sampler = dataset.default_sampler(
+                    shuffle, seed, block_episodes, num_replicas, rank
+                )
             elif shuffle == "chunk":
                 self.batch_sampler = ChunkBatchSampler(
                     dataset,

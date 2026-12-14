@@ -68,6 +68,29 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
             params, loss = train_step(params, batch)
 ```
 
+### Mixing datasets
+
+`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,
+so `normalize=True` normalises its samples with its own stats. Keys are renamed per source
+(`None` drops a key, `*` wildcards work), cameras are resized to one size, state and action are
+zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
+`<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
+exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
+subsampled.
+
+```python
+from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader
+
+kw = dict(chunk_len=16, image_dtype="uint8", normalize=True)
+mix = MixtureDataset(
+    [GsxFrameDataset("data/pusht_gsx", **kw), GsxFrameDataset("data/aloha_gsx", **kw)],
+    weights=[0.7, 0.3],
+    key_maps=[{}, {"observation.images.top": "observation.image"}],
+    image_size=(96, 96),
+)
+loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtureDataset(...))
+```
+
 ### Review dashboard
 
 ```bash
