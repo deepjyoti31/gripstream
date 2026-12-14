@@ -10,6 +10,8 @@ dataset/
   manifest.json      name, streams (kind, shape, dtype, rate), pack options, episodes
                      (index, shard, local position, length, duration, task), shards, totals
   norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact)
+  annotations.json   optional: human review (rating, tags, notes, marks); see below
+  quality.json       optional: automatic quality-check report, read by the review dashboard
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -63,6 +65,32 @@ extradata. Packets go straight into a long-lived decoder, with no container to o
 
 Reading sample `i` of a camera stream decodes the chunk that contains it from its keyframe up
 to sample `i` and no further.
+
+## Sidecar files
+
+Sidecars sit next to `manifest.json`, never inside shards, so editing them does not touch the
+shard format or its version. Both key episodes by their position in `manifest.json`
+`episodes` (as a string), which is the number the loader's `episodes=` argument takes, and
+repeat the source `index` so the file reads on its own.
+
+`annotations.json` is written by `gripstream review` and read with
+`gripstream.annotations.Annotations`:
+
+```
+{"format": "gsx-annotations", "version": 1, "dataset": str,
+ "episodes": {
+   "<position>": {"index": int, "rating": "good" | "bad" | null, "tags": [str],
+                  "notes": str, "marks": [{"t": seconds from episode start, "label": str}],
+                  "updated": ISO-8601 UTC}}}
+```
+
+Episodes with nothing set are left out. Writes go to a temp file and `os.replace`, so a crash
+never leaves half a file. Episode times are the stream timestamps (seconds from episode start).
+
+`quality.json` is the report of the automatic quality checks (`"format": "gsx-quality"`). The
+dashboard reads, per episode, `status` ("pass", "warn" or "fail"), `score`, and `flags`, each
+with `check`, `severity`, `message`, and optional `t_start`, `t_end` (seconds) and `stream`;
+it ignores any other fields.
 
 ## Version history
 

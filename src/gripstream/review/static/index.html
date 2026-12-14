@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gripstream review</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>gripstream <span class="muted">review</span></div>
+  <label class="ds-pick">Dataset
+    <select id="dataset"></select>
+  </label>
+  <div id="ds-meta" class="muted small"></div>
+  <div class="spacer"></div>
+  <button id="help-btn" class="ghost" title="Keyboard shortcuts (?)">Shortcuts</button>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="filters">
+      <input id="search" type="search" placeholder="Search task, tag, note, index  ( / )" autocomplete="off">
+      <div class="filter-row">
+        <select id="f-rating" title="Filter by review rating">
+          <option value="">Any rating</option>
+          <option value="good">Good</option>
+          <option value="bad">Bad</option>
+          <option value="none">Not reviewed</option>
+        </select>
+        <select id="f-quality" title="Filter by automatic quality status">
+          <option value="">Any quality</option>
+          <option value="fail">Quality: fail</option>
+          <option value="warn">Quality: warn</option>
+          <option value="pass">Quality: pass</option>
+        </select>
+      </div>
+      <select id="f-tag" title="Filter by tag"><option value="">Any tag</option></select>
+    </div>
+    <div id="counts" class="counts small"></div>
+    <ol id="episodes" class="episodes" tabindex="0" aria-label="Episodes"></ol>
+  </aside>
+
+  <main class="main">
+    <div id="empty" class="empty">Loading datasets...</div>
+    <section id="episode-view" hidden>
+      <div class="ep-head">
+        <h1 id="ep-title"></h1>
+        <div id="ep-sub" class="muted small"></div>
+      </div>
+      <div id="cameras" class="cameras"></div>
+      <div class="transport">
+        <button id="prev-ep" class="ghost" title="Previous episode (k)">&lsaquo; Ep</button>
+        <button id="step-back" class="ghost" title="Previous frame (Left)">&#9664;&#9664;</button>
+        <button id="play" class="primary" title="Play or pause (Space)">Play</button>
+        <button id="step-fwd" class="ghost" title="Next frame (Right)">&#9654;&#9654;</button>
+        <button id="next-ep" class="ghost" title="Next episode (j)">Ep &rsaquo;</button>
+        <select id="speed" title="Playback speed">
+          <option value="0.25">0.25x</option><option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option>
+        </select>
+        <label class="small loop"><input id="loop" type="checkbox"> Loop</label>
+        <span id="clock" class="clock"></span>
+      </div>
+      <canvas id="timeline" class="timeline" height="34" aria-label="Episode timeline"></canvas>
+      <div class="plot-tools small">
+        <label><input id="normalize" type="checkbox"> Scale each dimension to its range</label>
+        <span class="muted">Click or drag a plot to seek. Click a legend entry to hide a dimension.</span>
+      </div>
+      <div id="plots" class="plots"></div>
+    </section>
+  </main>
+
+  <aside class="panel" id="panel" hidden>
+    <section class="card">
+      <h2>Review</h2>
+      <div class="rating" role="group" aria-label="Rating">
+        <button id="rate-good" class="rate good" title="Mark good (g)">&#10003; Good</button>
+        <button id="rate-bad" class="rate bad" title="Mark bad (b)">&#10007; Bad</button>
+        <button id="rate-clear" class="ghost small-btn" title="Clear rating (u)">Clear</button>
+      </div>
+      <label class="field-label" for="tag-input">Tags</label>
+      <div id="tags" class="tags"></div>
+      <input id="tag-input" list="tag-list" placeholder="Add a tag, press Enter" autocomplete="off">
+      <datalist id="tag-list"></datalist>
+      <label class="field-label" for="notes">Notes</label>
+      <textarea id="notes" rows="5" placeholder="What happened in this episode?"></textarea>
+      <div class="field-label row">Marks <button id="add-mark" class="ghost small-btn" title="Mark the current moment (m)">+ Mark at cursor</button></div>
+      <ul id="marks" class="marks"></ul>
+      <div id="save-state" class="small muted"></div>
+    </section>
+    <section class="card" id="quality-card" hidden>
+      <h2>Quality checks <span id="quality-status" class="status"></span></h2>
+      <ul id="quality-flags" class="flags"></ul>
+    </section>
+  </aside>
+</div>
+
+<div id="tooltip" class="tooltip" hidden></div>
+
+<dialog id="help">
+  <h2>Keyboard shortcuts</h2>
+  <table class="keys">
+    <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
+    <tr><td><kbd>Left</kbd> <kbd>Right</kbd></td><td>Previous or next frame (with <kbd>Shift</kbd>: 1 second)</td></tr>
+    <tr><td><kbd>Home</kbd> <kbd>End</kbd></td><td>Start or end of episode</td></tr>
+    <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>Next or previous episode in the list</td></tr>
+    <tr><td><kbd>g</kbd> <kbd>b</kbd> <kbd>u</kbd></td><td>Rate good, bad, or clear</td></tr>
+    <tr><td><kbd>m</kbd></td><td>Add a mark at the cursor</td></tr>
+    <tr><td><kbd>t</kbd></td><td>Add a tag</td></tr>
+    <tr><td><kbd>n</kbd></td><td>Edit notes</td></tr>
+    <tr><td><kbd>/</kbd></td><td>Search episodes</td></tr>
+    <tr><td><kbd>Esc</kbd></td><td>Leave a text field</td></tr>
+  </table>
+  <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
