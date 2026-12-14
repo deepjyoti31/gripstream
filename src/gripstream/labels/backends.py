@@ -81,7 +81,7 @@ class TransformersBackend:
         self.device = device
         self.max_side = max_side
         self._torch = torch
-        self.processor: Any = AutoProcessor.from_pretrained(model)  # type: ignore[no-untyped-call]
+        self.processor: Any = AutoProcessor.from_pretrained(model)  # type: ignore[no-untyped-call,unused-ignore]
         net: Any = AutoModelForImageTextToText.from_pretrained(model, dtype=getattr(torch, dtype))
         self.model: Any = net.to(device).eval()
         self._smol = "smolvlm" in model.lower() or "idefics" in model.lower()
