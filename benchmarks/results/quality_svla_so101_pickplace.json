@@ -1,0 +1,96 @@
+{
+ "source": "lerobot/svla_so101_pickplace",
+ "profile": "standard",
+ "episodes": 50,
+ "baseline_flagged": {},
+ "faults": {
+  "non_finite": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "too_short": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": [
+    "dead_channel",
+    "gripper_never_actuates",
+    "static_episode"
+   ]
+  },
+  "dropped_frames": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "truncated_stream": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "timestamp_gap": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": [
+    "truncated_stream"
+   ]
+  },
+  "frozen_frames": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "blank_frames": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "camera_desync": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "static_episode": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": [
+    "dead_channel",
+    "gripper_never_actuates"
+   ]
+  },
+  "idle_period": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "velocity_spike": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "action_spike": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  },
+  "dead_channel": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": [
+    "frozen_state"
+   ]
+  },
+  "frozen_state": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": [
+    "velocity_spike"
+   ]
+  },
+  "gripper_never_actuates": {
+   "detected": 5,
+   "tried": 5,
+   "other_flags": []
+  }
+ }
+}

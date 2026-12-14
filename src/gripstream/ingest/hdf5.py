@@ -99,6 +99,19 @@ class HDF5Mapping:
 
 
 ALOHA_MAPPING_FPS = 50.0
+ALOHA_JOINT_NAMES = tuple(
+    f"{side}_{j}"
+    for side in ("left", "right")
+    for j in (
+        "waist",
+        "shoulder",
+        "elbow",
+        "forearm_roll",
+        "wrist_angle",
+        "wrist_rotate",
+        "gripper",
+    )
+)
 ROBOMIMIC_FPS = 20.0
 
 
@@ -222,7 +235,12 @@ class HDF5Reader(Reader):
                 name = f"observation.images.{cam}"
                 streams[name] = Stream(name, StreamKind.CAMERA, np.asarray(frames), t.copy())
         task = f.attrs.get("task") or f.attrs.get("language_instruction")
-        return Episode(index=index, streams=streams, task=_as_str(task))
+        names = {
+            n: list(ALOHA_JOINT_NAMES)
+            for n in ("action", "observation.state", "observation.qvel", "observation.effort")
+            if n in streams and streams[n].data.shape[1:] == (len(ALOHA_JOINT_NAMES),)
+        }
+        return Episode(index=index, streams=streams, task=_as_str(task), metadata={"names": names})
 
     def _read_robomimic(self, f: Any, g: Any, index: int) -> Episode:
         fps = self.fps or ROBOMIMIC_FPS
