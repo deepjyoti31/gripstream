@@ -103,7 +103,8 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 14. **M13 Multi-dataset mixing.** `MixtureDataset` over several packed datasets with sampling
     weights, per-dataset key mapping, action and state padding to a common width with masks,
     and per-dataset normalisation. Done when: mixing a pusht and an ALOHA dataset at 70/30
-    gives that ratio within 2 percent and each sample is normalised with its own stats.
+    gives that ratio within 2 percent and each sample is normalised with its own stats. (done: `MixtureDataset`, `MixtureSampler`; real pusht + ALOHA
+    sim check in `benchmarks/m13_mixture_real.py`: 69.99 percent pusht over 9600 samples)
 15. **M14 Remote streaming.** Open packed datasets from `s3://`, `gs://` and `https://` with
     ranged reads (fsspec), a local on-disk chunk cache and read-ahead. Done when: a dataset
     served over HTTP range requests yields samples identical to the local copy, and with a
