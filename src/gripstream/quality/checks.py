@@ -325,7 +325,7 @@ def _xcorr(a: F64, b: F64, max_lag: int) -> F64:
 def _check_non_finite(sig: EpisodeSignals) -> list[Flag]:
     flags = []
     for name, x in sig.lowdim.items():
-        bad = ~np.isfinite(x).all(axis=1)
+        bad: npt.NDArray[np.bool_] = np.asarray(~np.isfinite(x).all(axis=1), dtype=bool)
         if bad.any():
             runs = _runs(bad)
             span = (runs[0][0], runs[-1][1])
