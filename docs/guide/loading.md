@@ -1,0 +1,80 @@
+# Loading data
+
+```python
+from gripstream.loader import GsxTorchDataset, make_dataloader
+
+ds = GsxTorchDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8")
+loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
+for batch in loader:
+    ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
+```
+
+Without PyTorch, `NumpyLoader` takes the same arguments as `make_dataloader` (same samplers,
+spawn workers and prefetch) and yields dicts of numpy arrays, equal to the PyTorch batches for
+the same indices. For JAX, ask for channels-last images and prefetch onto the device
+(`pip install 'gripstream[jax]'`):
+
+```python
+from gripstream.loader import GsxFrameDataset, NumpyLoader
+from gripstream.loader.jax import prefetch_to_device
+
+ds = GsxFrameDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8", image_layout="hwc")
+with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
+    for epoch in range(10):
+        loader.set_epoch(epoch)
+        for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
+            params, loss = train_step(params, batch)
+```
+
+## Choosing a profile and shuffle
+
+Pick the profile and shuffle by camera load:
+
+
+- small images (pusht-sized): `--profile compact`, any shuffle.
+- large or many cameras (ALOHA-sized): `--profile random_access` with `shuffle="chunk"`.
+  The chunk sampler gives each loader worker a pool of short video segments, so a GOP is
+  decoded about once instead of once per sample. Batches mix fewer episodes than a global
+  shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
+
+## Mixing datasets
+
+`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,
+so `normalize=True` normalises its samples with its own stats. Keys are renamed per source
+(`None` drops a key, `*` wildcards work), cameras are resized to one size, state and action are
+zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
+`<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
+exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
+subsampled.
+
+```python
+from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader
+
+kw = dict(chunk_len=16, image_dtype="uint8", normalize=True)
+mix = MixtureDataset(
+    [GsxFrameDataset("data/pusht_gsx", **kw), GsxFrameDataset("data/aloha_gsx", **kw)],
+    weights=[0.7, 0.3],
+    key_maps=[{}, {"observation.images.top": "observation.image"}],
+    image_size=(96, 96),
+)
+loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtureDataset(...))
+```
+
+## Remote datasets
+
+Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+(`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
+loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
+the remote `manifest.json` changes.
+
+```python
+ds = GsxTorchDataset(
+    "s3://my-bucket/pusht_gsx",
+    chunk_len=16,
+    cache_dir="/nvme/gsx-cache",
+    storage_options={"anon": False},
+)
+ds.ds.store.warm()  # optional: fetch every shard up front
+```

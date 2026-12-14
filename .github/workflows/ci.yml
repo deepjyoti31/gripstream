@@ -45,3 +45,17 @@ jobs:
         with:
           name: dist
           path: dist/
+
+  docs:
+    # Build the docs site strictly (broken links, missing API objects and stale pages fail).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12 --group docs
+      - run: uv run --no-sync python scripts/gen_cli_docs.py --check
+      - run: NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: site/
