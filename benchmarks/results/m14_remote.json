@@ -1,0 +1,24 @@
+{
+  "pusht_gsx": {
+    "batch": 64,
+    "shuffle": "block",
+    "samples_identical_200": true,
+    "local_samples_per_s": 5666.120302163239,
+    "remote_cold_samples_per_s": 5797.6724377368355,
+    "remote_warm_samples_per_s": 5340.04820661762,
+    "warm_slowdown": 1.0610616389457939,
+    "range_requests_before_warm": 9,
+    "range_requests_warm_runs_after_warm": 0
+  },
+  "aloha_gsx": {
+    "batch": 8,
+    "shuffle": "chunk",
+    "samples_identical_200": true,
+    "local_samples_per_s": 827.4471387119193,
+    "remote_cold_samples_per_s": 825.3442822439897,
+    "remote_warm_samples_per_s": 807.7844640547378,
+    "warm_slowdown": 1.024341486537737,
+    "range_requests_before_warm": 7,
+    "range_requests_warm_runs_after_warm": 0
+  }
+}

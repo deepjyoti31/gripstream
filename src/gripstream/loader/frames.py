@@ -34,6 +34,9 @@ class GsxFrameDataset:
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
     normalize: subtract mean and divide by std from norm_stats.json for state and action.
     episodes: restrict to these episode positions (for train/val splits).
+    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
+        arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
+        `GsxDataset`.
     """
 
     def __init__(
@@ -48,8 +51,9 @@ class GsxFrameDataset:
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
         image_layout: str = "chw",
+        **remote: Any,
     ) -> None:
-        self.ds = GsxDataset(root, cache_bytes=cache_bytes)
+        self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
         self.cache_bytes = cache_bytes
         self.streams = list(streams) if streams is not None else self.ds.stream_names
         meta = self.ds.manifest["streams"]

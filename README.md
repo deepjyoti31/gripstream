@@ -68,6 +68,48 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
             params, loss = train_step(params, batch)
 ```
 
+### Mixing datasets
+
+`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,
+so `normalize=True` normalises its samples with its own stats. Keys are renamed per source
+(`None` drops a key, `*` wildcards work), cameras are resized to one size, state and action are
+zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
+`<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
+exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
+subsampled.
+
+```python
+from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader
+
+kw = dict(chunk_len=16, image_dtype="uint8", normalize=True)
+mix = MixtureDataset(
+    [GsxFrameDataset("data/pusht_gsx", **kw), GsxFrameDataset("data/aloha_gsx", **kw)],
+    weights=[0.7, 0.3],
+    key_maps=[{}, {"observation.images.top": "observation.image"}],
+    image_size=(96, 96),
+)
+loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtureDataset(...))
+```
+
+### Remote datasets
+
+Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+(`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
+loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
+the remote `manifest.json` changes.
+
+```python
+ds = GsxTorchDataset(
+    "s3://my-bucket/pusht_gsx",
+    chunk_len=16,
+    cache_dir="/nvme/gsx-cache",
+    storage_options={"anon": False},
+)
+ds.ds.store.warm()  # optional: fetch every shard up front
+```
+
 ### Review dashboard
 
 ```bash
