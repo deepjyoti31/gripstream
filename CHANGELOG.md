@@ -31,6 +31,8 @@ to them).
 - Release tooling: version read from `gripstream/__init__.py`, CI builds the wheel and sdist
   and runs `scripts/smoke_test.py` against the wheel in a clean venv, and a tag-triggered
   workflow attaches them to a GitHub release (PyPI publishing is opt-in) (M17).
+- Documentation site (MkDocs): guides, a CLI reference generated from the commands and a
+  Python API reference from docstrings, built with `--strict` in CI (M18).
 
 ### Changed
 - Video decode writes frames into one preallocated array per camera, halving peak memory

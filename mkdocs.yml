@@ -1,0 +1,65 @@
+site_name: gripstream
+site_description: On-prem data toolkit for robot learning
+repo_url: https://github.com/deepjyoti31/gripstream
+edit_uri: ""
+strict: true
+docs_dir: docs
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+    - search.highlight
+  palette:
+    - scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.snippets: {base_path: ["."], check_paths: true}
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            heading_level: 2
+            members_order: source
+            docstring_style: google
+            show_signature_annotations: true
+            separate_signature: true
+            filters: ["!^_"]
+nav:
+  - Home: index.md
+  - Guides:
+      - Quick start: guide/quickstart.md
+      - Source formats: FORMATS.md
+      - Packing: guide/packing.md
+      - Loading data: guide/loading.md
+      - Review dashboard: guide/review.md
+      - Quality checks: guide/quality.md
+      - Dataset tools and versioning: guide/dataset-tools.md
+  - Reference:
+      - CLI: reference/cli.md
+      - Python API:
+          - Schema: reference/api/schema.md
+          - Ingest: reference/api/ingest.md
+          - Packing and format: reference/api/format.md
+          - Loaders: reference/api/loader.md
+          - Dataset tools: reference/api/tools.md
+          - Quality: reference/api/quality.md
+          - Review: reference/api/review.md
+          - Export and testing: reference/api/export.md
+      - Shard format: FORMAT.md
+  - Benchmarks: benchmarks.md
+  - Roadmap: PLAN.md
+  - Changelog: changelog.md

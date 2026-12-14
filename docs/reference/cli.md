@@ -1,0 +1,395 @@
+# CLI reference
+
+Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit.
+
+| Command | What it does |
+| --- | --- |
+| [`version`](#version) | Print the installed version. |
+| [`inspect`](#inspect) | Show what a source dataset contains (reads the first episode). |
+| [`pack`](#pack) | Read a source dataset and write .gsx shards, manifest and norm stats. |
+| [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
+| [`label`](#label) | Caption episodes, name their steps and guess success with a local vision-language model. |
+| [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
+| [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
+| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
+| [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
+| [`verify`](#verify) | Check content hashes, then decode every stream and check lengths and timestamps. |
+| [`hash`](#hash) | Add content hashes and a fingerprint to a dataset packed before they existed. |
+| [`diff`](#diff) | Compare two datasets by episode content: added, removed and shared episodes. |
+| [`log`](#log) | Show how a dataset was made: pack, subset, split and merge steps, oldest first. |
+| [`bench`](#bench) | Measure loader throughput (samples/s) and batch wait times on this machine. |
+| [`review`](#review) | Open the local review dashboard: play cameras, plot streams, rate and tag episodes. |
+| [`annotations`](#annotations) | Summarise review annotations, or list episodes for a training split. |
+| [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
+| [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
+| [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+
+## version
+
+Print the installed version.
+
+```
+gripstream version [OPTIONS]
+```
+
+## inspect
+
+Show what a source dataset contains (reads the first episode).
+
+```
+gripstream inspect [OPTIONS] SOURCE
+```
+
+| Argument | Description |
+| --- | --- |
+| `SOURCE` | HDF5, LeRobot (folder or Hugging Face repo id), Zarr replay buffer, ROS bag/MCAP, RLDS (TFDS folder) or a folder of videos. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--format`, `-f` | `auto` | auto, lerobot, hdf5, zarr, ros, rlds or video. |
+| `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
+| `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
+| `--fps` |  | Override the sample rate when the source has no timestamps. |
+
+## pack
+
+Read a source dataset and write .gsx shards, manifest and norm stats.
+
+Packing is checkpointed after every shard: if it stops, run the same command with
+--resume to carry on from the last finished shard.
+
+```
+gripstream pack [OPTIONS] SOURCE
+```
+
+| Argument | Description |
+| --- | --- |
+| `SOURCE` | HDF5, LeRobot (folder or Hugging Face repo id), Zarr replay buffer, ROS bag/MCAP, RLDS (TFDS folder) or a folder of videos. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Output folder for the packed dataset. |
+| `--format`, `-f` | `auto` | auto, lerobot, hdf5, zarr, ros, rlds or video. |
+| `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
+| `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
+| `--fps` |  | Override the sample rate when the source has no timestamps. |
+| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
+| `--codec` |  | Camera codec: h264 (default), av1 or ffv1 (lossless). |
+| `--crf` |  | Video quality, lower is better (default 23). |
+| `--max-episodes` |  | Only pack the first N episodes. |
+| `--check` |  | Also run quality checks and write quality.json. |
+| `--check-profile` | `standard` | Quality profile used with --check. |
+| `--append` |  | Add the episodes after those already in --out. |
+| `--resume` |  | Continue an interrupted pack of the same source into --out. |
+| `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
+| `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
+| `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
+
+## check
+
+Run rule-based quality checks on every episode and write flags to quality.json.
+
+```
+gripstream check [OPTIONS] SOURCE
+```
+
+| Argument | Description |
+| --- | --- |
+| `SOURCE` | Packed dataset folder, or any source that `pack` accepts. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Report path. Default: quality.json inside a packed dataset; none for sources. |
+| `--profile` | `standard` | conservative, standard or strict. |
+| `--config` |  | JSON file with threshold overrides, gripper dims and joint limits. |
+| `--gripper` |  | Gripper column as STREAM:DIM (repeatable). Default: columns named *gripper*. |
+| `--video`, `--no-video` |  | Decode cameras for frame checks (--no-video skips). |
+| `--max-episodes` |  | Only check the first N episodes. |
+| `--top` | `10` | How many of the lowest scoring episodes to list. |
+| `--fail-on` | `never` | Exit with code 1 if any episode is at this status: fail, warn or never. |
+| `--format`, `-f` | `auto` | auto, lerobot, hdf5, zarr, ros, rlds or video. |
+| `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
+| `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
+| `--fps` |  | Override the sample rate when the source has no timestamps. |
+
+## label
+
+Caption episodes, name their steps and guess success with a local vision-language model.
+
+Writes labels.json next to the manifest (the review dashboard shows it). Saves after every
+episode, so an interrupted run continues where it stopped.
+
+```
+gripstream label [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Hugging Face model id, or the model name on --server. Default: Qwen/Qwen3-VL-4B-Instruct (use Qwen/Qwen3-VL-2B-Instruct for speed). |
+| `--server` |  | Base URL of an OpenAI-compatible server (vLLM, Ollama, llama.cpp), for example http://localhost:11434/v1. Default: run the model in this process. |
+| `--camera` |  | Camera stream to look at (default: first). |
+| `--episodes` |  | Positions to label, e.g. 0-9,12. |
+| `--task-hint`, `--no-task-hint` |  | Tell the model the dataset's task text when writing captions. |
+| `--gripper` |  | Gripper column STREAM:DIM for step boundaries (default: named *gripper*). |
+| `--segment-s` | `3.0` | Step length when there is no gripper signal. |
+| `--max-segments` | `8` | Most steps per episode. |
+| `--caption-frames` | `4` | Frames shown for the caption. |
+| `--success`, `--no-success` |  | Ask whether each episode succeeded. |
+| `--device` | `cpu` | Torch device for the in-process model. |
+| `--dtype` | `auto` | auto, bfloat16, float16 or float32. |
+| `--max-side` | `448` | Frames are shrunk to this many pixels per side. |
+| `--overwrite`, `--no-overwrite` |  | Label again episodes that this model already labelled. |
+
+## labels
+
+Show the labels written by `gripstream label`, or list episodes by success guess.
+
+```
+gripstream labels [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--select` |  | Print matching episode positions, comma separated: success, failure or unknown. |
+
+## export
+
+Export a packed .gsx dataset or any readable source to another format.
+
+```
+gripstream export [OPTIONS] SOURCE
+```
+
+| Argument | Description |
+| --- | --- |
+| `SOURCE` | HDF5, LeRobot (folder or Hugging Face repo id), Zarr replay buffer, ROS bag/MCAP, RLDS (TFDS folder) or a folder of videos. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Output folder. |
+| `--to` | `lerobot` | Target format (lerobot: LeRobot v3.0). |
+| `--format`, `-f` | `auto` | auto, lerobot, hdf5, zarr, ros, rlds or video. |
+| `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
+| `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
+| `--fps` |  | Source sample rate override (as for pack). |
+| `--out-fps` |  | Frame rate of the export (default: source). |
+| `--codec` | `h264` | Video codec for cameras: h264 or av1. |
+| `--robot-type` |  | robot_type written to info.json. |
+| `--max-episodes` |  | Only export the first N episodes. |
+
+## info
+
+Show episodes, streams, rates and sizes of a packed dataset.
+
+```
+gripstream info [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+## stats
+
+Print normalisation stats (mean, std, p01, p99 per column).
+
+```
+gripstream stats [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+## verify
+
+Check content hashes, then decode every stream and check lengths and timestamps.
+
+```
+gripstream verify [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--hash-only` |  | Only check content hashes (fast: no decoding). |
+
+## hash
+
+Add content hashes and a fingerprint to a dataset packed before they existed.
+
+```
+gripstream hash [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+## diff
+
+Compare two datasets by episode content: added, removed and shared episodes.
+
+```
+gripstream diff [OPTIONS] A B
+```
+
+| Argument | Description |
+| --- | --- |
+| `A` | First packed dataset. |
+| `B` | Second packed dataset. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print the full diff as JSON. |
+
+## log
+
+Show how a dataset was made: pack, subset, split and merge steps, oldest first.
+
+```
+gripstream log [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+## bench
+
+Measure loader throughput (samples/s) and batch wait times on this machine.
+
+```
+gripstream bench [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--batch-size` | `64` |  |
+| `--num-workers` | `4` |  |
+| `--batches` | `100` | Batches to time after warm-up. |
+| `--chunk-len` | `16` | Action chunk length (0 to disable). |
+| `--shuffle` | `block` | block, chunk, global or none. |
+
+## review
+
+Open the local review dashboard: play cameras, plot streams, rate and tag episodes.
+
+Annotations are saved to annotations.json inside each dataset folder.
+
+```
+gripstream review [OPTIONS] PATHS...
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATHS` | Packed dataset folders, or folders that contain them (searched 2 levels deep). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--host` | `127.0.0.1` | Address to bind. Keep the default so only this machine can connect. |
+| `--port` | `8765` | Port (0 picks a free one). |
+| `--open`, `--no-open` |  | Open a browser tab. |
+| `--cache-dir` |  | Keep browser-ready MP4s here between runs (default: a temp folder). |
+| `--verbose`, `-v` |  | Log every request. |
+
+## annotations
+
+Summarise review annotations, or list episodes for a training split.
+
+```
+gripstream annotations [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--select` |  | Print matching episode positions, comma separated: good, bad, unreviewed, not-bad, or tag:<name>. |
+
+## subset
+
+Copy the selected episodes into a new dataset (no re-encode).
+
+```
+gripstream subset [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Output folder. |
+| `--episodes` |  | Episode positions, e.g. 0,3,5-9. |
+| `--task` |  | Keep episodes whose task matches this regex. |
+| `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
+| `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
+| `--min-length` |  | Drop episodes shorter than N samples. |
+| `--streams` |  | Keep only these streams (comma separated). |
+| `--overwrite` |  | Replace a non-empty output folder. |
+
+## split
+
+Split a dataset into train/val/test datasets by episode (no re-encode).
+
+```
+gripstream split [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Folder that gets one dataset per split. |
+| `--ratios` | `train=0.9,val=0.1` | Split names and fractions. |
+| `--seed` | `0` | Shuffle seed. |
+| `--stratify-task` |  | Split each task on its own. |
+| `--episodes` |  | Episode positions, e.g. 0,3,5-9. |
+| `--task` |  | Keep episodes whose task matches this regex. |
+| `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
+| `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
+| `--min-length` |  | Drop episodes shorter than N samples. |
+| `--streams` |  | Keep only these streams (comma separated). |
+| `--overwrite` |  | Replace a non-empty output folder. |
+
+## merge
+
+Concatenate datasets with matching streams (no re-encode).
+
+```
+gripstream merge [OPTIONS] PATHS...
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATHS` | Two or more packed dataset folders. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Output folder. |
+| `--rename` |  | Rename a stream in every source: old=new (repeatable). |
+| `--common-streams` |  | Keep only the streams that every source has. |
+| `--streams` |  | Keep only these streams (comma separated). |
+| `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
+| `--overwrite` |  | Replace a non-empty output folder. |
