@@ -21,3 +21,27 @@ jobs:
       - run: uv run --no-sync mypy
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync gripstream --help
+
+  package:
+    # Build the wheel and sdist, install the wheel into a clean venv outside the checkout,
+    # and run the end-to-end smoke test against the installed package.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build
+      - name: Install the wheel in a clean venv
+        run: |
+          uv venv /tmp/clean --python 3.12
+          uv pip install --python /tmp/clean "$(ls dist/*.whl)[lerobot,video,compress]"
+          uv pip install --python /tmp/clean torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Smoke test from outside the checkout
+        run: |
+          cp scripts/smoke_test.py /tmp/smoke_test.py
+          cd /tmp && PATH=/tmp/clean/bin:$PATH /tmp/clean/bin/python -I smoke_test.py --torch
+      - name: The sdist builds a wheel too
+        run: uv build --wheel --out-dir /tmp/from-sdist "$(ls dist/*.tar.gz)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

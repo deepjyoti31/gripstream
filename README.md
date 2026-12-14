@@ -5,8 +5,21 @@ packs them into compact sharded `.gsx` files (video codec for cameras, zstd for 
 action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
 own machines.
 
-Status: v0.1.0. Milestones M0 to M6 are done: readers, shard format, dataloader, CLI, and
-benchmarks against LeRobot on real Hugging Face datasets. M7 adds a local review dashboard. See [docs/PLAN.md](docs/PLAN.md).
+Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release. See [docs/PLAN.md](docs/PLAN.md).
+
+## Install
+
+Releases are built by CI: download the wheel from the GitHub release and install it with the
+extras you need, for example
+
+```bash
+pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
+```
+
+Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `all`. To cut a release, bump
+`__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
+`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 
 ## Quick start (development)
 

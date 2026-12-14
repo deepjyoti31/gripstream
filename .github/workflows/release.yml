@@ -1,0 +1,60 @@
+name: Release
+# Push a tag like v0.2.0 to build, smoke-test and publish a GitHub release with the wheel and
+# sdist attached. Publishing to PyPI is off unless the repository variable PUBLISH_PYPI is
+# "true" (and PyPI trusted publishing is set up for this repository).
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Tag matches the package version
+        run: |
+          version=$(grep -Po '__version__ = "\K[^"]+' src/gripstream/__init__.py)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
+      - run: uv build
+      - name: Smoke test the wheel in a clean venv
+        run: |
+          uv venv /tmp/clean --python 3.12
+          uv pip install --python /tmp/clean "$(ls dist/*.whl)[lerobot,video,compress]"
+          uv pip install --python /tmp/clean torch --index-url https://download.pytorch.org/whl/cpu
+          cp scripts/smoke_test.py /tmp/smoke_test.py
+          cd /tmp && PATH=/tmp/clean/bin:$PATH /tmp/clean/bin/python -I smoke_test.py --torch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+  github-release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the release with notes from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## " v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "gripstream $version" --notes-file notes.md
+  pypi:
+    needs: build
+    if: vars.PUBLISH_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
