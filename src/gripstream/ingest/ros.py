@@ -175,7 +175,7 @@ def decode_image_msg(msg: Any) -> npt.NDArray[np.uint8]:
     if enc in channels:
         c = channels[enc]
         rows = raw.reshape(h, step or w * c)[:, : w * c]
-        img = rows.reshape(h, w, c)
+        img: npt.NDArray[np.uint8] = rows.reshape(h, w, c)
     else:
         # depth (16UC1, 32FC1) and other non-colour encodings are not camera streams
         raise UnsupportedImage(f"image encoding {msg.encoding!r} is not a colour image")
