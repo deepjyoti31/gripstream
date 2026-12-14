@@ -1,0 +1,594 @@
+"""Dataset tools: subset, split and merge packed datasets without re-encoding.
+
+Every tool copies the compressed segments of the chosen episodes byte for byte into new
+shards and rewrites only the offsets in the footers, so camera streams are never decoded or
+re-encoded and samples read back bit-identical to the source. Norm stats are recomputed from
+the low-dim streams (zstd only, cheap). `annotations.json` and `quality.json` are carried over
+and re-keyed to the new episode positions.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+import shutil
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from gripstream.format.reader import GsxDataset
+from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
+from gripstream.schema import StreamKind
+from gripstream.stats import StatsAccumulator
+
+DEFAULT_SHARD_BYTES = 256 * 1024 * 1024
+
+
+# -- selection ---------------------------------------------------------------------------------
+
+
+def parse_episode_list(spec: str) -> list[int]:
+    """Parse "0,3,5-9" into [0, 3, 5, 6, 7, 8, 9] (ranges are inclusive)."""
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            lo, hi = int(a), int(b)
+            if hi < lo:
+                raise ValueError(f"bad range {part!r}")
+            out.extend(range(lo, hi + 1))
+        else:
+            out.append(int(part))
+    return out
+
+
+def annotation_selection(root: str | Path, spec: str, num_episodes: int) -> list[int]:
+    """Positions picked by an annotations selection: good, bad, unreviewed, not-bad, tag:<name>.
+
+    Several selections joined by "+" must all match (for example "good+tag:grasp").
+    """
+    from gripstream.annotations import Annotations
+
+    ann = Annotations.load(root)
+    keep = set(range(num_episodes))
+    for part in spec.split("+"):
+        part = part.strip()
+        if part in ("good", "bad"):
+            picked = set(ann.select(part))
+        elif part == "not-bad":
+            picked = set(ann.select(exclude_bad=True, num_episodes=num_episodes))
+        elif part == "unreviewed":
+            picked = {p for p in range(num_episodes) if ann.get(p).rating is None}
+        elif part.startswith("tag:"):
+            picked = set(ann.select(tags=[part[4:]]))
+        else:
+            raise ValueError(
+                f"unknown selection {part!r}: use good, bad, unreviewed, not-bad or tag:<name>"
+            )
+        keep &= picked
+    return sorted(keep)
+
+
+_STATUS_RANK = {"pass": 0, "warn": 1, "fail": 2}
+
+
+def select_episodes(
+    root: str | Path,
+    *,
+    episodes: Sequence[int] | None = None,
+    task: str | None = None,
+    annotations: str | None = None,
+    quality: str | None = None,
+    min_length: int | None = None,
+    max_length: int | None = None,
+) -> list[int]:
+    """Episode positions of a packed dataset that pass every given filter, sorted.
+
+    episodes:    explicit positions (as in manifest order)
+    task:        regular expression searched in the episode task string
+    annotations: review selection, see `annotation_selection`
+    quality:     worst `quality.json` status to keep: "pass" keeps clean episodes, "warn"
+                 keeps clean and warned ones (drops failures)
+    """
+    root = Path(root)
+    manifest = json.loads((root / "manifest.json").read_text())
+    eps = manifest["episodes"]
+    n = len(eps)
+    keep = list(range(n))
+    if episodes is not None:
+        bad = [p for p in episodes if not 0 <= p < n]
+        if bad:
+            raise ValueError(f"episode positions out of range 0..{n - 1}: {bad[:5]}")
+        wanted = set(episodes)
+        keep = [p for p in keep if p in wanted]
+    if task is not None:
+        rx = re.compile(task)
+        keep = [p for p in keep if rx.search(eps[p].get("task") or "")]
+    if min_length is not None:
+        keep = [p for p in keep if int(eps[p]["length"]) >= min_length]
+    if max_length is not None:
+        keep = [p for p in keep if int(eps[p]["length"]) <= max_length]
+    if annotations is not None:
+        chosen = set(annotation_selection(root, annotations, n))
+        keep = [p for p in keep if p in chosen]
+    if quality is not None:
+        if quality not in ("pass", "warn"):
+            raise ValueError("quality must be 'pass' or 'warn'")
+        from gripstream.quality.report import load_report
+
+        path = root / "quality.json"
+        if not path.exists():
+            raise FileNotFoundError(f"{path} not found: run `gripstream check {root}` first")
+        report = load_report(root)
+        limit = _STATUS_RANK[quality]
+        status = {int(k): v["status"] for k, v in report["episodes"].items()}
+        keep = [p for p in keep if _STATUS_RANK.get(status.get(p, "fail"), 2) <= limit]
+    return keep
+
+
+# -- copying -----------------------------------------------------------------------------------
+
+
+@dataclass
+class Source:
+    """One input dataset and the positions to take from it, in output order."""
+
+    dataset: GsxDataset
+    positions: list[int]
+    rename: dict[str, str] | None = None
+
+    @property
+    def name(self) -> str:
+        return str(self.dataset.manifest.get("name", self.dataset.root.name))
+
+
+def _renamed(src: Source, name: str) -> str:
+    return (src.rename or {}).get(name, name)
+
+
+def _stream_specs(src: Source) -> dict[str, dict[str, Any]]:
+    return {_renamed(src, n): dict(s) for n, s in src.dataset.manifest["streams"].items()}
+
+
+def _check_compatible(
+    sources: Sequence[Source], keep: Sequence[str] | None, common: bool
+) -> dict[str, dict[str, Any]]:
+    """Stream specs of the output; raises if sources disagree on a kept stream."""
+    specs = [_stream_specs(s) for s in sources]
+    names = list(specs[0])
+    if common:
+        names = [n for n in names if all(n in sp for sp in specs)]
+    if keep is not None:
+        missing = [n for n in keep if n not in names]
+        if missing:
+            raise ValueError(f"streams not in every source: {missing}")
+        names = [n for n in names if n in keep]
+    if not names:
+        raise ValueError("no streams left to copy")
+    for i, sp in enumerate(specs[1:], start=1):
+        extra = set(sp) - set(specs[0])
+        lacking = [n for n in names if n not in sp]
+        if lacking or (extra and not common and keep is None):
+            raise ValueError(
+                f"{sources[i].name} has different streams than {sources[0].name} "
+                f"(missing {lacking or '[]'}, extra {sorted(extra) or '[]'}); "
+                "rename streams, pick them with streams=, or pass common=True"
+            )
+        for n in names:
+            a, b = specs[0][n], sp[n]
+            for key in ("kind", "shape", "dtype"):
+                if a[key] != b[key]:
+                    raise ValueError(
+                        f"stream {n!r}: {key} {a[key]} in {sources[0].name} "
+                        f"but {b[key]} in {sources[i].name}"
+                    )
+    return {n: specs[0][n] for n in names}
+
+
+def _pack_info(sources: Sequence[Source]) -> dict[str, Any]:
+    packs = [s.dataset.manifest.get("pack", {}) for s in sources]
+    first = dict(packs[0])
+    if any(p != packs[0] for p in packs[1:]):
+        first["mixed"] = True  # episodes keep their own codec settings in the shard footers
+    return first
+
+
+def write_episodes(
+    sources: Sequence[Source],
+    out_dir: str | Path,
+    *,
+    name: str | None = None,
+    streams: Sequence[str] | None = None,
+    common_streams: bool = False,
+    renumber: bool | None = None,
+    shard_bytes: int = DEFAULT_SHARD_BYTES,
+    overwrite: bool = False,
+    operation: dict[str, Any] | None = None,
+    progress: Callable[[int], None] | None = None,
+) -> dict[str, Any]:
+    """Copy the chosen episodes of `sources` into a new dataset at `out_dir`.
+
+    streams:        keep only these (output) stream names
+    common_streams: keep the streams every source has instead of requiring equal sets
+    renumber:       give episodes new indices 0..N-1; default only when source indices collide
+    Returns the new manifest.
+    """
+    if not sources:
+        raise ValueError("no sources")
+    out = Path(out_dir)
+    for s in sources:
+        if out.resolve() == s.dataset.root.resolve():
+            raise ValueError("the output folder is one of the sources")
+    if out.exists() and any(out.iterdir()):
+        if not overwrite:
+            raise FileExistsError(f"{out} is not empty (pass overwrite=True to replace it)")
+        shutil.rmtree(out)
+    (out / "shards").mkdir(parents=True, exist_ok=True)
+
+    spec = _check_compatible(sources, streams, common_streams)
+    refs = [(si, p) for si, s in enumerate(sources) for p in s.positions]
+    if renumber is None:
+        seen = [int(sources[si].dataset.manifest["episodes"][p]["index"]) for si, p in refs]
+        renumber = len(set(seen)) != len(seen)
+
+    stats = StatsAccumulator()
+    stat_streams = [
+        n for n, s in spec.items() if StreamKind(s["kind"]) in (StreamKind.STATE, StreamKind.ACTION)
+    ]
+    shards: list[dict[str, Any]] = []
+    episodes: list[dict[str, Any]] = []
+    shard: ShardFileWriter | None = None
+    shard_eps: list[dict[str, Any]] = []
+
+    def close_shard() -> None:
+        nonlocal shard
+        if shard is None:
+            return
+        size = shard.close({"version": FORMAT_VERSION, "episodes": shard_eps})
+        shards.append(
+            {"file": f"shards/{shard.path.name}", "num_episodes": len(shard_eps), "bytes": size}
+        )
+        shard = None
+
+    inverse = [{_renamed(s, n): n for n in s.dataset.manifest["streams"]} for s in sources]
+    for k, (si, pos) in enumerate(refs):
+        src = sources[si]
+        ds = src.dataset
+        info = ds.manifest["episodes"][pos]
+        footer = ds._episode_footer(pos)
+        src_shard = int(info["shard"])
+        if shard is None:
+            shard = ShardFileWriter(out / "shards" / f"shard-{len(shards):05d}.gsx")
+            shard_eps = []
+        metas: dict[str, Any] = {}
+        for out_name in spec:
+            m = dict(footer["streams"][inverse[si][out_name]])
+            ts_off, ts_len = m["timestamps"]
+            m["timestamps"] = list(shard.append(ds._pread(src_shard, ts_off, ts_len)))
+            chunks = []
+            for off, ln, start, count in m.get("chunks", []):
+                new_off, new_len = shard.append(ds._pread(src_shard, off, ln))
+                chunks.append([new_off, new_len, start, count])
+            m["chunks"] = chunks
+            metas[out_name] = m
+        for out_name in stat_streams:
+            arr = ds.read(pos, inverse[si][out_name])
+            if arr.size:
+                stats.add_array(out_name, arr)
+        index = k if renumber else int(info["index"])
+        length = max((int(m["length"]) for m in metas.values()), default=0)
+        shard_eps.append(
+            {"index": index, "task": info.get("task"), "length": length, "streams": metas}
+        )
+        entry: dict[str, Any] = {
+            "index": index,
+            "shard": len(shards),
+            "local": len(shard_eps) - 1,
+            "length": length,
+            "duration_s": info.get("duration_s"),
+            "task": info.get("task"),
+            "origin": {
+                "dataset": src.name,
+                "position": pos,
+                "index": int(info["index"]),
+            },
+        }
+        for key in ("hash",):  # per-episode fields that travel with the bytes
+            if key in info:
+                entry[key] = info[key]
+        episodes.append(entry)
+        if shard.size >= shard_bytes:
+            close_shard()
+        if progress:
+            progress(k + 1)
+    close_shard()
+
+    first = sources[0].dataset.manifest
+    manifest: dict[str, Any] = {
+        "format": "gsx",
+        "version": FORMAT_VERSION,
+        "name": name or out.name,
+        "source_format": first.get("source_format")
+        if all(
+            s.dataset.manifest.get("source_format") == first.get("source_format") for s in sources
+        )
+        else "mixed",
+        "pack": _pack_info(sources),
+        "streams": spec,
+        "num_episodes": len(episodes),
+        "num_frames": int(sum(e["length"] for e in episodes)),
+        "total_bytes": int(sum(s["bytes"] for s in shards)),
+        "tasks": sorted({e["task"] for e in episodes if e["task"]}),
+        "episodes": episodes,
+        "shards": shards,
+    }
+    if operation is not None:
+        manifest["lineage"] = [operation]
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    (out / "norm_stats.json").write_text(json.dumps(stats.compute(), indent=1))
+    _carry_annotations(sources, refs, episodes, out, manifest["name"])
+    _carry_quality(sources, refs, episodes, out, manifest["name"])
+    return manifest
+
+
+def _carry_annotations(
+    sources: Sequence[Source],
+    refs: list[tuple[int, int]],
+    episodes: list[dict[str, Any]],
+    out: Path,
+    name: str,
+) -> None:
+    from gripstream.annotations import Annotations
+
+    loaded = [Annotations.load(s.dataset.root) for s in sources]
+    if not any(a.episodes for a in loaded):
+        return
+    dst = Annotations(out, name)
+    for new_pos, (si, pos) in enumerate(refs):
+        ann = loaded[si].episodes.get(pos)
+        if ann is not None:
+            dst.episodes[new_pos] = replace(ann, index=episodes[new_pos]["index"])
+    if dst.episodes:
+        dst.save()
+
+
+def _carry_quality(
+    sources: Sequence[Source],
+    refs: list[tuple[int, int]],
+    episodes: list[dict[str, Any]],
+    out: Path,
+    name: str,
+) -> None:
+    from gripstream.quality.report import load_report, write_report
+
+    paths = [s.dataset.root / "quality.json" for s in sources]
+    if not all(p.exists() for p in paths):
+        return  # a report that covers only some episodes would mislead
+    reports = [load_report(p) for p in paths]
+    if len({(r["profile"], json.dumps(r["config"], sort_keys=True)) for r in reports}) != 1:
+        return  # checked with different settings: flags are not comparable
+    new_eps: dict[str, Any] = {}
+    for new_pos, (si, pos) in enumerate(refs):
+        e = reports[si]["episodes"].get(str(pos))
+        if e is None:
+            return
+        e = dict(e)
+        e["index"] = episodes[new_pos]["index"]
+        new_eps[str(new_pos)] = e
+    status = Counter(e["status"] for e in new_eps.values())
+    flags = Counter(f["check"] for e in new_eps.values() for f in e["flags"])
+    report = dict(reports[0])
+    report.update(
+        {
+            "dataset": name,
+            "source": ", ".join(str(s.dataset.root) for s in sources),
+            "video_checked": all(r.get("video_checked") for r in reports),
+            "summary": {
+                "episodes": len(new_eps),
+                "pass": status.get("pass", 0),
+                "warn": status.get("warn", 0),
+                "fail": status.get("fail", 0),
+                "flag_counts": dict(sorted(flags.items())),
+            },
+            "episodes": new_eps,
+        }
+    )
+    write_report(report, out)
+
+
+# -- the three tools ---------------------------------------------------------------------------
+
+
+def subset(
+    src: str | Path,
+    out_dir: str | Path,
+    positions: Sequence[int] | None = None,
+    *,
+    streams: Sequence[str] | None = None,
+    name: str | None = None,
+    shard_bytes: int = DEFAULT_SHARD_BYTES,
+    overwrite: bool = False,
+    progress: Callable[[int], None] | None = None,
+    **filters: Any,
+) -> dict[str, Any]:
+    """Write the selected episodes of `src` to `out_dir`.
+
+    Pass `positions` directly, or filters understood by `select_episodes` (episodes, task,
+    annotations, quality, min_length, max_length). `streams` keeps only those streams.
+    """
+    if positions is None:
+        positions = select_episodes(src, **filters)
+    elif filters:
+        raise ValueError("pass positions or filters, not both")
+    ds = GsxDataset(src, cache_bytes=0)
+    op = {"op": "subset", "source": str(src), "positions": list(positions), "filters": filters}
+    if streams is not None:
+        op["streams"] = list(streams)
+    return write_episodes(
+        [Source(ds, list(positions))],
+        out_dir,
+        name=name,
+        streams=streams,
+        renumber=False,
+        shard_bytes=shard_bytes,
+        overwrite=overwrite,
+        operation=op,
+        progress=progress,
+    )
+
+
+def parse_ratios(spec: str) -> dict[str, float]:
+    """Parse "train=0.8,val=0.1,test=0.1"; fractions are normalised to sum to 1."""
+    out: dict[str, float] = {}
+    for part in spec.split(","):
+        if not part.strip():
+            continue
+        k, _, v = part.partition("=")
+        if not v:
+            raise ValueError(f"bad split {part!r}: use name=fraction")
+        out[k.strip()] = float(v)
+    if not out or any(v < 0 for v in out.values()) or sum(out.values()) <= 0:
+        raise ValueError(f"bad split ratios {spec!r}")
+    total = sum(out.values())
+    return {k: v / total for k, v in out.items()}
+
+
+def split_positions(
+    positions: Sequence[int],
+    ratios: dict[str, float],
+    seed: int = 0,
+    groups: Sequence[str] | None = None,
+) -> dict[str, list[int]]:
+    """Shuffle positions with `seed` and cut them by `ratios` (largest remainder rounding).
+
+    With `groups` (one label per position, for example the task), each group is split on its
+    own so every split gets its share of every task.
+    """
+    rng = random.Random(seed)
+    by_group: dict[str, list[int]] = {}
+    for i, p in enumerate(positions):
+        by_group.setdefault(groups[i] if groups is not None else "", []).append(p)
+    out: dict[str, list[int]] = {k: [] for k in ratios}
+    for g in sorted(by_group):
+        items = list(by_group[g])
+        rng.shuffle(items)
+        n = len(items)
+        exact = {k: r * n for k, r in ratios.items()}
+        counts = {k: int(v) for k, v in exact.items()}
+        left = n - sum(counts.values())
+        for k in sorted(ratios, key=lambda k: exact[k] - counts[k], reverse=True)[:left]:
+            counts[k] += 1
+        start = 0
+        for k in ratios:
+            out[k].extend(items[start : start + counts[k]])
+            start += counts[k]
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def split(
+    src: str | Path,
+    out_root: str | Path,
+    ratios: dict[str, float],
+    *,
+    seed: int = 0,
+    stratify_task: bool = False,
+    streams: Sequence[str] | None = None,
+    shard_bytes: int = DEFAULT_SHARD_BYTES,
+    overwrite: bool = False,
+    progress: Callable[[int], None] | None = None,
+    **filters: Any,
+) -> dict[str, dict[str, Any]]:
+    """Split `src` into one dataset per ratio under `out_root` (out_root/train, ...).
+
+    Filters (see `select_episodes`) pick the pool first. Writes `out_root/splits.json` with the
+    source positions of every split. Returns the manifests by split name.
+    """
+    pool = select_episodes(src, **filters)
+    manifest = json.loads((Path(src) / "manifest.json").read_text())
+    groups = [manifest["episodes"][p].get("task") or "" for p in pool] if stratify_task else None
+    parts = split_positions(pool, ratios, seed, groups)
+    out_root = Path(out_root)
+    out_root.mkdir(parents=True, exist_ok=True)
+    ds = GsxDataset(src, cache_bytes=0)
+    done = 0
+    result = {}
+    for k, positions in parts.items():
+
+        def tick(i: int, base: int = done) -> None:
+            if progress:
+                progress(base + i)
+
+        result[k] = write_episodes(
+            [Source(ds, positions)],
+            out_root / k,
+            name=f"{manifest['name']}-{k}",
+            streams=streams,
+            renumber=False,
+            shard_bytes=shard_bytes,
+            overwrite=overwrite,
+            operation={
+                "op": "split",
+                "source": str(src),
+                "split": k,
+                "ratios": ratios,
+                "seed": seed,
+                "stratify_task": stratify_task,
+                "filters": filters,
+                "positions": positions,
+            },
+            progress=tick,
+        )
+        done += len(positions)
+    (out_root / "splits.json").write_text(
+        json.dumps({"source": str(src), "seed": seed, "ratios": ratios, "splits": parts}, indent=1)
+    )
+    return result
+
+
+def merge(
+    srcs: Sequence[str | Path],
+    out_dir: str | Path,
+    *,
+    rename: dict[str, str] | Sequence[dict[str, str] | None] | None = None,
+    streams: Sequence[str] | None = None,
+    common_streams: bool = False,
+    renumber: bool | None = None,
+    name: str | None = None,
+    shard_bytes: int = DEFAULT_SHARD_BYTES,
+    overwrite: bool = False,
+    progress: Callable[[int], None] | None = None,
+) -> dict[str, Any]:
+    """Concatenate packed datasets with matching streams into `out_dir`.
+
+    rename: one {old: new} map for every source, or a list with one map per source.
+    """
+    if len(srcs) < 2:
+        raise ValueError("merge needs at least two datasets")
+    if rename is None or isinstance(rename, dict):
+        renames: list[dict[str, str] | None] = [rename] * len(srcs)
+    else:
+        renames = list(rename)
+        if len(renames) != len(srcs):
+            raise ValueError("rename list needs one entry per source")
+    sources = []
+    for path, rn in zip(srcs, renames, strict=True):
+        ds = GsxDataset(path, cache_bytes=0)
+        sources.append(Source(ds, list(range(ds.num_episodes)), rn))
+    return write_episodes(
+        sources,
+        out_dir,
+        name=name,
+        streams=streams,
+        common_streams=common_streams,
+        renumber=renumber,
+        shard_bytes=shard_bytes,
+        overwrite=overwrite,
+        operation={"op": "merge", "sources": [str(s) for s in srcs], "rename": renames},
+        progress=progress,
+    )
