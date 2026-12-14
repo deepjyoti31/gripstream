@@ -23,6 +23,13 @@ from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
 from gripstream.schema import StreamKind
 from gripstream.stats import StatsAccumulator
+from gripstream.versioning import (
+    HASH_ALGO,
+    StreamHasher,
+    episode_hash,
+    fingerprint,
+    lineage_entry,
+)
 
 DEFAULT_SHARD_BYTES = 256 * 1024 * 1024
 
@@ -267,16 +274,23 @@ def write_episodes(
             shard = ShardFileWriter(out / "shards" / f"shard-{len(shards):05d}.gsx")
             shard_eps = []
         metas: dict[str, Any] = {}
+        hashes: dict[str, str] = {}
         for out_name in spec:
             m = dict(footer["streams"][inverse[si][out_name]])
+            hasher = StreamHasher()
             ts_off, ts_len = m["timestamps"]
-            m["timestamps"] = list(shard.append(ds._pread(src_shard, ts_off, ts_len)))
+            data = ds._pread(src_shard, ts_off, ts_len)
+            hasher.update(data)
+            m["timestamps"] = list(shard.append(data))
             chunks = []
             for off, ln, start, count in m.get("chunks", []):
-                new_off, new_len = shard.append(ds._pread(src_shard, off, ln))
+                data = ds._pread(src_shard, off, ln)
+                hasher.update(data)
+                new_off, new_len = shard.append(data)
                 chunks.append([new_off, new_len, start, count])
             m["chunks"] = chunks
             metas[out_name] = m
+            hashes[out_name] = hasher.hexdigest()
         for out_name in stat_streams:
             arr = ds.read(pos, inverse[si][out_name])
             if arr.size:
@@ -299,9 +313,8 @@ def write_episodes(
                 "index": int(info["index"]),
             },
         }
-        for key in ("hash",):  # per-episode fields that travel with the bytes
-            if key in info:
-                entry[key] = info[key]
+        entry["hash"] = episode_hash(hashes)
+        entry["stream_hashes"] = hashes
         episodes.append(entry)
         if shard.size >= shard_bytes:
             close_shard()
@@ -327,9 +340,27 @@ def write_episodes(
         "tasks": sorted({e["task"] for e in episodes if e["task"]}),
         "episodes": episodes,
         "shards": shards,
+        "hash_algo": HASH_ALGO,
     }
+    manifest["fingerprint"] = fingerprint(manifest)
     if operation is not None:
-        manifest["lineage"] = [operation]
+        op = lineage_entry(**operation)
+        if len(sources) == 1:  # one parent: continue its history
+            src_m = sources[0].dataset.manifest
+            op["source_fingerprint"] = src_m.get("fingerprint")
+            manifest["lineage"] = [*src_m.get("lineage", []), op]
+        else:
+            op["inputs"] = [
+                {
+                    "path": str(s.dataset.root),
+                    "name": s.name,
+                    "fingerprint": s.dataset.manifest.get("fingerprint"),
+                    "episodes": len(s.positions),
+                    "lineage": s.dataset.manifest.get("lineage", []),
+                }
+                for s in sources
+            ]
+            manifest["lineage"] = [op]
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     (out / "norm_stats.json").write_text(json.dumps(stats.compute(), indent=1))
     _carry_annotations(sources, refs, episodes, out, manifest["name"])
@@ -589,6 +620,6 @@ def merge(
         renumber=renumber,
         shard_bytes=shard_bytes,
         overwrite=overwrite,
-        operation={"op": "merge", "sources": [str(s) for s in srcs], "rename": renames},
+        operation={"op": "merge", "rename": renames},
         progress=progress,
     )
