@@ -116,3 +116,120 @@ def segment_batches(
     for i in range(max((len(b) for b in per_lane), default=0)):
         out.extend(b[i] for b in per_lane if i < len(b))
     return out
+
+
+class BlockSampler:
+    """Index sampler: shuffles episodes, then frames within blocks of episodes.
+
+    Call `set_epoch(n)` each epoch for a new order; with the same seed and epoch every rank
+    gets the same order, and `num_replicas`/`rank` split it for multi-device training.
+    `dataset` is anything with an `index: FrameIndex` attribute.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        block_episodes: int = 8,
+        seed: int = 0,
+        num_replicas: int = 1,
+        rank: int = 0,
+    ) -> None:
+        self.index: FrameIndex = dataset.index
+        self.block_episodes = block_episodes
+        self.seed = seed
+        self.epoch = 0
+        self.num_replicas = num_replicas
+        self.rank = rank
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return len(self.index) // self.num_replicas
+
+    def __iter__(self) -> Iterator[int]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        order = list(block_shuffle(self.index, self.block_episodes, rng))
+        per_rank = len(order) // self.num_replicas
+        return iter(order[self.rank * per_rank : (self.rank + 1) * per_rank])
+
+
+class ChunkBatchSampler:
+    """Batch sampler for camera-heavy data with long GOPs (see `segment_batches`).
+
+    Each loader worker gets its own pool of `pool_segments` GOP-long segments and samples
+    batches from their shuffled frames, so each video chunk is decoded about once per epoch.
+    By default the pool is as many segments as fit in the dataset's decoded-frame cache.
+    Batches mix fewer distinct moments than a global shuffle; raise `cache_bytes` (and with it
+    the pool) for more mixing. `dataset` needs `index`, `cache_bytes` and `video_segment()`.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        batch_size: int,
+        num_workers: int,
+        pool_segments: int | None = None,
+        seed: int = 0,
+        drop_last: bool = True,
+        num_replicas: int = 1,
+        rank: int = 0,
+    ) -> None:
+        self.index: FrameIndex = dataset.index
+        self.segment_len, seg_bytes = dataset.video_segment()
+        if pool_segments is None:
+            budget = int(dataset.cache_bytes * 0.8)
+            pool_segments = min(64, max(1, budget // seg_bytes)) if seg_bytes else 64
+        self.pool_segments = pool_segments
+        self.batch_size = batch_size
+        self.lanes = max(1, num_workers)
+        self.seed = seed
+        self.epoch = 0
+        self.drop_last = drop_last
+        self.num_replicas = num_replicas
+        self.rank = rank
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def _batches(self) -> list[list[int]]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        episodes = None
+        if self.num_replicas > 1:  # same permutation on every rank, each takes a slice
+            perm = rng.permutation(len(self.index.episodes))
+            episodes = sorted(int(k) for k in perm[self.rank :: self.num_replicas])
+        return segment_batches(
+            self.index,
+            episodes,
+            self.segment_len,
+            self.pool_segments,
+            self.lanes,
+            self.batch_size,
+            rng,
+            self.drop_last,
+        )
+
+    def __len__(self) -> int:
+        return len(self._batches())
+
+    def __iter__(self) -> Iterator[list[int]]:
+        return iter(self._batches())
+
+
+class RandomSampler:
+    """Uniform random permutation of all indices, new each epoch (`set_epoch`)."""
+
+    def __init__(self, dataset: Any, seed: int = 0) -> None:
+        self.n = len(dataset)
+        self.seed = seed
+        self.epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        return self.n
+
+    def __iter__(self) -> Iterator[int]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        return iter(rng.permutation(self.n).tolist())
