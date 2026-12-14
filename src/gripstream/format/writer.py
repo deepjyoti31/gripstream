@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,7 +76,12 @@ def _encode_camera(
 
 
 class DatasetWriter:
-    """Writes episodes into rolling shards. Use as a context manager or call `close()`."""
+    """Writes episodes into rolling shards. Use as a context manager or call `close()`.
+
+    After every closed shard the manifest is checkpointed with `"in_progress": true`, so an
+    interrupted pack leaves a readable dataset of the episodes in closed shards, and
+    `DatasetWriter.resume` (or `pack --resume`) carries on from there.
+    """
 
     def __init__(
         self, out_dir: str | Path, options: PackOptions | None = None, name: str = "dataset"
@@ -90,17 +95,76 @@ class DatasetWriter:
         self._shards: list[dict[str, Any]] = []
         self._episodes: list[dict[str, Any]] = []
         self._stats = StatsAccumulator()
-        self._spec: DatasetSpec | None = None
-        self._names: dict[str, list[str]] = {}
+        self._streams: dict[str, dict[str, Any]] | None = None
+        self._lineage: list[dict[str, Any]] = []
+        self._pack_info: dict[str, Any] | None = None  # set when adding to an existing dataset
+        self._op: dict[str, Any] | None = None
         self.source_format: str | None = None
         self.source: str | None = None  # recorded in the manifest lineage
+        self.first_source_position = 0  # recorded in the lineage, used by --resume
         self._pool: ThreadPoolExecutor | None = None
+        self._closed = False
+        self.read_ahead: int | None = None  # set by pack_reader, for reporting
+
+    @classmethod
+    def resume(
+        cls,
+        out_dir: str | Path,
+        options: PackOptions | None = None,
+        *,
+        continue_last: bool = False,
+        shard_bytes: int | None = None,
+    ) -> DatasetWriter:
+        """Open an existing (finished or interrupted) dataset to add episodes after its last one.
+
+        Shard files a crash left behind are removed; closed shards are never rewritten. With
+        `continue_last`, the last lineage step (an interrupted pack) is continued instead of
+        starting an "append" step. Norm stats are recomputed over old and new episodes.
+        """
+        from gripstream.format.reader import GsxDataset
+
+        out = Path(out_dir)
+        m = json.loads((out / "manifest.json").read_text())
+        if m.get("format") != "gsx":
+            raise ValueError(f"{out}: not a gripstream dataset")
+        opts = options or options_from_manifest(m, shard_bytes)
+        w = cls(out, opts, m["name"])
+        w._shards = list(m["shards"])
+        w._episodes = list(m["episodes"])
+        w._streams = dict(m["streams"]) or None
+        w._lineage = list(m.get("lineage", []))
+        w.source_format = m.get("source_format")
+        if continue_last and w._lineage and w._lineage[-1].get("op") in ("pack", "append"):
+            w._op = w._lineage.pop()
+            w.source = w._op.get("source")
+        w._pack_info = dict(m["pack"])
+        if _pack_dict(opts) != {k: v for k, v in m["pack"].items() if k != "mixed"}:
+            w._pack_info["mixed"] = True
+        known = {sh["file"] for sh in m["shards"]}
+        for f in (out / "shards").glob("shard-*.gsx"):
+            if f"shards/{f.name}" not in known:
+                f.unlink()
+        if w._episodes:
+            ds = GsxDataset(out, cache_bytes=0)
+            stat_names = [n for n, sp in m["streams"].items() if sp["kind"] in ("state", "action")]
+            for ep in range(len(w._episodes)):
+                for n in stat_names:
+                    w._stats.add_array(n, ds.read(ep, n))
+            ds.close()
+        return w
+
+    @property
+    def num_episodes(self) -> int:
+        return len(self._episodes)
 
     def __enter__(self) -> DatasetWriter:
         return self
 
-    def __exit__(self, *exc: object) -> None:
-        self.close()
+    def __exit__(self, exc_type: object, *exc: object) -> None:
+        if exc_type is None:
+            self.close()
+        else:
+            self.abort()
 
     def _open_shard(self) -> ShardFileWriter:
         if self._shard is None:
@@ -123,12 +187,48 @@ class DatasetWriter:
         )
         self._shard = None
 
+    def _check_streams(self, episode: Episode) -> None:
+        assert self._streams is not None
+        got = {
+            n: (s.kind.value, [int(d) for d in s.data.shape[1:]], str(s.data.dtype))
+            for n, s in episode.streams.items()
+        }
+        want = {n: (sp["kind"], list(sp["shape"]), sp["dtype"]) for n, sp in self._streams.items()}
+        if got != want:
+            diff = sorted(n for n in set(got) | set(want) if got.get(n) != want.get(n))
+            raise ValueError(
+                f"episode {episode.index} does not match the dataset's streams: {diff}"
+            )
+
     def add(self, episode: Episode) -> None:
-        if self._spec is None:
-            self._spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
+        if self._streams is None:
+            spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
             names = episode.metadata.get("names")
-            if isinstance(names, dict):
-                self._names = {str(k): [str(x) for x in v] for k, v in names.items()}
+            names = (
+                {str(k): [str(x) for x in v] for k, v in names.items()}
+                if isinstance(names, dict)
+                else {}
+            )
+            self._streams = {
+                n: {
+                    "kind": sp.kind.value,
+                    "shape": list(sp.shape),
+                    "dtype": sp.dtype,
+                    "rate_hz": sp.rate_hz,
+                    **({"names": names[n]} if n in names else {}),
+                }
+                for n, sp in spec.streams.items()
+            }
+        elif self._episodes or self._shard_eps:
+            self._check_streams(episode)
+        if self._op is None:
+            self._op = {
+                "op": "append" if self._episodes else "pack",
+                "source": self.source,
+                "source_format": self.source_format,
+                "first": self.first_source_position,
+                "episodes": 0,
+            }
         shard = self._open_shard()
         if self._pool is None:
             self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
@@ -193,66 +293,118 @@ class DatasetWriter:
                 "stream_hashes": hashes,
             }
         )
+        self._op["episodes"] = int(self._op["episodes"]) + 1
         self._stats.add(episode)
         if shard.size >= self.opts.shard_bytes:
             self._close_shard()
+            self._write(in_progress=True)
 
-    def close(self) -> dict[str, Any]:
-        self._close_shard()
-        if self._pool is not None:
-            self._pool.shutdown()
-            self._pool = None
-        spec = self._spec
+    def _manifest(self, in_progress: bool) -> dict[str, Any]:
+        # episodes still in an open shard are not on disk yet: leave them out of a checkpoint
+        n_done = sum(int(s["num_episodes"]) for s in self._shards)
+        episodes = self._episodes[:n_done] if in_progress else self._episodes
         manifest: dict[str, Any] = {
             "format": "gsx",
             "version": FORMAT_VERSION,
             "name": self.name,
             "source_format": self.source_format,
-            "pack": {
-                "profile": self.opts.profile,
-                "codec": self.opts.codec,
-                "crf": self.opts.crf,
-                "gop_seconds": self.opts.gop_frames(1000.0) / 1000.0,
-                "lowdim_chunk": self.opts.lowdim_chunk,
-            },
-            "streams": {
-                n: {
-                    "kind": sp.kind.value,
-                    "shape": list(sp.shape),
-                    "dtype": sp.dtype,
-                    "rate_hz": sp.rate_hz,
-                    **({"names": self._names[n]} if n in self._names else {}),
-                }
-                for n, sp in (spec.streams.items() if spec else [])
-            },
-            "num_episodes": len(self._episodes),
-            "num_frames": int(sum(e["length"] for e in self._episodes)),
+            "pack": self._pack_info if self._pack_info is not None else _pack_dict(self.opts),
+            "streams": self._streams or {},
+            "num_episodes": len(episodes),
+            "num_frames": int(sum(e["length"] for e in episodes)),
             "total_bytes": int(sum(s["bytes"] for s in self._shards)),
-            "tasks": sorted({e["task"] for e in self._episodes if e["task"]}),
-            "episodes": self._episodes,
+            "tasks": sorted({e["task"] for e in episodes if e["task"]}),
+            "episodes": episodes,
             "shards": self._shards,
             "hash_algo": HASH_ALGO,
         }
         manifest["fingerprint"] = fingerprint(manifest)
-        manifest["lineage"] = [
-            lineage_entry(
-                "pack",
-                source=self.source,
-                source_format=self.source_format,
-                episodes=len(self._episodes),
-                options={
-                    "profile": self.opts.profile,
-                    "codec": self.opts.codec,
-                    "crf": self.opts.crf,
-                    "gop_seconds": self.opts.gop_seconds,
-                    "lowdim_chunk": self.opts.lowdim_chunk,
-                    "zstd_level": self.opts.zstd_level,
-                },
+        lineage = list(self._lineage)
+        if self._op is not None:
+            op = dict(self._op)
+            if in_progress:
+                op["episodes"] = n_done - (len(self._episodes) - int(op["episodes"]))
+            lineage.append(
+                lineage_entry(
+                    op.pop("op"),
+                    **op,
+                    **({} if self._pack_info else {"options": _options_dict(self.opts)}),
+                )
             )
-        ]
-        (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
-        (self.out / "norm_stats.json").write_text(json.dumps(self._stats.compute(), indent=1))
+        manifest["lineage"] = lineage
+        if in_progress:
+            manifest["in_progress"] = True
         return manifest
+
+    def _write(self, in_progress: bool) -> dict[str, Any]:
+        from gripstream.versioning import write_manifest
+
+        manifest = self._manifest(in_progress)
+        write_manifest(self.out, manifest)
+        if not in_progress:
+            (self.out / "norm_stats.json").write_text(json.dumps(self._stats.compute(), indent=1))
+        return manifest
+
+    def checkpoint(self) -> None:
+        """Close the open shard and save the manifest now (marked in progress)."""
+        self._close_shard()
+        self._write(in_progress=True)
+
+    def abort(self) -> None:
+        """Stop after an error: keep finished episodes, leave the dataset resumable."""
+        if self._closed:
+            return
+        self._closed = True
+        self._close_shard()  # the footer lists only finished episodes
+        if self._pool is not None:
+            self._pool.shutdown(cancel_futures=True)
+            self._pool = None
+        self._write(in_progress=True)
+
+    def close(self) -> dict[str, Any]:
+        self._closed = True
+        self._close_shard()
+        if self._pool is not None:
+            self._pool.shutdown()
+            self._pool = None
+        return self._write(in_progress=False)
+
+
+def _pack_dict(opts: PackOptions) -> dict[str, Any]:
+    return {
+        "profile": opts.profile,
+        "codec": opts.codec,
+        "crf": opts.crf,
+        "gop_seconds": opts.gop_frames(1000.0) / 1000.0,
+        "lowdim_chunk": opts.lowdim_chunk,
+    }
+
+
+def _options_dict(opts: PackOptions) -> dict[str, Any]:
+    return {
+        "profile": opts.profile,
+        "codec": opts.codec,
+        "crf": opts.crf,
+        "gop_seconds": opts.gop_seconds,
+        "lowdim_chunk": opts.lowdim_chunk,
+        "zstd_level": opts.zstd_level,
+    }
+
+
+def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = None) -> PackOptions:
+    """The pack options a dataset was written with, to add episodes the same way."""
+    p = manifest.get("pack", {})
+    opts = PackOptions(
+        profile=p.get("profile", "compact"),
+        codec=p.get("codec", "h264"),
+        crf=int(p.get("crf", 23)),
+        lowdim_chunk=int(p.get("lowdim_chunk", 1024)),
+    )
+    if shard_bytes is not None:
+        opts.shard_bytes = shard_bytes
+    if "gop_seconds" in p:
+        opts.gop_seconds = float(p["gop_seconds"])
+    return opts
 
 
 def pack(
@@ -268,10 +420,158 @@ def pack(
     writer = DatasetWriter(out_dir, options, name)
     writer.source_format = source_format
     writer.source = source
-    for i, ep in enumerate(episodes):
-        writer.add(ep)
-        if progress:
-            progress(i + 1)
+    try:
+        for i, ep in enumerate(episodes):
+            writer.add(ep)
+            if progress:
+                progress(i + 1)
+    except BaseException:
+        writer.abort()
+        raise
+    return writer.close()
+
+
+# Peak resident memory of a pack is about MEMORY_FACTOR times the decoded bytes of the episodes
+# held at once, plus BASE_MEMORY. Measured on lerobot/aloha_static_coffee (3.8 GB per decoded
+# episode): 4.1 GB peak with no read-ahead, 7.9 GB with one episode read ahead.
+MEMORY_FACTOR = 1.1
+BASE_MEMORY = 512 * 1024**2  # interpreter, codecs, arrow tables, encoder lookahead
+
+
+def parse_bytes(text: str) -> int:
+    """Parse "6GB", "512 MB", "2.5G" or a plain byte count."""
+    t = text.strip().upper().replace(" ", "").removesuffix("B").removesuffix("I")
+    mult = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
+    if t and t[-1] in mult:
+        return int(float(t[:-1]) * mult[t[-1]])
+    return int(float(t))
+
+
+def plan_read_ahead(episode_bytes: int, memory_budget: int | None, max_workers: int) -> int:
+    """How many episodes to read ahead while one is encoded, within `memory_budget`.
+
+    0 means read and encode one at a time (peak about one episode); k means up to k reads in
+    flight plus the episode being encoded.
+    """
+    if memory_budget is None:
+        return max_workers
+    per = max(1, int(episode_bytes * MEMORY_FACTOR))
+    fits = (memory_budget - BASE_MEMORY) // per  # episodes that fit at once
+    return int(max(0, min(max_workers, fits - 1)))
+
+
+def pack_reader(
+    reader: Any,
+    out_dir: str | Path,
+    options: PackOptions | None = None,
+    *,
+    positions: Sequence[int] | None = None,
+    read_workers: int | str = "auto",
+    memory_budget: int | None = None,
+    append: bool = False,
+    resume: bool = False,
+    source: str | None = None,
+    progress: Callable[[int, int], None] | None = None,
+    on_episode: Callable[[Episode], None] | None = None,
+    shard_bytes: int | None = None,
+    on_plan: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """Pack episodes of a `Reader`, reading ahead on threads while the encoders work.
+
+    read_workers:  episodes read in parallel ahead of the encoder, or "auto" to fit as many as
+                   `memory_budget` (bytes) allows, judged from the first episode's size
+    append:        add the episodes after the existing ones in `out_dir`
+    resume:        continue an interrupted pack of the same source (no-op if it finished)
+    shard_bytes:   shard size when `options` is None (append and resume reuse the dataset's
+                   own settings)
+    on_plan:       called once with (episodes read ahead, decoded bytes of the first episode)
+    progress:      called with (episodes done, episodes total) for this run
+    Returns the manifest. If interrupted, finished shards stay and `resume=True` continues.
+    """
+    from collections import deque
+
+    out = Path(out_dir)
+    todo = list(range(reader.num_episodes)) if positions is None else list(positions)
+    existing = out / "manifest.json"
+    if append or resume:
+        if not existing.exists():
+            if append:
+                raise FileNotFoundError(f"{existing} not found: nothing to append to")
+            resume = False  # nothing to resume: start fresh
+    if resume:
+        m = json.loads(existing.read_text())
+        last = (m.get("lineage") or [{}])[-1]
+        same = last.get("op") in ("pack", "append") and last.get("source") == source
+        if not same:
+            raise ValueError(
+                f"{out} was not being packed from {source!r} (last step: "
+                f"{last.get('op')} from {last.get('source')!r}); use --append to add to it"
+            )
+        if not m.get("in_progress"):
+            return dict(m)  # already finished
+        done = int(last.get("episodes", 0))
+        first = int(last.get("first", 0))
+        start = todo.index(first) + done if first in todo else done
+        todo = todo[start:]
+        writer = DatasetWriter.resume(out, options, continue_last=True, shard_bytes=shard_bytes)
+    elif append:
+        writer = DatasetWriter.resume(out, options, shard_bytes=shard_bytes)
+        writer.source = source
+    else:
+        if existing.exists():  # a fresh pack replaces an old one in the same folder
+            existing.unlink()
+            for f in (out / "shards").glob("shard-*.gsx"):
+                f.unlink()
+        writer = DatasetWriter(out, options, reader.name)
+        writer.source_format = getattr(reader, "format_name", None)
+        writer.source = source
+    if writer._op is None and todo:
+        writer.first_source_position = todo[0]
+    total = len(todo)
+    cpu = os.cpu_count() or 1
+    pool: ThreadPoolExecutor | None = None
+    try:
+        if not todo:
+            return writer.close()
+        first_ep = reader.read_episode(todo[0])
+        ep_bytes = sum(s.data.nbytes for s in first_ep.streams.values())
+        if read_workers == "auto":
+            ahead = plan_read_ahead(ep_bytes, memory_budget, max_workers=max(1, cpu // 2))
+        else:
+            ahead = int(read_workers)
+        writer.read_ahead = ahead
+        if on_plan is not None:
+            on_plan(ahead, ep_bytes)
+        pending: deque[Future[Episode]] = deque()
+        nxt = 1
+        if ahead:
+            pool = ThreadPoolExecutor(ahead, thread_name_prefix="gs-read")
+        ep: Episode | None = first_ep
+        del first_ep
+        for done in range(total):
+            if pool is not None:
+                while nxt < total and len(pending) < ahead:
+                    pending.append(pool.submit(reader.read_episode, todo[nxt]))
+                    nxt += 1
+            if ep is None:
+                ep = (
+                    pending.popleft().result()
+                    if pool is not None
+                    else reader.read_episode(todo[done])
+                )
+            writer.add(ep)
+            if on_episode is not None:
+                on_episode(ep)
+            ep = None  # drop the decoded frames before the next one arrives
+            if progress:
+                progress(done + 1, total)
+    except BaseException:
+        if pool is not None:
+            pool.shutdown(cancel_futures=True)
+        writer.abort()
+        raise
+    if pool is not None:
+        pool.shutdown()
     return writer.close()
 
 

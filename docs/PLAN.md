@@ -96,7 +96,9 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     an interrupted pack resumes where it stopped, and parallel packing keeps to a memory
     budget instead of a fixed worker count. Done when: a real ALOHA dataset packs with
     `--workers auto` under a 6 GB budget, and a pack killed halfway resumes to the same
-    episodes as an uninterrupted one.
+    episodes as an uninterrupted one. (done: `benchmarks/pack_large_real_data.py` on
+    `lerobot/aloha_static_coffee`, 50 episodes: 4.2 GB peak under a 6 GB budget; killed after 27
+    episodes and resumed, same fingerprint as the uninterrupted pack)
 13. **M12 NumPy and JAX loader.** A framework-free loader (`gripstream.loader.numpy`) with the
     same samples, samplers, workers and prefetch as the PyTorch one, plus a JAX helper that
     puts batches on device. Done when: NumPy batches equal PyTorch batches for the same

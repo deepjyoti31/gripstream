@@ -89,6 +89,39 @@ def encode_frames(
     return buf.getvalue()
 
 
+class _FrameBuffer:
+    """Collects decoded frames into one preallocated array.
+
+    Stacking a list of frames at the end holds two copies of every frame at the peak; writing
+    each frame into its slot keeps one. `expected` sizes the array; it grows if more arrive.
+    """
+
+    def __init__(self, expected: int | None) -> None:
+        self.expected = max(1, expected or 64)
+        self.arr: npt.NDArray[np.uint8] | None = None
+        self.n = 0
+
+    def append(self, frame: npt.NDArray[np.uint8]) -> None:
+        if self.arr is None:
+            self.arr = np.empty((self.expected, *frame.shape), dtype=np.uint8)
+        elif self.n == self.arr.shape[0]:
+            grown = np.empty((max(self.n + 8, self.n * 5 // 4), *frame.shape), dtype=np.uint8)
+            grown[: self.n] = self.arr
+            self.arr = grown
+        self.arr[self.n] = frame
+        self.n += 1
+
+    def __len__(self) -> int:
+        return self.n
+
+    def result(self) -> npt.NDArray[np.uint8]:
+        if self.arr is None:
+            return np.zeros((0, 0, 0, 3), dtype=np.uint8)
+        if self.n == self.arr.shape[0]:
+            return self.arr
+        return self.arr[: self.n].copy() if self.n < self.arr.shape[0] // 2 else self.arr[: self.n]
+
+
 def decode_frames(
     source: bytes | str | Path,
     start: int = 0,
@@ -98,7 +131,7 @@ def decode_frames(
     """Decode frames [start, start + count) in order from a video file or bytes."""
     av = _av()
     src: Any = io.BytesIO(source) if isinstance(source, bytes) else str(source)
-    out: list[npt.NDArray[np.uint8]] = []
+    out = _FrameBuffer(count)
     with av.open(src) as container:
         stream = container.streams.video[0]
         stream.codec_context.thread_type = "AUTO"
@@ -110,20 +143,23 @@ def decode_frames(
             if count is not None and len(out) >= count:
                 break
             out.append(frame.to_ndarray(format="rgb24"))
-    if not out:
-        return np.zeros((0, 0, 0, 3), dtype=np.uint8)
-    return np.stack(out)
+    return out.result()
 
 
 def decode_time_range(
-    path: str | Path, start_s: float, end_s: float | None, threads: int = 0
+    path: str | Path,
+    start_s: float,
+    end_s: float | None,
+    threads: int = 0,
+    expected: int | None = None,
 ) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float64]]:
     """Decode frames with presentation time in [start_s, end_s) from a file, seeking first.
 
-    Returns frames and their timestamps in seconds.
+    Returns frames and their timestamps in seconds. `expected` (frame count) lets the output
+    array be allocated once, which halves peak memory for long episodes.
     """
     av = _av()
-    frames: list[npt.NDArray[np.uint8]] = []
+    frames = _FrameBuffer(expected)
     times: list[float] = []
     eps = 1e-4
     with av.open(str(path)) as container:
@@ -144,9 +180,9 @@ def decode_time_range(
                 break
             frames.append(frame.to_ndarray(format="rgb24"))
             times.append(ts)
-    if not frames:
+    if not len(frames):
         return np.zeros((0, 0, 0, 3), dtype=np.uint8), np.zeros(0)
-    return np.stack(frames), np.asarray(times, dtype=np.float64)
+    return frames.result(), np.asarray(times, dtype=np.float64)
 
 
 def psnr(a: npt.NDArray[np.uint8], b: npt.NDArray[np.uint8]) -> float:
@@ -187,6 +223,27 @@ def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
     elif encoder == "libsvtav1":
         options.update({"crf": str(crf), "preset": "10"})
     return options
+
+
+def _clean_frame(av: Any, rgb: npt.NDArray[np.uint8], pix_fmt: str) -> Any:
+    """An encoder input frame in `pix_fmt` whose buffers hold no uninitialised bytes.
+
+    swscale leaves the padding at the end of each plane row unset, and libx264 reads some of
+    it, so the same frames could encode to slightly different bytes from run to run (seen at
+    small and odd widths). Zeroing the padding makes encoding deterministic, which keeps
+    content hashes reproducible across re-packs.
+    """
+    vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(rgb), format="rgb24")
+    vf = vf.reformat(format=pix_fmt)
+    for plane in vf.planes:
+        line = int(plane.line_size)
+        rows = plane.buffer_size // line
+        buf = np.frombuffer(plane, np.uint8).reshape(rows, line).copy()
+        width_bytes = plane.width * (4 if pix_fmt == "bgr0" else 1)
+        buf[:, width_bytes:] = 0
+        buf[plane.height :] = 0
+        plane.update(buf.tobytes())
+    return vf
 
 
 def encode_packets(
