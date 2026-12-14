@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -100,7 +101,7 @@ def segment_batches(
     for lane in range(lanes):
         mine = order[lane::lanes]
         batches: list[list[int]] = []
-        left = np.zeros(0, dtype=np.int64)
+        left: npt.NDArray[Any] = np.zeros(0, dtype=np.int64)
         for p in range(0, len(mine), pool_segments):
             ids = np.concatenate([np.arange(*segs[j]) for j in mine[p : p + pool_segments]])
             rng.shuffle(ids)
