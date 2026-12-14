@@ -19,6 +19,7 @@ PACKAGES = [
     "gripstream.review",
     "gripstream.export",
     "gripstream.testing",
+    "gripstream.labels",
 ]
 
 
