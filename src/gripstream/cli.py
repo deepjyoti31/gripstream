@@ -137,6 +137,7 @@ def pack(
     t0 = time.perf_counter()
     writer = DatasetWriter(out, PackOptions(profile=profile, codec=codec, crf=crf), reader.name)
     writer.source_format = reader.format_name
+    writer.source = source
     collector = None
     if check:
         from gripstream.quality import QualityCollector, QualityConfig
@@ -346,6 +347,8 @@ def info(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> Non
         f"size {human_bytes(m['total_bytes'])} in {len(m['shards'])} shard(s); "
         f"profile {p['profile']}, codec {p['codec']}, crf {p['crf']}; source {m['source_format']}"
     )
+    if m.get("fingerprint"):
+        console.print(f"fingerprint {m['fingerprint'][:12]}")
     if m.get("tasks"):
         console.print(f"tasks ({len(m['tasks'])}): " + "; ".join(m["tasks"][:5]))
 
@@ -366,33 +369,118 @@ def stats(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> No
 
 
 @app.command()
-def verify(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
-    """Decode every stream of every episode and check lengths and timestamps."""
+def verify(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    hash_only: bool = typer.Option(
+        False, "--hash-only", help="Only check content hashes (fast: no decoding)."
+    ),
+) -> None:
+    """Check content hashes, then decode every stream and check lengths and timestamps."""
     import numpy as np
 
     from gripstream.format import GsxDataset
+    from gripstream.versioning import verify_hashes
 
     ds = GsxDataset(path, cache_bytes=0)
     problems: list[str] = []
     with _progress() as prog:
-        task = prog.add_task("verifying", total=ds.num_episodes)
-        for e in range(ds.num_episodes):
-            try:
-                ep = ds.episode(e)
-                for name, s in ep.streams.items():
-                    if s.data.shape[0] != s.timestamps.shape[0]:
-                        problems.append(f"episode {e} {name}: length mismatch")
-                    if s.data.dtype.kind == "f" and not np.isfinite(s.data).all():
-                        problems.append(f"episode {e} {name}: NaN or inf values")
-            except Exception as exc:  # noqa: BLE001
-                problems.append(f"episode {e}: {exc}")
-            prog.advance(task)
+        task = prog.add_task("hashing", total=ds.num_episodes)
+        hash_problems, checked = verify_hashes(
+            path, progress=lambda i: prog.update(task, completed=i)
+        )
+        problems.extend(hash_problems)
+        if not hash_only:
+            task = prog.add_task("decoding", total=ds.num_episodes)
+            for e in range(ds.num_episodes):
+                try:
+                    ep = ds.episode(e)
+                    for name, s in ep.streams.items():
+                        if s.data.shape[0] != s.timestamps.shape[0]:
+                            problems.append(f"episode {e} {name}: length mismatch")
+                        if s.data.dtype.kind == "f" and not np.isfinite(s.data).all():
+                            problems.append(f"episode {e} {name}: NaN or inf values")
+                except Exception as exc:  # noqa: BLE001
+                    problems.append(f"episode {e}: {exc}")
+                prog.advance(task)
+    if checked < ds.num_episodes:
+        console.print(
+            f"[yellow]note[/yellow]: {ds.num_episodes - checked} episode(s) have no content "
+            f"hash; run `gripstream hash {path}` to add them"
+        )
     if problems:
         for p in problems[:50]:
-            console.print(f"[red]x[/red] {p}")
+            console.print(f"[red]x[/red] {escape(p)}")
         console.print(f"[red]{len(problems)} problem(s)[/red]")
         raise typer.Exit(code=1)
-    console.print(f"[green]ok[/green]: {ds.num_episodes} episodes decode cleanly")
+    what = "hashes match" if hash_only else "hashes match and episodes decode cleanly"
+    console.print(f"[green]ok[/green]: {ds.num_episodes} episodes, {what}")
+
+
+@app.command("hash")
+def hash_cmd(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
+    """Add content hashes and a fingerprint to a dataset packed before they existed."""
+    from gripstream.versioning import hash_dataset, short
+
+    n = json.loads((path / "manifest.json").read_text())["num_episodes"]
+    with _progress() as prog:
+        t = prog.add_task("hashing", total=n)
+        m = hash_dataset(path, progress=lambda i: prog.update(t, completed=i))
+    console.print(f"[green]ok[/green]: {n} episodes hashed, fingerprint {short(m['fingerprint'])}")
+
+
+@app.command("diff")
+def diff_cmd(
+    a: Path = typer.Argument(..., help="First packed dataset."),
+    b: Path = typer.Argument(..., help="Second packed dataset."),
+    as_json: bool = typer.Option(False, "--json", help="Print the full diff as JSON."),
+) -> None:
+    """Compare two datasets by episode content: added, removed and shared episodes."""
+    from gripstream.versioning import diff, short
+
+    try:
+        d = diff(a, b)
+    except ValueError as e:
+        console.print(f"[red]error[/red]: {escape(str(e))}")
+        raise typer.Exit(code=2) from e
+    if as_json:
+        typer.echo(json.dumps(d, indent=1))
+        return
+    fa, fb = d["fingerprints"]
+    if d["same"]:
+        console.print(f"[green]identical[/green]: fingerprint {short(fa)}")
+        return
+    console.print(f"a {a} {short(fa)}\nb {b} {short(fb)}")
+    st = d["streams"]
+    for k, label in (("only_a", "streams only in a"), ("only_b", "streams only in b")):
+        if st[k]:
+            console.print(f"{label}: {', '.join(st[k])}")
+    if st["changed"]:
+        console.print(f"streams with a different shape or dtype: {', '.join(st['changed'])}")
+
+    def fmt(xs: list[int]) -> str:
+        return ",".join(map(str, xs[:40])) + (" ..." if len(xs) > 40 else "")
+
+    console.print(
+        f"{len(d['common'])} episodes in both" + (" (order differs)" if d["reordered"] else "")
+    )
+    console.print(f"{len(d['only_a'])} only in a: {fmt(d['only_a'])}")
+    console.print(f"{len(d['only_b'])} only in b: {fmt(d['only_b'])}")
+
+
+@app.command("log")
+def log_cmd(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
+    """Show how a dataset was made: pack, subset, split and merge steps, oldest first."""
+    from gripstream.versioning import format_lineage, short
+
+    m = json.loads((path / "manifest.json").read_text())
+    console.print(
+        f"{m['name']}: {m['num_episodes']} episodes, fingerprint {short(m.get('fingerprint'))}"
+    )
+    lines = format_lineage(m.get("lineage") or [])
+    if not lines:
+        console.print("no lineage recorded (packed before gripstream 0.2)")
+    for line in lines:
+        console.print(escape(line), highlight=False)
 
 
 @app.command()

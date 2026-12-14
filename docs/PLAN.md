@@ -89,7 +89,9 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     manifest, lineage (source, pack options, tool operations) recorded by every command that
     writes a dataset, `verify` checks hashes, `gripstream diff` and `gripstream log`. Done
     when: `diff` between a dataset and its subset names exactly the removed episodes, and one
-    flipped byte in a shard is reported by `verify`.
+    flipped byte in a shard is reported by `verify`. (done: `benchmarks/tools_real_data.py` on
+    `lerobot/svla_so101_pickplace`: `diff` lists exactly the removed episodes and `verify` names
+    the one corrupted camera stream)
 12. **M11 Large dataset packing.** `pack --append` adds episodes to an existing dataset,
     an interrupted pack resumes where it stopped, and parallel packing keeps to a memory
     budget instead of a fixed worker count. Done when: a real ALOHA dataset packs with

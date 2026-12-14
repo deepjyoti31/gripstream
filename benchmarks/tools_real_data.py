@@ -1,4 +1,4 @@
-"""M9 check on real data: quality-filtered subset, split and merge read bit-identical samples.
+"""M9 and M10 checks on real data: dataset tools are bit-exact, diff and verify catch changes.
 
     uv run python benchmarks/tools_real_data.py --repo lerobot/svla_so101_pickplace --episodes 8
 
@@ -86,6 +86,38 @@ def main() -> None:
         results[f"a_split/{k}"] = (dst.num_episodes, 0)
     for k, (n, c) in results.items():
         print(f"{k}: {n} episodes bit-identical" + (f", {c} chunks byte-identical" if c else ""))
+    versioning_checks(work)
+
+
+def versioning_checks(work: Path) -> None:
+    """M10: diff names exactly the removed episodes; one flipped byte fails verify."""
+    import shutil
+
+    from gripstream.versioning import diff, verify_hashes
+
+    n = GsxDataset(work / "a").num_episodes
+    keep = list(range(0, n, 2))
+    subset(work / "a", work / "a_even", keep)
+    d = diff(work / "a", work / "a_even")
+    removed = [p for p in range(n) if p not in keep]
+    assert d["only_a"] == removed and d["only_b"] == [], d
+    print(f"diff a a_even: only in a {d['only_a']} (expected {removed})")
+    bad = work / "a_flipped"
+    shutil.copytree(work / "a", bad)
+    ds = GsxDataset(bad)
+    cam = next(s for s in ds.stream_names if ds.manifest["streams"][s]["kind"] == "camera")
+    off, ln, _, _ = ds._stream(1, cam).chunks[0]
+    shard = bad / ds.manifest["shards"][int(ds.manifest["episodes"][1]["shard"])]["file"]
+    ds.close()
+    raw = bytearray(shard.read_bytes())
+    raw[off + ln // 2] ^= 0x01
+    shard.write_bytes(bytes(raw))
+    t0 = time.perf_counter()
+    problems, checked = verify_hashes(bad)
+    print(f"verify after one flipped byte ({checked} episodes, {time.perf_counter() - t0:.2f} s):")
+    for p in problems:
+        print(f"  {p}")
+    assert problems == [f"episode 1 {cam}: content hash mismatch"], problems
 
 
 if __name__ == "__main__":
