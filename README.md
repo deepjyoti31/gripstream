@@ -91,6 +91,25 @@ mix = MixtureDataset(
 loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtureDataset(...))
 ```
 
+### Remote datasets
+
+Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+(`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
+loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
+the remote `manifest.json` changes.
+
+```python
+ds = GsxTorchDataset(
+    "s3://my-bucket/pusht_gsx",
+    chunk_len=16,
+    cache_dir="/nvme/gsx-cache",
+    storage_options={"anon": False},
+)
+ds.ds.store.warm()  # optional: fetch every shard up front
+```
+
 ### Review dashboard
 
 ```bash

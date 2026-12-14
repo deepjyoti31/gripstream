@@ -21,7 +21,8 @@ zarr = ["zarr>=2.16"]
 ros = ["rosbags>=0.11", "pillow>=10"]
 rlds = ["pillow>=10"]
 jax = ["jax>=0.4.20"]
-all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds]"]
+remote = ["fsspec>=2023.6", "aiohttp>=3.8"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote]"]
 
 [project.scripts]
 gripstream = "gripstream.cli:app"
@@ -56,5 +57,5 @@ testpaths = ["tests"]
 "src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*"]
 ignore_missing_imports = true

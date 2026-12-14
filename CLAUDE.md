@@ -29,7 +29,8 @@ the shard format spec is `docs/FORMAT.md`.
 - `ingest/`: readers (`hdf5.py`, `lerobot.py`, `zarr.py`, `ros.py`, `rlds.py`,
   `video_folder.py`), `open_dataset()` picks one; see `docs/FORMATS.md`
 - `export/`: writers back to other formats (`lerobot.py`: LeRobot v3.0)
-- `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout
+- `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout, `storage.py`
+  (local folder or fsspec URL with an on-disk block cache)
 - `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
   `MixtureDataset` and `MixtureSampler` (`mixture.py`),
   `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
