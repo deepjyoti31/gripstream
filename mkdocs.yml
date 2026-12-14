@@ -48,6 +48,8 @@ nav:
       - Review dashboard: guide/review.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
+      - Auto-labelling: guide/labelling.md
+      - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md
       - Python API:
@@ -58,6 +60,8 @@ nav:
           - Dataset tools: reference/api/tools.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
+          - Auto-labelling: reference/api/labels.md
+          - LeRobot integration: reference/api/integrations.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md
   - Benchmarks: benchmarks.md
