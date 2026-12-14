@@ -26,6 +26,7 @@ gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle chunk
 gripstream check data/pusht_gsx                   # quality flags -> data/pusht_gsx/quality.json
 gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
+gripstream split data/pusht_gsx --out data/pusht_splits      # train/val datasets, no re-encode
 ```
 
 Sources (format detected from the path, or pass `--format`):
@@ -48,6 +49,65 @@ ds = GsxTorchDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8")
 loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
 for batch in loader:
     ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
+```
+
+Without PyTorch, `NumpyLoader` takes the same arguments as `make_dataloader` (same samplers,
+spawn workers and prefetch) and yields dicts of numpy arrays, equal to the PyTorch batches for
+the same indices. For JAX, ask for channels-last images and prefetch onto the device
+(`pip install 'gripstream[jax]'`):
+
+```python
+from gripstream.loader import GsxFrameDataset, NumpyLoader
+from gripstream.loader.jax import prefetch_to_device
+
+ds = GsxFrameDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8", image_layout="hwc")
+with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
+    for epoch in range(10):
+        loader.set_epoch(epoch)
+        for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
+            params, loss = train_step(params, batch)
+```
+
+### Mixing datasets
+
+`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,
+so `normalize=True` normalises its samples with its own stats. Keys are renamed per source
+(`None` drops a key, `*` wildcards work), cameras are resized to one size, state and action are
+zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
+`<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
+exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
+subsampled.
+
+```python
+from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader
+
+kw = dict(chunk_len=16, image_dtype="uint8", normalize=True)
+mix = MixtureDataset(
+    [GsxFrameDataset("data/pusht_gsx", **kw), GsxFrameDataset("data/aloha_gsx", **kw)],
+    weights=[0.7, 0.3],
+    key_maps=[{}, {"observation.images.top": "observation.image"}],
+    image_size=(96, 96),
+)
+loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtureDataset(...))
+```
+
+### Remote datasets
+
+Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+(`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
+loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
+the remote `manifest.json` changes.
+
+```python
+ds = GsxTorchDataset(
+    "s3://my-bucket/pusht_gsx",
+    chunk_len=16,
+    cache_dir="/nvme/gsx-cache",
+    storage_options={"anon": False},
+)
+ds.ds.store.warm()  # optional: fetch every shard up front
 ```
 
 ### Review dashboard
@@ -118,6 +178,45 @@ up and put in the transparent tray with an orange border); step order and times 
 reach, grasp and place phases in all 10, though 2 merge reaching into "pick up". The success
 guess is a weak signal: all 10 episodes succeed, the model said yes for 8 (38 of 50 overall).
 Output: `benchmarks/results/m15_labels_svla_so101_pickplace.json`.
+
+## Dataset tools
+
+`subset`, `split` and `merge` build new datasets from packed ones by copying the compressed
+segments of the chosen episodes byte for byte, so nothing is decoded or re-encoded and samples
+read back bit-identical. They take seconds even for large camera datasets. Norm stats are
+recomputed, and `annotations.json` and `quality.json` follow their episodes to the new
+positions. Each output episode records where it came from (`origin` in the manifest).
+
+```bash
+gripstream subset data/aloha_gsx -o data/aloha_clean --quality warn          # drop failed episodes
+gripstream subset data/aloha_gsx -o data/aloha_good --select good+tag:grasp  # from the review dashboard
+gripstream subset data/aloha_gsx -o data/aloha_lowdim --streams observation.state,action
+gripstream split  data/aloha_gsx -o data/aloha_splits --ratios train=0.8,val=0.1,test=0.1 --seed 0
+gripstream merge  data/day1_gsx data/day2_gsx -o data/all_gsx --rename cam_top=cam_high
+```
+
+Filters (all commands that select): `--episodes 0,3,5-9`, `--task REGEX`, `--select` (review
+ratings and tags; join with `+`), `--quality pass|warn`, `--min-length N`. `split` shuffles
+with `--seed` and can `--stratify-task`; it writes `splits.json` with the source positions of
+every split. `merge` needs the same streams (kind, shape, dtype) in every source: rename them,
+pick some with `--streams`, or keep the shared ones with `--common-streams`. Episode indices
+are renumbered when they collide. The same tools are in `gripstream.tools` for Python.
+
+## Versioning and lineage
+
+Every packed dataset records a sha256 content hash per episode and stream, a dataset
+fingerprint, and the steps that made it. Hashes cover the stored bytes, so the dataset tools
+keep them and checking needs no decoding.
+
+```bash
+gripstream verify data/aloha_gsx --hash-only     # catch bit rot or a bad copy in seconds
+gripstream diff data/aloha_gsx data/aloha_clean  # episodes only in a, only in b, shared
+gripstream log data/aloha_clean                  # pack -> subset (filters, source fingerprint)
+gripstream hash data/old_gsx                     # add hashes to a dataset packed before 0.2
+```
+
+Equal fingerprints mean the two datasets read back the same samples, so a training run can
+log the fingerprint and be traced back to its exact data.
 
 ## Quality checks
 

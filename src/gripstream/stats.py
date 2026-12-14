@@ -29,6 +29,13 @@ class StatsAccumulator:
                     np.asarray(s.data, dtype=np.float32).reshape(s.num_samples, -1)
                 )
 
+    def add_array(self, name: str, data: npt.NDArray[Any]) -> None:
+        """Add the samples of one stream directly (first axis is time)."""
+        if data.size:
+            self._values.setdefault(name, []).append(
+                np.asarray(data, dtype=np.float32).reshape(data.shape[0], -1)
+            )
+
     def compute(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
         for name, chunks in self._values.items():

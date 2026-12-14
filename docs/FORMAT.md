@@ -25,6 +25,34 @@ A shard holds whole episodes. The writer closes a shard once it passes `shard_by
 the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
 absent; the quality checks use it to find gripper columns and label flags.
 
+Every dataset written by gripstream 0.2 or later also carries content hashes and lineage
+(optional fields; readers ignore them if absent, `gripstream hash` adds them to older
+datasets):
+
+```
+"hash_algo":   "sha256"
+"fingerprint": hex     sha256 of the stream layout (name, kind, shape, dtype, sorted by name)
+                       followed by the ordered episode hashes; equal fingerprints mean equal samples
+"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash",
+                 "time": iso8601, "gripstream_version": str, ...op fields}]
+episodes[i]:   "hash": hex, "stream_hashes": {"<stream>": hex}
+```
+
+A stream hash is sha256 over its stored segments in footer order (timestamps, then chunks),
+each prefixed by its length as u64 little-endian. An episode hash is sha256 over its stream
+hashes sorted by value, so it does not depend on stream names. Hashes cover the stored bytes,
+so the dataset tools (which copy segments) keep them, and checking them needs no decoding.
+`subset` and `split` append their step to the parent's lineage with the parent's
+`source_fingerprint`; `merge` starts a new lineage whose step lists its `inputs` (path,
+fingerprint, episode count and each input's own lineage).
+
+Datasets written by the dataset tools (`subset`, `split`, `merge`) add optional fields that
+readers ignore if absent: each manifest episode gets `"origin": {"dataset", "position",
+"index"}` (source dataset name, position and index), the manifest gets a `"lineage"` list of
+operations, and `"pack"` gets `"mixed": true` when sources were packed with different
+settings (each episode's codec is always in its shard footer). Shards are copied segment by
+segment, so the shard format is unchanged.
+
 ## Shard file
 
 All integers little-endian.

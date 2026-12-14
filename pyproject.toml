@@ -21,7 +21,9 @@ zarr = ["zarr>=2.16"]
 ros = ["rosbags>=0.11", "pillow>=10"]
 rlds = ["pillow>=10"]
 label = ["transformers>=4.57", "torch>=2.1", "torchvision>=0.16", "pillow>=10"]
-all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,label]"]
+jax = ["jax>=0.4.20"]
+remote = ["fsspec>=2023.6", "aiohttp>=3.8"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,label]"]
 
 [project.scripts]
 gripstream = "gripstream.cli:app"
@@ -57,5 +59,5 @@ testpaths = ["tests"]
 "src/gripstream/labels/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "transformers.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*"]
 ignore_missing_imports = true

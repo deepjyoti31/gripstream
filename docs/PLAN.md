@@ -84,12 +84,14 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     selection or `quality.json` status; seeded train/val/test splits; merge datasets with the
     same streams (optional stream rename map). Norm stats are recomputed. Done when: a
     quality-filtered subset and a merge of two packed datasets read bit-identical samples to
-    their sources and no camera chunk is re-encoded.
+    their sources and no camera chunk is re-encoded. (done: `benchmarks/tools_real_data.py` on `lerobot/svla_so101_pickplace`: subset, split and merge outputs are bit-identical, 272 of 272 chunks byte-identical)
 11. **M10 Versioning and lineage.** Per-episode content hashes and a dataset fingerprint in the
     manifest, lineage (source, pack options, tool operations) recorded by every command that
     writes a dataset, `verify` checks hashes, `gripstream diff` and `gripstream log`. Done
     when: `diff` between a dataset and its subset names exactly the removed episodes, and one
-    flipped byte in a shard is reported by `verify`.
+    flipped byte in a shard is reported by `verify`. (done: `benchmarks/tools_real_data.py` on
+    `lerobot/svla_so101_pickplace`: `diff` lists exactly the removed episodes and `verify` names
+    the one corrupted camera stream)
 12. **M11 Large dataset packing.** `pack --append` adds episodes to an existing dataset,
     an interrupted pack resumes where it stopped, and parallel packing keeps to a memory
     budget instead of a fixed worker count. Done when: a real ALOHA dataset packs with
@@ -98,15 +100,19 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 13. **M12 NumPy and JAX loader.** A framework-free loader (`gripstream.loader.numpy`) with the
     same samples, samplers, workers and prefetch as the PyTorch one, plus a JAX helper that
     puts batches on device. Done when: NumPy batches equal PyTorch batches for the same
-    indices and a JAX training step runs on CPU from it.
+    indices and a JAX training step runs on CPU from it. (done: `GsxFrameDataset`, `NumpyLoader`,
+    `gripstream.loader.jax`; `tests/test_loader_numpy.py` checks both)
 14. **M13 Multi-dataset mixing.** `MixtureDataset` over several packed datasets with sampling
     weights, per-dataset key mapping, action and state padding to a common width with masks,
     and per-dataset normalisation. Done when: mixing a pusht and an ALOHA dataset at 70/30
-    gives that ratio within 2 percent and each sample is normalised with its own stats.
+    gives that ratio within 2 percent and each sample is normalised with its own stats. (done: `MixtureDataset`, `MixtureSampler`; real pusht + ALOHA
+    sim check in `benchmarks/m13_mixture_real.py`: 69.99 percent pusht over 9600 samples)
 15. **M14 Remote streaming.** Open packed datasets from `s3://`, `gs://` and `https://` with
     ranged reads (fsspec), a local on-disk chunk cache and read-ahead. Done when: a dataset
     served over HTTP range requests yields samples identical to the local copy, and with a
-    warm cache loader throughput is within 1.2x of local.
+    warm cache loader throughput is within 1.2x of local. (done: `format/storage.py`; real pusht and
+    ALOHA sim over a local range server in `benchmarks/m14_remote.py`: identical samples,
+    warm cache 1.02x to 1.06x of local)
 16. **M15 VLM auto-labelling.** `gripstream label` runs a vision-language model locally (a
     small Hugging Face model through `transformers`, or any OpenAI-compatible local server
     such as vLLM or Ollama) to write episode captions, subtask segments with times and a

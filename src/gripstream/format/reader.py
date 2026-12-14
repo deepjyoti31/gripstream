@@ -14,7 +14,8 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.format.codecs import decode_array
-from gripstream.format.shard import read_footer
+from gripstream.format.shard import read_footer_ranged
+from gripstream.format.storage import DEFAULT_BLOCK, open_store
 from gripstream.schema import Episode, Stream, StreamKind
 
 
@@ -70,27 +71,50 @@ class _StreamIndex:
 
 
 class GsxDataset:
-    """A packed dataset folder. Thread-safe for reads; open one per worker process.
+    """A packed dataset: a local folder or a remote URL. Thread-safe for reads; open one per
+    worker process.
 
     `cache_bytes` bounds the decoded-chunk cache (default 512 MB).
+
+    `root` may be `s3://`, `gs://`, `https://` (or any fsspec URL): shards are then read with
+    ranged requests through an on-disk block cache with read-ahead (see
+    `gripstream.format.storage.RemoteStore`). `cache_dir`, `block_size`, `readahead` and
+    `storage_options` tune it; they are ignored for local folders. For remote datasets
+    `root` is the local cache folder (sidecar files written there stay on this machine) and
+    `url` is the remote location.
     """
 
-    def __init__(self, root: str | Path, cache_bytes: int = 512 * 1024 * 1024) -> None:
-        self.root = Path(root)
-        self.manifest: dict[str, Any] = json.loads((self.root / "manifest.json").read_text())
+    def __init__(
+        self,
+        root: str | Path,
+        cache_bytes: int = 512 * 1024 * 1024,
+        *,
+        cache_dir: str | Path | None = None,
+        block_size: int = DEFAULT_BLOCK,
+        readahead: int = 2,
+        storage_options: dict[str, Any] | None = None,
+    ) -> None:
+        self.store = open_store(root, cache_dir, block_size, readahead, storage_options)
+        self.root = self.store.root
+        self.url = self.store.url
+        self.manifest: dict[str, Any] = json.loads(self.store.read_bytes("manifest.json"))
         if self.manifest.get("format") != "gsx":
             raise ValueError(f"{root}: not a gripstream dataset")
-        stats_path = self.root / "norm_stats.json"
         self.norm_stats: dict[str, Any] = (
-            json.loads(stats_path.read_text()) if stats_path.exists() else {}
+            json.loads(self.store.read_bytes("norm_stats.json"))
+            if self.store.exists("norm_stats.json")
+            else {}
         )
         self._footers: dict[int, list[dict[str, Any]]] = {}
         self._index: dict[tuple[int, str], _StreamIndex] = {}
-        self._fds: dict[int, int] = {}
         self._pid = os.getpid()
         self._cache = _LRU(cache_bytes)
         self._lock = threading.Lock()
         self._decoder: Any = None
+
+    @property
+    def remote(self) -> bool:
+        return self.store.remote
 
     # -- metadata ----------------------------------------------------------------------------
 
@@ -114,20 +138,12 @@ class GsxDataset:
 
     # -- low level ---------------------------------------------------------------------------
 
-    def _fd(self, shard: int) -> int:
-        if os.getpid() != self._pid:  # forked into a worker: reopen files
-            self._fds, self._pid = {}, os.getpid()
+    def _pread(self, shard: int, offset: int, length: int) -> bytes:
+        if os.getpid() != self._pid:  # forked into a worker: fresh caches and decoder
+            self._pid = os.getpid()
             self._cache = _LRU(self._cache.max_bytes)
             self._decoder = None
-        fd = self._fds.get(shard)
-        if fd is None:
-            path = self.root / self.manifest["shards"][shard]["file"]
-            fd = os.open(path, os.O_RDONLY)
-            self._fds[shard] = fd
-        return fd
-
-    def _pread(self, shard: int, offset: int, length: int) -> bytes:
-        return os.pread(self._fd(shard), length, offset)
+        return self.store.pread(self.manifest["shards"][shard]["file"], offset, length)
 
     def _episode_footer(self, ep: int) -> dict[str, Any]:
         info = self.manifest["episodes"][ep]
@@ -135,8 +151,11 @@ class GsxDataset:
         with self._lock:
             footer = self._footers.get(shard)
             if footer is None:
-                path = self.root / self.manifest["shards"][shard]["file"]
-                footer = read_footer(path)["episodes"]
+                rel = self.manifest["shards"][shard]["file"]
+                size = self.store.size(rel)
+                footer = read_footer_ranged(
+                    lambda off, n: self.store.pread(rel, off, n), size, f"{self.url}/{rel}"
+                )["episodes"]
                 self._footers[shard] = footer
         return footer[int(info["local"])]
 
@@ -288,20 +307,17 @@ class GsxDataset:
         )
 
     def close(self) -> None:
-        for fd in self._fds.values():
-            os.close(fd)
-        self._fds = {}
+        self.store.close()
 
     def __del__(self) -> None:
         try:
-            if os.getpid() == self._pid:
-                self.close()
+            self.close()
         except Exception:  # noqa: BLE001
             pass
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
-        state.update({"_fds": {}, "_lock": None, "_cache": self._cache.max_bytes, "_decoder": None})
+        state.update({"_lock": None, "_cache": self._cache.max_bytes, "_decoder": None})
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:

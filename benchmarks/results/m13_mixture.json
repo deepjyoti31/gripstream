@@ -1,0 +1,20 @@
+{
+  "samples": 9600,
+  "pusht_fraction": 0.6998958333333334,
+  "target": 0.7,
+  "abs_error": 0.00010416666666657193,
+  "batch_fraction_min": 0.546875,
+  "batch_fraction_max": 0.828125,
+  "hand_checked_samples": 192,
+  "samples_per_s": 318.6810604077568,
+  "pusht_state_mean_abs_max": 0.0833495482802391,
+  "pusht_state_std_range": [
+    0.9695300459861755,
+    1.002182960510254
+  ],
+  "aloha_state_mean_abs_max": 0.2552599012851715,
+  "aloha_state_std_range": [
+    0.9725939035415649,
+    1.349552035331726
+  ]
+}
