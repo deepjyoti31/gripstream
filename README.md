@@ -50,6 +50,23 @@ for batch in loader:
     ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
 ```
 
+Without PyTorch, `NumpyLoader` takes the same arguments as `make_dataloader` (same samplers,
+spawn workers and prefetch) and yields dicts of numpy arrays, equal to the PyTorch batches for
+the same indices. For JAX, ask for channels-last images and prefetch onto the device
+(`pip install 'gripstream[jax]'`):
+
+```python
+from gripstream.loader import GsxFrameDataset, NumpyLoader
+from gripstream.loader.jax import prefetch_to_device
+
+ds = GsxFrameDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8", image_layout="hwc")
+with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
+    for epoch in range(10):
+        loader.set_epoch(epoch)
+        for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
+            params, loss = train_step(params, batch)
+```
+
 ### Review dashboard
 
 ```bash

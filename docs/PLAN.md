@@ -98,7 +98,8 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 13. **M12 NumPy and JAX loader.** A framework-free loader (`gripstream.loader.numpy`) with the
     same samples, samplers, workers and prefetch as the PyTorch one, plus a JAX helper that
     puts batches on device. Done when: NumPy batches equal PyTorch batches for the same
-    indices and a JAX training step runs on CPU from it.
+    indices and a JAX training step runs on CPU from it. (done: `GsxFrameDataset`, `NumpyLoader`,
+    `gripstream.loader.jax`; `tests/test_loader_numpy.py` checks both)
 14. **M13 Multi-dataset mixing.** `MixtureDataset` over several packed datasets with sampling
     weights, per-dataset key mapping, action and state padding to a common width with masks,
     and per-dataset normalisation. Done when: mixing a pusht and an ALOHA dataset at 70/30

@@ -1,0 +1,235 @@
+"""Framework-free batch loader: worker processes, samplers and prefetch, numpy batches out.
+
+`NumpyLoader` gives the same batches as `make_dataloader` (same samplers, same sample code)
+without PyTorch, for JAX, TensorFlow or plain numpy training loops. See `gripstream.loader.jax`
+for putting batches on device.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import queue
+import traceback
+import weakref
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import Any
+
+from gripstream.loader.frames import collate
+from gripstream.loader.sampling import BlockSampler, ChunkBatchSampler, RandomSampler
+
+Batch = dict[str, Any]
+_POLL_S = 1.0
+
+
+def _batches_from(sampler: Iterable[int], batch_size: int, drop_last: bool) -> Iterator[list[int]]:
+    buf: list[int] = []
+    for i in sampler:
+        buf.append(int(i))
+        if len(buf) == batch_size:
+            yield buf
+            buf = []
+    if buf and not drop_last:
+        yield buf
+
+
+def _worker_loop(
+    dataset: Any,
+    collate_fn: Callable[[Sequence[Any]], Any],
+    tasks: Any,
+    results: Any,
+) -> None:
+    while True:
+        task = tasks.get()
+        if task is None:
+            return
+        tag, ids = task
+        try:
+            results.put((tag, True, collate_fn([dataset[i] for i in ids])))
+        except Exception:  # noqa: BLE001
+            results.put((tag, False, traceback.format_exc()))
+
+
+class _Pool:
+    """Persistent worker processes. Batch k of an epoch goes to worker k % n, like PyTorch's
+    DataLoader, so `ChunkBatchSampler` lanes land on the worker that caches their chunks."""
+
+    def __init__(
+        self, dataset: Any, collate_fn: Callable[..., Any], num_workers: int, context: str
+    ) -> None:
+        ctx: Any = mp.get_context(context)
+        self.tasks = [ctx.Queue() for _ in range(num_workers)]
+        self.results = ctx.Queue()
+        self.procs = [
+            ctx.Process(
+                target=_worker_loop,
+                args=(dataset, collate_fn, q, self.results),
+                daemon=True,
+            )
+            for q in self.tasks
+        ]
+        for p in self.procs:
+            p.start()
+        self._finalizer = weakref.finalize(self, _shutdown, self.procs, self.tasks)
+
+    def close(self) -> None:
+        self._finalizer()
+
+
+def _shutdown(procs: list[Any], tasks: list[Any]) -> None:
+    for q in tasks:
+        try:
+            q.put(None)
+        except Exception:  # noqa: BLE001
+            pass
+    for p in procs:
+        p.join(timeout=5)
+        if p.is_alive():
+            p.terminate()
+
+
+class NumpyLoader:
+    """Iterate batches of numpy arrays from a frame dataset.
+
+    dataset: a `GsxFrameDataset`, `MixtureDataset` or any map-style dataset of numpy samples.
+    shuffle: "block" (default, cache-friendly), "chunk" (one GOP pool per worker, fastest for
+        large or many cameras), "global" (uniform random), or None (in order).
+    num_workers: worker processes; 0 loads in the calling thread.
+    prefetch_factor: batches in flight per worker.
+    mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
+        deadlock workers started with "fork".
+    sampler / batch_sampler: override the sampler made from `shuffle`. Anything with
+        `set_epoch` gets it called by `set_epoch`.
+
+    Workers start on the first iteration and persist across epochs; call `close()` (or use
+    the loader as a context manager) to stop them early.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        batch_size: int = 64,
+        shuffle: str | None = "block",
+        num_workers: int = 4,
+        prefetch_factor: int = 4,
+        drop_last: bool = True,
+        seed: int = 0,
+        block_episodes: int = 8,
+        num_replicas: int = 1,
+        rank: int = 0,
+        mp_context: str = "spawn",
+        collate_fn: Callable[[Sequence[Any]], Any] = collate,
+        sampler: Iterable[int] | None = None,
+        batch_sampler: Iterable[list[int]] | None = None,
+    ) -> None:
+        self.dataset = dataset
+        self.batch_size = batch_size
+        self.drop_last = drop_last
+        self.num_workers = num_workers
+        self.prefetch_factor = max(1, prefetch_factor)
+        self.mp_context = mp_context
+        self.collate_fn = collate_fn
+        self.sampler: Iterable[int] | None = None
+        self.batch_sampler: Iterable[list[int]] | None = batch_sampler
+        if batch_sampler is None:
+            if sampler is not None:
+                self.sampler = sampler
+            elif shuffle == "chunk":
+                self.batch_sampler = ChunkBatchSampler(
+                    dataset,
+                    batch_size,
+                    num_workers,
+                    seed=seed,
+                    drop_last=drop_last,
+                    num_replicas=num_replicas,
+                    rank=rank,
+                )
+            elif shuffle == "block":
+                self.sampler = BlockSampler(dataset, block_episodes, seed, num_replicas, rank)
+            elif shuffle == "global":
+                self.sampler = RandomSampler(dataset, seed)
+            elif shuffle is None:
+                self.sampler = range(len(dataset))
+            else:
+                raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
+        self._pool: _Pool | None = None
+        self._generation = 0
+
+    # -- epochs ------------------------------------------------------------------------------
+
+    def set_epoch(self, epoch: int) -> None:
+        for s in (self.sampler, self.batch_sampler):
+            if s is not None and hasattr(s, "set_epoch"):
+                s.set_epoch(epoch)
+
+    def batch_indices(self) -> Iterator[list[int]]:
+        """The index lists of this epoch's batches, in order."""
+        if self.batch_sampler is not None:
+            return (list(b) for b in self.batch_sampler)
+        assert self.sampler is not None
+        return _batches_from(self.sampler, self.batch_size, self.drop_last)
+
+    def __len__(self) -> int:
+        if self.batch_sampler is not None:
+            return len(self.batch_sampler)  # type: ignore[arg-type]
+        n = len(self.sampler)  # type: ignore[arg-type]
+        return n // self.batch_size if self.drop_last else -(-n // self.batch_size)
+
+    # -- iteration ---------------------------------------------------------------------------
+
+    def __iter__(self) -> Iterator[Batch]:
+        if self.num_workers <= 0:
+            return (self.collate_fn([self.dataset[i] for i in ids]) for ids in self.batch_indices())
+        if self._pool is None:
+            self._pool = _Pool(self.dataset, self.collate_fn, self.num_workers, self.mp_context)
+        self._generation += 1
+        return self._iter_workers(self._pool, self._generation)
+
+    def _iter_workers(self, pool: _Pool, gen: int) -> Iterator[Batch]:
+        batches = self.batch_indices()
+        n = len(pool.tasks)
+        limit = self.prefetch_factor * n
+        sent = 0
+        done = 0
+        exhausted = False
+        ready: dict[int, Batch] = {}
+        while True:
+            while not exhausted and sent - done < limit:
+                ids = next(batches, None)
+                if ids is None:
+                    exhausted = True
+                    break
+                pool.tasks[sent % n].put(((gen, sent), ids))
+                sent += 1
+            if exhausted and done == sent:
+                return
+            while done not in ready:
+                try:
+                    (g, k), ok, payload = pool.results.get(timeout=_POLL_S)
+                except queue.Empty:
+                    dead = [p.exitcode for p in pool.procs if not p.is_alive()]
+                    if dead:
+                        self.close()
+                        raise RuntimeError(f"loader worker exited unexpectedly: {dead}") from None
+                    continue
+                if g != gen:  # left over from an epoch that was abandoned part-way
+                    continue
+                if not ok:
+                    self.close()
+                    raise RuntimeError(f"loader worker failed on batch {k}:\n{payload}")
+                ready[k] = payload
+            yield ready.pop(done)
+            done += 1
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.close()
+            self._pool = None
+
+    def __enter__(self) -> NumpyLoader:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __getstate__(self) -> dict[str, Any]:
+        raise TypeError("NumpyLoader cannot be pickled; pickle its dataset instead")
