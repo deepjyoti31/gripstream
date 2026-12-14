@@ -125,6 +125,22 @@ every split. `merge` needs the same streams (kind, shape, dtype) in every source
 pick some with `--streams`, or keep the shared ones with `--common-streams`. Episode indices
 are renumbered when they collide. The same tools are in `gripstream.tools` for Python.
 
+## Versioning and lineage
+
+Every packed dataset records a sha256 content hash per episode and stream, a dataset
+fingerprint, and the steps that made it. Hashes cover the stored bytes, so the dataset tools
+keep them and checking needs no decoding.
+
+```bash
+gripstream verify data/aloha_gsx --hash-only     # catch bit rot or a bad copy in seconds
+gripstream diff data/aloha_gsx data/aloha_clean  # episodes only in a, only in b, shared
+gripstream log data/aloha_clean                  # pack -> subset (filters, source fingerprint)
+gripstream hash data/old_gsx                     # add hashes to a dataset packed before 0.2
+```
+
+Equal fingerprints mean the two datasets read back the same samples, so a training run can
+log the fingerprint and be traced back to its exact data.
+
 ## Quality checks
 
 `gripstream check` scores every episode with rule-based checks and writes the flags to

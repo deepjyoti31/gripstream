@@ -17,6 +17,13 @@ from gripstream.format.codecs import encode_array
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
 from gripstream.schema import DatasetSpec, Episode, StreamKind
 from gripstream.stats import StatsAccumulator
+from gripstream.versioning import (
+    HASH_ALGO,
+    StreamHasher,
+    episode_hash,
+    fingerprint,
+    lineage_entry,
+)
 
 
 @dataclass
@@ -86,6 +93,7 @@ class DatasetWriter:
         self._spec: DatasetSpec | None = None
         self._names: dict[str, list[str]] = {}
         self.source_format: str | None = None
+        self.source: str | None = None  # recorded in the manifest lineage
         self._pool: ThreadPoolExecutor | None = None
 
     def __enter__(self) -> DatasetWriter:
@@ -130,8 +138,15 @@ class DatasetWriter:
             if s.kind is StreamKind.CAMERA and s.num_samples
         }
         streams_meta: dict[str, Any] = {}
+        hashes: dict[str, str] = {}
         for name, s in episode.streams.items():
-            ts_off, ts_len = shard.append(
+            hasher = StreamHasher()
+
+            def put(data: bytes, hasher: StreamHasher = hasher) -> tuple[int, int]:
+                hasher.update(data)
+                return shard.append(data)
+
+            ts_off, ts_len = put(
                 encode_array(s.timestamps.astype(np.float64), self.opts.zstd_level)
             )
             meta: dict[str, Any] = {
@@ -144,7 +159,7 @@ class DatasetWriter:
             if name in encoded:
                 chunks = []
                 for fut, start, count in encoded[name]:
-                    off, ln = shard.append(fut.result())
+                    off, ln = put(fut.result())
                     chunks.append([off, ln, start, count])
                 meta.update({"codec": self.opts.codec, "container": "packets", "chunks": chunks})
             else:
@@ -152,10 +167,11 @@ class DatasetWriter:
                 step = self.opts.lowdim_chunk
                 for start in range(0, s.num_samples, step):
                     part = np.asarray(s.data[start : start + step])
-                    off, ln = shard.append(encode_array(part, self.opts.zstd_level))
+                    off, ln = put(encode_array(part, self.opts.zstd_level))
                     chunks.append([off, ln, start, int(part.shape[0])])
                 meta.update({"codec": "zstd-shuffle", "chunks": chunks})
             streams_meta[name] = meta
+            hashes[name] = hasher.hexdigest()
         length = max((s.num_samples for s in episode.streams.values()), default=0)
         self._shard_eps.append(
             {
@@ -173,6 +189,8 @@ class DatasetWriter:
                 "length": length,
                 "duration_s": episode.duration_s,
                 "task": episode.task,
+                "hash": episode_hash(hashes),
+                "stream_hashes": hashes,
             }
         )
         self._stats.add(episode)
@@ -213,7 +231,25 @@ class DatasetWriter:
             "tasks": sorted({e["task"] for e in self._episodes if e["task"]}),
             "episodes": self._episodes,
             "shards": self._shards,
+            "hash_algo": HASH_ALGO,
         }
+        manifest["fingerprint"] = fingerprint(manifest)
+        manifest["lineage"] = [
+            lineage_entry(
+                "pack",
+                source=self.source,
+                source_format=self.source_format,
+                episodes=len(self._episodes),
+                options={
+                    "profile": self.opts.profile,
+                    "codec": self.opts.codec,
+                    "crf": self.opts.crf,
+                    "gop_seconds": self.opts.gop_seconds,
+                    "lowdim_chunk": self.opts.lowdim_chunk,
+                    "zstd_level": self.opts.zstd_level,
+                },
+            )
+        ]
         (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
         (self.out / "norm_stats.json").write_text(json.dumps(self._stats.compute(), indent=1))
         return manifest
@@ -226,10 +262,12 @@ def pack(
     name: str = "dataset",
     source_format: str | None = None,
     progress: Callable[[int], None] | None = None,
+    source: str | None = None,
 ) -> dict[str, Any]:
     """Pack an iterable of episodes (for example a Reader) into `out_dir`. Returns the manifest."""
     writer = DatasetWriter(out_dir, options, name)
     writer.source_format = source_format
+    writer.source = source
     for i, ep in enumerate(episodes):
         writer.add(ep)
         if progress:

@@ -68,7 +68,7 @@ def test_subset_is_bit_exact_and_not_reencoded(packed: Path, tmp_path: Path) -> 
     assert m["num_episodes"] == 2
     assert [e["index"] for e in m["episodes"]] == [4, 1]
     assert m["episodes"][0]["origin"] == {"dataset": "src", "position": 4, "index": 4}
-    assert m["lineage"][0]["op"] == "subset"
+    assert [x["op"] for x in m["lineage"]] == ["pack", "subset"]
     src, dst = GsxDataset(packed), GsxDataset(tmp_path / "sub")
     for new, old in enumerate([4, 1]):
         _same_episode(src, old, dst, new)
