@@ -13,7 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 hdf5 = ["h5py>=3.9", "pillow>=10"]
-lerobot = ["pyarrow>=15"]
+lerobot = ["pyarrow>=15", "pillow>=10", "huggingface_hub>=0.23"]
 video = ["av>=12"]
 compress = ["zstandard>=0.22", "msgpack>=1.0"]
 torch = ["torch>=2.1"]
