@@ -132,6 +132,7 @@ class LeRobotAdapter:
         """
         out: dict[str, dict[str, Any]] = {}
         for k, (ftype, shape) in self.specs.items():
+            d: dict[str, np.ndarray[Any, Any]]
             if ftype == "VISUAL":
                 c = shape[0]
                 mean = np.array(IMAGENET_MEAN[:c] if c == 3 else [0.5] * c, np.float32)
