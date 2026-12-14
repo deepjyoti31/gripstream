@@ -21,7 +21,7 @@ In the MVP:
   so there is no separate on-disk ingest step).
 - Benchmark script comparing size and loader throughput against the LeRobot loader.
 
-Next: local review dashboard (scrub video, plot state and action, flag episodes).
+Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
 Later: more formats (ROS bag, MCAP, Zarr, RLDS, video folders) and export; rule-based quality
 checks; VLM auto-labelling; multi-dataset mixing, multi-node and S3 streaming.
@@ -55,6 +55,16 @@ norm stats -> Dataloader -> Training loop. The CLI drives every step. Format spe
    datasets; results in README. Done when: numbers reproduce from one script. (done:
    `benchmarks/m6_vs_lerobot.py`; the numbers led to shard format v1, parallel packing and the
    `chunk` shuffle sampler)
+8. **M7 Review dashboard.** `gripstream review` serves a local web app (standard library HTTP
+   server, no frontend build, no CDN, bound to 127.0.0.1): dataset and episode browser with
+   filters, synced multi-camera playback, state and action plots with a shared cursor, and
+   episode ratings, tags, notes and time marks saved to `annotations.json` next to the shards.
+   Shows `quality.json` flags from the quality checks when present. `gripstream annotations`
+   summarises reviews and prints episode selections for training splits. Done when: a packed
+   real ALOHA dataset plays all four cameras in sync with the plots and an annotation made in
+   the browser lands in `annotations.json` and filters a `GsxTorchDataset`. (done: four
+   cameras of `lerobot/aloha_static_coffee` stay within one frame (20 ms at 50 Hz) of the
+   cursor while playing)
 
 ## Risks
 

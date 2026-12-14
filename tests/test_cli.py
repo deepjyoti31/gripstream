@@ -21,7 +21,7 @@ def test_version() -> None:
 def test_help_lists_commands() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for cmd in ["inspect", "pack", "info", "stats", "verify", "bench"]:
+    for cmd in ["inspect", "pack", "info", "stats", "verify", "bench", "review", "annotations"]:
         assert cmd in result.stdout
 
 

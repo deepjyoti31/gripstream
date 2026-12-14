@@ -240,5 +240,92 @@ def bench(
     )
 
 
+@app.command()
+def review(
+    paths: list[Path] = typer.Argument(
+        ..., help="Packed dataset folders, or folders that contain them (searched 2 levels deep)."
+    ),
+    host: str = typer.Option(
+        "127.0.0.1", help="Address to bind. Keep the default so only this machine can connect."
+    ),
+    port: int = typer.Option(8765, help="Port (0 picks a free one)."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open a browser tab."),
+    cache_dir: Path | None = typer.Option(
+        None, help="Keep browser-ready MP4s here between runs (default: a temp folder)."
+    ),
+    verbose: bool = typer.Option(False, "--verbose", "-v", help="Log every request."),
+) -> None:
+    """Open the local review dashboard: play cameras, plot streams, rate and tag episodes.
+
+    Annotations are saved to annotations.json inside each dataset folder.
+    """
+    from gripstream.review import serve
+
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(
+            f"[yellow]warning[/yellow]: binding to {host} lets other machines on the network "
+            "open the dashboard and edit annotations; there is no login."
+        )
+
+    def ready(url: str, app_: Any) -> None:
+        for d in app_.datasets.values():
+            console.print(f"  {d.id}: {d.root} ({d.manifest['num_episodes']} episodes)")
+        console.print(f"[green]gripstream review[/green] running at {url}  (Ctrl+C to stop)")
+
+    try:
+        serve(paths, host, port, open_browser, cache_dir, quiet=not verbose, on_ready=ready)
+    except FileNotFoundError as e:
+        console.print(f"[red]error[/red]: {e}")
+        raise typer.Exit(code=1) from e
+
+
+@app.command("annotations")
+def annotations_cmd(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    select: str | None = typer.Option(
+        None,
+        help="Print matching episode positions, comma separated: good, bad, unreviewed, "
+        "not-bad, or tag:<name>.",
+    ),
+) -> None:
+    """Summarise review annotations, or list episodes for a training split."""
+    from gripstream.annotations import Annotations
+
+    m = json.loads((path / "manifest.json").read_text())
+    n = int(m["num_episodes"])
+    ann = Annotations.load(path)
+    if select is not None:
+        if select in ("good", "bad"):
+            picked = ann.select(select)
+        elif select == "not-bad":
+            picked = ann.select(exclude_bad=True, num_episodes=n)
+        elif select == "unreviewed":
+            picked = [p for p in range(n) if ann.get(p).rating is None]
+        elif select.startswith("tag:"):
+            picked = ann.select(tags=[select[4:]])
+        else:
+            console.print(f"[red]error[/red]: unknown selection {select!r}")
+            raise typer.Exit(code=2)
+        typer.echo(",".join(str(p) for p in picked))
+        return
+    rated = [ann.get(p).rating for p in range(n)]
+    console.print(
+        f"{n} episodes: {rated.count('good')} good, {rated.count('bad')} bad, "
+        f"{rated.count(None)} not reviewed; {sum(len(a.marks) for a in ann.episodes.values())} "
+        f"marks"
+    )
+    tags: dict[str, int] = {}
+    for a in ann.episodes.values():
+        for t in a.tags:
+            tags[t] = tags.get(t, 0) + 1
+    if tags:
+        table = Table(title="tags")
+        table.add_column("tag")
+        table.add_column("episodes", justify="right")
+        for t, c in sorted(tags.items(), key=lambda kv: (-kv[1], kv[0])):
+            table.add_row(t, str(c))
+        console.print(table)
+
+
 if __name__ == "__main__":
     app()
