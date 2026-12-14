@@ -305,3 +305,22 @@ def test_readers_pass_joint_names(aloha_dir: Path, tmp_path: Path) -> None:
             "observation.state": ["joint_0", "joint_1", "joint_2", "gripper"],
             "action": ["joint_0", "joint_1", "joint_2", "gripper"],
         }
+
+
+def test_review_dashboard_reads_the_report(tmp_path: Path) -> None:
+    pytest.importorskip("av")
+    pytest.importorskip("zstandard")
+    from gripstream.format.writer import pack
+    from gripstream.review.server import _Dataset
+
+    eps = [robot_episode(i) for i in range(6)]
+    eps.append(robot_episode(6, n=20))
+    pack(eps, tmp_path / "packed", name="toy")
+    cfg = QualityConfig()
+    write_report(build_report(check_dataset(tmp_path / "packed", cfg), cfg), tmp_path / "packed")
+    ds = _Dataset("toy", tmp_path / "packed")
+    rows = ds.episodes()
+    assert rows[6]["quality"]["status"] == "fail"
+    assert rows[6]["quality"]["checks"] == ["too_short"]
+    assert all(r["quality"]["status"] == "pass" for r in rows[:6])
+    assert ds.summary()["has_quality"] and "too_short" in ds.summary()["quality_checks"]
