@@ -11,6 +11,7 @@ Layout (all integers little-endian):
 from __future__ import annotations
 
 import struct
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
@@ -57,6 +58,20 @@ class ShardFileWriter:
         self._f.close()
         self.closed = True
         return size
+
+
+def read_footer_ranged(read: Callable[[int, int], bytes], size: int, name: str) -> dict[str, Any]:
+    """Footer of a shard read through `read(offset, length)` (local or remote ranged reads)."""
+    magic, version, _, _ = _HEADER.unpack(read(0, _HEADER.size))
+    if magic != MAGIC:
+        raise ValueError(f"{name}: not a .gsx shard")
+    if version > FORMAT_VERSION:
+        raise ValueError(f"{name}: format version {version} is newer than this gripstream")
+    offset, length, tail = _TRAILER.unpack(read(size - _TRAILER.size, _TRAILER.size))
+    if tail != MAGIC:
+        raise ValueError(f"{name}: truncated shard (bad trailer)")
+    footer: dict[str, Any] = _msgpack().unpackb(read(offset, length), raw=False)
+    return footer
 
 
 def read_footer(path: str | Path) -> dict[str, Any]:
