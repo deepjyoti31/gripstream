@@ -24,6 +24,13 @@ A shard holds whole episodes. The writer closes a shard once it passes `shard_by
 the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
 absent; the quality checks use it to find gripper columns and label flags.
 
+Datasets written by the dataset tools (`subset`, `split`, `merge`) add optional fields that
+readers ignore if absent: each manifest episode gets `"origin": {"dataset", "position",
+"index"}` (source dataset name, position and index), the manifest gets a `"lineage"` list of
+operations, and `"pack"` gets `"mixed": true` when sources were packed with different
+settings (each episode's codec is always in its shard footer). Shards are copied segment by
+segment, so the shard format is unchanged.
+
 ## Shard file
 
 All integers little-endian.

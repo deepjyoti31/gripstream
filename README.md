@@ -26,6 +26,7 @@ gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle chunk
 gripstream check data/pusht_gsx                   # quality flags -> data/pusht_gsx/quality.json
 gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
+gripstream split data/pusht_gsx --out data/pusht_splits      # train/val datasets, no re-encode
 ```
 
 Sources (format detected from the path, or pass `--format`):
@@ -100,6 +101,29 @@ Pick the profile and shuffle by camera load:
   The chunk sampler gives each loader worker a pool of short video segments, so a GOP is
   decoded about once instead of once per sample. Batches mix fewer episodes than a global
   shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
+
+## Dataset tools
+
+`subset`, `split` and `merge` build new datasets from packed ones by copying the compressed
+segments of the chosen episodes byte for byte, so nothing is decoded or re-encoded and samples
+read back bit-identical. They take seconds even for large camera datasets. Norm stats are
+recomputed, and `annotations.json` and `quality.json` follow their episodes to the new
+positions. Each output episode records where it came from (`origin` in the manifest).
+
+```bash
+gripstream subset data/aloha_gsx -o data/aloha_clean --quality warn          # drop failed episodes
+gripstream subset data/aloha_gsx -o data/aloha_good --select good+tag:grasp  # from the review dashboard
+gripstream subset data/aloha_gsx -o data/aloha_lowdim --streams observation.state,action
+gripstream split  data/aloha_gsx -o data/aloha_splits --ratios train=0.8,val=0.1,test=0.1 --seed 0
+gripstream merge  data/day1_gsx data/day2_gsx -o data/all_gsx --rename cam_top=cam_high
+```
+
+Filters (all commands that select): `--episodes 0,3,5-9`, `--task REGEX`, `--select` (review
+ratings and tags; join with `+`), `--quality pass|warn`, `--min-length N`. `split` shuffles
+with `--seed` and can `--stratify-task`; it writes `splits.json` with the source positions of
+every split. `merge` needs the same streams (kind, shape, dtype) in every source: rename them,
+pick some with `--streams`, or keep the shared ones with `--common-streams`. Episode indices
+are renumbered when they collide. The same tools are in `gripstream.tools` for Python.
 
 ## Quality checks
 

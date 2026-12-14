@@ -528,5 +528,185 @@ def annotations_cmd(
         console.print(table)
 
 
+# -- dataset tools: subset, split, merge -----------------------------------------------------
+
+EpisodesOpt = typer.Option(None, "--episodes", help="Episode positions, e.g. 0,3,5-9.")
+TaskOpt = typer.Option(None, "--task", help="Keep episodes whose task matches this regex.")
+SelectOpt = typer.Option(
+    None,
+    "--select",
+    help="Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND.",
+)
+QualityOpt = typer.Option(
+    None, "--quality", help="Worst quality.json status to keep: pass, or warn (drops failures)."
+)
+MinLenOpt = typer.Option(None, "--min-length", help="Drop episodes shorter than N samples.")
+StreamsOpt = typer.Option(None, "--streams", help="Keep only these streams (comma separated).")
+OverwriteOpt = typer.Option(False, "--overwrite", help="Replace a non-empty output folder.")
+
+
+def _filters(
+    episodes: str | None,
+    task: str | None,
+    select: str | None,
+    quality: str | None,
+    min_length: int | None,
+) -> dict[str, Any]:
+    from gripstream.tools import parse_episode_list
+
+    f: dict[str, Any] = {}
+    if episodes is not None:
+        f["episodes"] = parse_episode_list(episodes)
+    if task is not None:
+        f["task"] = task
+    if select is not None:
+        f["annotations"] = select
+    if quality is not None:
+        f["quality"] = quality
+    if min_length is not None:
+        f["min_length"] = min_length
+    return f
+
+
+def _split_list(s: str | None) -> list[str] | None:
+    return None if s is None else [x.strip() for x in s.split(",") if x.strip()]
+
+
+def _tool_error(e: Exception) -> typer.Exit:
+    console.print(f"[red]error[/red]: {escape(str(e))}")
+    return typer.Exit(code=2)
+
+
+@app.command()
+def subset(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    out: Path = typer.Option(..., "--out", "-o", help="Output folder."),
+    episodes: str | None = EpisodesOpt,
+    task: str | None = TaskOpt,
+    select: str | None = SelectOpt,
+    quality: str | None = QualityOpt,
+    min_length: int | None = MinLenOpt,
+    streams: str | None = StreamsOpt,
+    overwrite: bool = OverwriteOpt,
+) -> None:
+    """Copy the selected episodes into a new dataset (no re-encode)."""
+    from gripstream.format.writer import human_bytes
+    from gripstream.tools import select_episodes
+    from gripstream.tools import subset as do_subset
+
+    try:
+        positions = select_episodes(path, **_filters(episodes, task, select, quality, min_length))
+        if not positions:
+            raise ValueError("no episode matches the filters")
+        with _progress() as prog:
+            t = prog.add_task("copying", total=len(positions))
+            m = do_subset(
+                path,
+                out,
+                positions,
+                streams=_split_list(streams),
+                overwrite=overwrite,
+                progress=lambda i: prog.update(t, completed=i),
+            )
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        raise _tool_error(e) from e
+    console.print(
+        f"[green]wrote[/green] {m['num_episodes']} episodes, {m['num_frames']} frames, "
+        f"{human_bytes(m['total_bytes'])} to {out}"
+    )
+
+
+@app.command()
+def split(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    out: Path = typer.Option(..., "--out", "-o", help="Folder that gets one dataset per split."),
+    ratios: str = typer.Option("train=0.9,val=0.1", help="Split names and fractions."),
+    seed: int = typer.Option(0, help="Shuffle seed."),
+    stratify_task: bool = typer.Option(
+        False, "--stratify-task", help="Split each task on its own."
+    ),
+    episodes: str | None = EpisodesOpt,
+    task: str | None = TaskOpt,
+    select: str | None = SelectOpt,
+    quality: str | None = QualityOpt,
+    min_length: int | None = MinLenOpt,
+    streams: str | None = StreamsOpt,
+    overwrite: bool = OverwriteOpt,
+) -> None:
+    """Split a dataset into train/val/test datasets by episode (no re-encode)."""
+    from gripstream.tools import parse_ratios, select_episodes
+    from gripstream.tools import split as do_split
+
+    try:
+        r = parse_ratios(ratios)
+        filters = _filters(episodes, task, select, quality, min_length)
+        total = len(select_episodes(path, **filters))
+        with _progress() as prog:
+            t = prog.add_task("splitting", total=total)
+            result = do_split(
+                path,
+                out,
+                r,
+                seed=seed,
+                stratify_task=stratify_task,
+                streams=_split_list(streams),
+                overwrite=overwrite,
+                progress=lambda i: prog.update(t, completed=i),
+                **filters,
+            )
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        raise _tool_error(e) from e
+    for k, m in result.items():
+        console.print(f"{k}: {m['num_episodes']} episodes, {m['num_frames']} frames -> {out / k}")
+
+
+@app.command()
+def merge(
+    paths: list[Path] = typer.Argument(..., help="Two or more packed dataset folders."),
+    out: Path = typer.Option(..., "--out", "-o", help="Output folder."),
+    rename: list[str] = typer.Option(
+        [], "--rename", help="Rename a stream in every source: old=new (repeatable)."
+    ),
+    common: bool = typer.Option(
+        False, "--common-streams", help="Keep only the streams that every source has."
+    ),
+    streams: str | None = StreamsOpt,
+    renumber: bool = typer.Option(
+        False, "--renumber", help="Number episodes 0..N-1 (automatic when indices collide)."
+    ),
+    overwrite: bool = OverwriteOpt,
+) -> None:
+    """Concatenate datasets with matching streams (no re-encode)."""
+    from gripstream.format.writer import human_bytes
+    from gripstream.tools import merge as do_merge
+
+    rn = {}
+    for r in rename:
+        old, _, new = r.partition("=")
+        if not new:
+            raise _tool_error(ValueError(f"bad --rename {r!r}: use old=new"))
+        rn[old] = new
+    try:
+        total = sum(json.loads((p / "manifest.json").read_text())["num_episodes"] for p in paths)
+        with _progress() as prog:
+            t = prog.add_task("merging", total=total)
+            m = do_merge(
+                paths,
+                out,
+                rename=rn or None,
+                streams=_split_list(streams),
+                common_streams=common,
+                renumber=True if renumber else None,
+                overwrite=overwrite,
+                progress=lambda i: prog.update(t, completed=i),
+            )
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        raise _tool_error(e) from e
+    console.print(
+        f"[green]merged[/green] {len(paths)} datasets: {m['num_episodes']} episodes, "
+        f"{m['num_frames']} frames, {human_bytes(m['total_bytes'])} to {out}"
+    )
+
+
 if __name__ == "__main__":
     app()

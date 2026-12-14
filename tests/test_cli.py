@@ -23,6 +23,9 @@ def test_help_lists_commands() -> None:
     assert result.exit_code == 0
     for cmd in [
         "inspect",
+        "subset",
+        "split",
+        "merge",
         "pack",
         "export",
         "info",

@@ -84,7 +84,7 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     selection or `quality.json` status; seeded train/val/test splits; merge datasets with the
     same streams (optional stream rename map). Norm stats are recomputed. Done when: a
     quality-filtered subset and a merge of two packed datasets read bit-identical samples to
-    their sources and no camera chunk is re-encoded.
+    their sources and no camera chunk is re-encoded. (done: `benchmarks/tools_real_data.py` on `lerobot/svla_so101_pickplace`: subset, split and merge outputs are bit-identical, 272 of 272 chunks byte-identical)
 11. **M10 Versioning and lineage.** Per-episode content hashes and a dataset fingerprint in the
     manifest, lineage (source, pack options, tool operations) recorded by every command that
     writes a dataset, `verify` checks hashes, `gripstream diff` and `gripstream log`. Done
