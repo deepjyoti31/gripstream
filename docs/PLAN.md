@@ -23,8 +23,7 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: VLM auto-labelling; multi-dataset mixing, multi-node and S3
-streaming.
+Later: see the v0.2 roadmap (M9 to M18) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -74,6 +73,59 @@ norm stats -> Dataloader -> Training loop. The CLI drives every step. Format spe
    and a `quality.json` sidecar for the review dashboard. Done when: clean public datasets
    raise few flags and faults injected into real episodes are caught. (done:
    `benchmarks/quality_fault_injection.py`, results in README)
+
+## Roadmap v0.2 (M9 to M18)
+
+Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR opens. GPU
+(NVDEC) decode is deferred: the build machines have no GPU to test it on.
+
+10. **M9 Dataset tools.** `gripstream subset`, `split` and `merge` build new datasets by copying
+    compressed segments, with no re-encode: select by episode list, task, `annotations.json`
+    selection or `quality.json` status; seeded train/val/test splits; merge datasets with the
+    same streams (optional stream rename map). Norm stats are recomputed. Done when: a
+    quality-filtered subset and a merge of two packed datasets read bit-identical samples to
+    their sources and no camera chunk is re-encoded.
+11. **M10 Versioning and lineage.** Per-episode content hashes and a dataset fingerprint in the
+    manifest, lineage (source, pack options, tool operations) recorded by every command that
+    writes a dataset, `verify` checks hashes, `gripstream diff` and `gripstream log`. Done
+    when: `diff` between a dataset and its subset names exactly the removed episodes, and one
+    flipped byte in a shard is reported by `verify`.
+12. **M11 Large dataset packing.** `pack --append` adds episodes to an existing dataset,
+    an interrupted pack resumes where it stopped, and parallel packing keeps to a memory
+    budget instead of a fixed worker count. Done when: a real ALOHA dataset packs with
+    `--workers auto` under a 6 GB budget, and a pack killed halfway resumes to the same
+    episodes as an uninterrupted one.
+13. **M12 NumPy and JAX loader.** A framework-free loader (`gripstream.loader.numpy`) with the
+    same samples, samplers, workers and prefetch as the PyTorch one, plus a JAX helper that
+    puts batches on device. Done when: NumPy batches equal PyTorch batches for the same
+    indices and a JAX training step runs on CPU from it.
+14. **M13 Multi-dataset mixing.** `MixtureDataset` over several packed datasets with sampling
+    weights, per-dataset key mapping, action and state padding to a common width with masks,
+    and per-dataset normalisation. Done when: mixing a pusht and an ALOHA dataset at 70/30
+    gives that ratio within 2 percent and each sample is normalised with its own stats.
+15. **M14 Remote streaming.** Open packed datasets from `s3://`, `gs://` and `https://` with
+    ranged reads (fsspec), a local on-disk chunk cache and read-ahead. Done when: a dataset
+    served over HTTP range requests yields samples identical to the local copy, and with a
+    warm cache loader throughput is within 1.2x of local.
+16. **M15 VLM auto-labelling.** `gripstream label` runs a vision-language model locally (a
+    small Hugging Face model through `transformers`, or any OpenAI-compatible local server
+    such as vLLM or Ollama) to write episode captions, subtask segments with times and a
+    success guess to a `labels.json` sidecar that the review dashboard shows. Done when: every
+    episode of a real dataset gets labels on a CPU-only machine and a spot check of 10
+    episodes finds the right objects and actions in most captions.
+17. **M16 Training examples.** Runnable examples that train a small diffusion policy and an
+    ACT-style policy from packed data, plus an adapter that hands gripstream batches to
+    LeRobot policies. Done when: the diffusion example trains on packed pusht on CPU and its
+    loss curve tracks the same run fed by the LeRobot loader.
+18. **M17 Packaging and release.** Wheel and sdist build, an install smoke test in a clean
+    venv in CI, a tag-triggered release workflow that attaches artifacts to a GitHub release,
+    CHANGELOG and version 0.2.0. Publishing to PyPI and the licence stay Deep's call. Done
+    when: a tagged build produces a wheel that installs in a clean venv and packs and loads a
+    dataset end to end.
+19. **M18 Docs site.** MkDocs site with guides (quick start, formats, packing, loaders, review,
+    quality, dataset tools, labelling), a CLI reference generated from Typer and an API
+    reference from docstrings, built with `--strict` in CI. Done when: the site builds strictly
+    in CI and every CLI command and public class has a page entry.
 
 ## Risks
 
