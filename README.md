@@ -102,6 +102,13 @@ Intrinsics come from ROS `CameraInfo` (or `intrinsics=`); colour, a camera-to-ba
 transform, a crop box and farthest-point, random or uniform sampling are options. See
 [docs/guide/depth.md](docs/guide/depth.md).
 
+### Training-resolution renditions
+
+`pack --rendition 224x224` (or `gripstream rendition add DATASET 224x224` later) also stores
+every camera and depth stream at the training size. Loaders given `image_size=(224, 224)` read
+that copy and skip decoding full frames; without one they resize on the fly the same way. See
+[docs/guide/renditions.md](docs/guide/renditions.md).
+
 ### Mixing datasets
 
 `MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,

@@ -5,7 +5,7 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v2; 0.2 datasets (v1) read
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
 as before.
 
 ### Added
@@ -17,9 +17,15 @@ as before.
   random or uniform sampling, colour, transform, crop). The dashboard shows depth in false
   colour and `gripstream check` flags `depth_dropout`.
 
+- Training-resolution renditions (M20): `pack --rendition 224x224` and
+  `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;
+  loaders take `image_size=` and `resize_mode=` (stretch, pad or crop) and read a matching
+  copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
+  `bench --image-size`; `LeRobotAdapter(image_size=...)`.
+
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
-  data.
+  data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 
 ## 0.2.0
 

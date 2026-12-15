@@ -38,21 +38,27 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 OBS_ENV_STATE = "observation.environment_state"
 
 
-def feature_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, tuple[int, ...]]]:
+def feature_specs(
+    manifest: dict[str, Any], image_size: Any = None
+) -> dict[str, tuple[str, tuple[int, ...]]]:
     """LeRobot feature type and shape per stream: ("VISUAL", (C, H, W)), ("STATE", (D,)), ...
 
     Mirrors LeRobot's `dataset_to_policy_features`: cameras are VISUAL (channel first),
     `observation.environment_state` is ENV, other `observation.*` streams are STATE and
     `action*` streams are ACTION. Streams with other names are left out, and so are depth
-    and point cloud streams, which LeRobot policies do not take.
+    and point cloud streams, which LeRobot policies do not take. `image_size` (height,
+    width) gives cameras that size, as the loader's `image_size` does.
     """
+    from gripstream.renditions import parse_size
+
+    size = parse_size(image_size) if image_size is not None else None
     out: dict[str, tuple[str, tuple[int, ...]]] = {}
     for key, s in manifest["streams"].items():
         shape = tuple(int(x) for x in s["shape"])
         if s["kind"] in (StreamKind.DEPTH.value, StreamKind.POINTS.value):
             continue
         if s["kind"] == StreamKind.CAMERA.value:
-            h, w = shape[:2]
+            h, w = size or shape[:2]
             c = shape[2] if len(shape) > 2 else 1
             out[key] = ("VISUAL", (c, h, w))
         elif key == OBS_ENV_STATE:
@@ -84,7 +90,13 @@ def delta_timestamps(
 class LeRobotAdapter:
     """Features, stats, delta timestamps and a DataLoader for one packed dataset."""
 
-    def __init__(self, root: str | Path, rename_map: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        rename_map: dict[str, str] | None = None,
+        image_size: Any = None,
+        resize_mode: str = "stretch",
+    ) -> None:
         self.root = Path(root)
         self.manifest: dict[str, Any] = json.loads((self.root / "manifest.json").read_text())
         stats_path = self.root / "norm_stats.json"
@@ -92,7 +104,9 @@ class LeRobotAdapter:
             json.loads(stats_path.read_text()) if stats_path.exists() else {}
         )
         self.rename_map = dict(rename_map or {})
-        self.specs = feature_specs(self.manifest)
+        self.image_size = image_size
+        self.resize_mode = resize_mode
+        self.specs = feature_specs(self.manifest, image_size)
 
     @property
     def fps(self) -> float:
@@ -182,7 +196,14 @@ class LeRobotAdapter:
         used = {*getattr(config, "input_features", {}), *getattr(config, "output_features", {})}
         streams = [k for k in self.specs if not used or self._key(k) in used]
         return _Renamed(
-            GsxTorchDataset(self.root, delta_timestamps=delta, streams=streams, **kwargs),
+            GsxTorchDataset(
+                self.root,
+                delta_timestamps=delta,
+                streams=streams,
+                image_size=self.image_size,
+                resize_mode=self.resize_mode,
+                **kwargs,
+            ),
             self.rename_map,
         )
 
