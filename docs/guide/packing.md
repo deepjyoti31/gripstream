@@ -19,3 +19,9 @@ same fingerprint, as an uninterrupted pack (`benchmarks/pack_large_real_data.py`
 pays off when reading is slower than encoding (network storage, many cores); on 4 cores with
 AV1 sources both sides already use every core. A crash loses at most the open shard
 (`--shard-mb`, default 256).
+
+Depth images pack losslessly as 16-bit FFV1 (`--depth-codec`, `--depth-unit`,
+`--depth-resolution`); see [Depth and point clouds](depth.md).
+
+`--rendition 224x224` also stores every camera and depth stream at the training size; see
+[Training-resolution renditions](renditions.md).

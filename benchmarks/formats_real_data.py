@@ -221,6 +221,8 @@ def main() -> None:
 
     a = open_dataset(srcs["ros1"]).read_episode(0)
     b = open_dataset(srcs["mcap"]).read_episode(0)
+    # the MCAP conversion leaves the depth topic out; m19_depth_real.py checks depth
+    a.streams = {k: v for k, v in a.streams.items() if v.kind is not StreamKind.DEPTH}
     same = set(a.streams) == set(b.streams) and all(
         np.array_equal(a.streams[k].data, b.streams[k].data)
         and np.array_equal(a.streams[k].timestamps, b.streams[k].timestamps)

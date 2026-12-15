@@ -31,6 +31,8 @@ def encode_array(arr: npt.NDArray[Any], level: int = 9) -> bytes:
 def decode_array(data: bytes, dtype: str, shape: tuple[int, ...]) -> npt.NDArray[Any]:
     dt = np.dtype(dtype)
     raw = np.frombuffer(_zstd().ZstdDecompressor().decompress(data), dtype=np.uint8)
+    if shape == (-1,):  # a 1-D array of whatever length was stored
+        shape = (raw.size // dt.itemsize,)
     n = int(np.prod(shape)) if shape else 1
     if dt.itemsize > 1 and n:
         raw = raw.reshape(dt.itemsize, n).T.copy()

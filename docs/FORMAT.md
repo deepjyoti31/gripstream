@@ -1,7 +1,7 @@
-# .gsx dataset format (v1)
+# .gsx dataset format (v3)
 
-Status: v1, implemented in `gripstream.format`. The layout may change until v1; any change
-bumps `FORMAT_VERSION` in `format/shard.py` and is recorded here.
+Status: v3, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
+`format/shard.py` and is recorded under [Version history](#version-history).
 
 ## Dataset folder
 
@@ -25,6 +25,30 @@ A shard holds whole episodes. The writer closes a shard once it passes `shard_by
 the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
 absent; the quality checks use it to find gripper columns and label flags.
 
+Camera and depth stream entries (v3) list their stored renditions (see
+[Renditions](#renditions)):
+
+```
+"renditions": {"224x224": {"shape": [224, 224, 3], "mode": "stretch" | "pad" | "crop"}}
+```
+
+and each episode lists a hash per rendition, kept apart from `stream_hashes` so that the
+fingerprint covers full-resolution data only:
+
+```
+episodes[i]:   "rendition_hashes": {"<stream>@224x224": hex}
+```
+
+Depth stream entries (v2) add:
+
+```
+"depth_unit":  float   metres per depth value as read (0.001 for millimetres)
+"depth_step":  float   float depth only: source units per stored step in stepped chunks
+                       (kept for the whole dataset so appended episodes match)
+"intrinsics":  {"fx", "fy", "cx", "cy", "width", "height"}   optional, from ROS CameraInfo
+                       or the reader; pixels, for the image size in "width" and "height"
+```
+
 Every dataset written by gripstream 0.2 or later also carries content hashes and lineage
 (optional fields; readers ignore them if absent, `gripstream hash` adds them to older
 datasets):
@@ -33,7 +57,7 @@ datasets):
 "hash_algo":   "sha256"
 "fingerprint": hex     sha256 of the stream layout (name, kind, shape, dtype, sorted by name)
                        followed by the ordered episode hashes; equal fingerprints mean equal samples
-"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash",
+"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash" | "rendition",
                  "time": iso8601, "gripstream_version": str, ...op fields}]
 episodes[i]:   "hash": hex, "stream_hashes": {"<stream>": hex}
 ```
@@ -81,12 +105,37 @@ Footer:
  "episodes": [
    {"index": int, "task": str | null, "length": int,
     "streams": {
-      "<name>": {"kind": "camera" | "state" | "action" | "other",
+      "<name>": {"kind": "camera" | "depth" | "points" | "state" | "action" | "other",
                  "dtype": str, "shape": [per-sample dims], "length": int,
                  "codec": "h264" | "av1" | "ffv1" | "zstd-shuffle",
-                 "container": "packets",          (camera streams, v1 and later)
+                 "container": "packets",          (camera and FFV1 depth streams)
                  "timestamps": [offset, length],
-                 "chunks": [[offset, length, first sample, sample count], ...]}}}]}
+                 "chunks": [[offset, length, first sample, sample count], ...],
+                 ...depth fields below}}}]}
+```
+
+FFV1 depth streams (v2) add:
+
+```
+"pix_fmt":         "gray16le"
+"intra":           true     every packet is a keyframe: any frame decodes on its own
+"depth_unit":      float    metres per value
+"depth_tables":    int      chunks stored through a value table
+"depth_step":      float    float depth: source units per stored step (stepped chunks)
+"depth_invalid":   "nan" | "zero"   float depth: what a stored 0 reads back as
+"depth_max_error": float    float depth: largest error in metres over stepped chunks
+```
+
+Depth stored with zstd (`--depth-codec zstd`, or integers that do not fit 16 bits even
+through tables) carries only `"depth_unit"`.
+
+Camera and depth streams (v3) may add renditions, each with its own chunks in the same shard:
+
+```
+"renditions": {"224x224": {"shape": [224, 224, 3], "mode": str, "codec": str,
+                           "container": "packets",     (video and FFV1 depth)
+                           ...the stream's depth fields,
+                           "chunks": [[offset, length, first sample, sample count], ...]}}
 ```
 
 ## Segment codecs
@@ -94,7 +143,12 @@ Footer:
 | Stream kind | Codec | Notes |
 | --- | --- | --- |
 | camera | H.264 (default), AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
+| depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
+| points | byte-shuffle + zstd | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
 | state, action, other | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
+
+zstd chunks of every kind also stop at 1 MiB of raw data (`MAX_LOWDIM_CHUNK_BYTES`), so a
+random read of one large sample (a point cloud, a depth image) never decompresses much more.
 | timestamps | float64, byte-shuffle + zstd | one segment per stream, seconds from episode start |
 
 Camera chunk layout (`"container": "packets"`), all integers u32 little-endian:
@@ -108,6 +162,31 @@ extradata. Packets go straight into a long-lived decoder, with no container to o
 
 Reading sample `i` of a camera stream decodes the chunk that contains it from its keyframe up
 to sample `i` and no further.
+
+### Depth chunks
+
+An FFV1 depth chunk starts with a value table, then the camera packet layout:
+
+```
+table length (u32) | table: byte-shuffle + zstd array of the stream dtype (may be empty)
+extradata length | extradata | packet count N | N packet sizes | N packets back to back
+```
+
+Every frame is one FFV1 keyframe of 16-bit samples (`g=1`, level 3), so reading depth frame
+`i` reads the chunk header and that frame's packet only. A stored sample `q` means:
+
+- with a table: `table[q - 1]`, or NaN for `q = 0` (integers never store 0 this way). The
+  table holds the chunk's distinct values sorted by value; float values are kept by their
+  bits (`-0.0`, `inf`), NaN payloads are not;
+- without a table, integer streams: `q` itself;
+- without a table, float streams: `q * depth_step` (computed as `q / (1 / depth_step)` when
+  that is a whole number), and `q = 0` reads as NaN or 0 by `depth_invalid`.
+
+The writer uses a table for float chunks with at most 65535 distinct values, unless the
+first frame of the episode has more than 16384 (continuous depth, stepped throughout) or a
+`depth_resolution` was asked for; for integer chunks that use at most half of the values
+between their minimum and maximum; and for every chunk of integer depth outside 0..65535.
+Other chunks are stepped.
 
 ## Sidecar files
 
@@ -183,8 +262,25 @@ written to a temporary file and renamed, so readers never see a partial file.
 The checks and their meaning are listed in the README. Flags are advisory; nothing in the
 dataset changes when they are written.
 
+## Renditions
+
+A rendition is a smaller copy of a camera or depth stream for training at that size
+(`pack --rendition 224x224`, `gripstream rendition add`). It has the same chunk boundaries
+(first sample and count) and codec as its stream and is coded the same way, at its own shape.
+Readers open it as the stream `"<name>@224x224"`, with the stream's timestamps. Frames are
+fit to the size by `mode`: `stretch` resizes to it, `pad` resizes to fit inside and pads with
+black (cameras) or 0 and NaN (integer and float depth), `crop` resizes to cover and keeps the
+centre. Cameras use an area filter and depth nearest-neighbour. Stream hashes and the
+fingerprint do not include renditions; `rendition_hashes` cover each rendition's chunks the
+same way.
+
 ## Version history
 
+- v3: renditions (`"renditions"` in footer and manifest stream entries, `rendition_hashes`
+  per episode). Readers still read v0, v1 and v2 shards.
+- v2: `depth` and `points` stream kinds; FFV1 `gray16le` depth chunks with value tables;
+  depth fields in the footer and manifest; zstd chunks capped at 1 MiB raw. Readers still
+  read v0 and v1 shards.
 - v1: camera chunks are raw packet chunks (`"container": "packets"`). Opening one MP4 per
   chunk cost about 1 ms of demuxer and decoder setup per random read, more than decoding a
   96x96 frame; dropping the container also saves 10 to 20% of camera bytes. Readers still

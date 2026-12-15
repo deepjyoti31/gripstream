@@ -287,6 +287,38 @@ def encode_packets(
     return b"".join(parts)
 
 
+def encode_gray16_packets(frames: npt.NDArray[np.uint16], fps: float, threads: int = 0) -> bytes:
+    """Encode (T, H, W) uint16 images (depth) losslessly into one packet chunk.
+
+    FFV1 level 3 with 16-bit grayscale; every frame is a keyframe, so any frame decodes from
+    its own packet. Round trips are bit-exact.
+    """
+    av = _av()
+    if frames.ndim != 3 or frames.dtype != np.uint16:
+        raise ValueError(f"expected (T, H, W) uint16 frames, got {frames.shape} {frames.dtype}")
+    t, h, w = frames.shape
+    rate = Fraction(fps).limit_denominator(1000)
+    ctx = av.CodecContext.create("ffv1", "w")
+    ctx.width, ctx.height, ctx.pix_fmt = w, h, "gray16le"
+    ctx.time_base = 1 / rate
+    ctx.framerate = rate
+    options = {"g": "1", "level": "3"}
+    if threads:
+        options["threads"] = str(threads)
+    ctx.options = options
+    packets: list[bytes] = []
+    for i in range(t):
+        vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frames[i]), format="gray16le")
+        vf.pts = i
+        packets.extend(bytes(p) for p in ctx.encode(vf))
+    packets.extend(bytes(p) for p in ctx.encode(None))
+    extradata = bytes(ctx.extradata or b"")
+    parts = [_U32.pack(len(extradata)), extradata, _U32.pack(len(packets))]
+    parts.append(struct.pack(f"<{len(packets)}I", *(len(p) for p in packets)))
+    parts.extend(packets)
+    return b"".join(parts)
+
+
 def split_packets(chunk: bytes) -> tuple[bytes, list[bytes]]:
     """Inverse of the packet chunk layout: (extradata, packets)."""
     (n_extra,) = _U32.unpack_from(chunk, 0)
@@ -359,3 +391,23 @@ class PacketDecoder:
         finally:
             ctx.flush_buffers()
         return frames if count is None else frames[:count]
+
+    def decode_keyframes(
+        self, codec: str, extradata: bytes, size: tuple[int, int], packets: list[bytes]
+    ) -> list[Any]:
+        """Decode packets that are each a keyframe (all-intra chunks), one frame per packet."""
+        av = _av()
+        ctx = self._context(codec, extradata, size)
+        frames: list[Any] = []
+        try:
+            for i, data in enumerate(packets):
+                got = list(ctx.decode(av.Packet(data)))
+                if not got:
+                    got = list(ctx.decode(None))
+                    ctx.flush_buffers()
+                if len(got) != 1:
+                    raise RuntimeError(f"packet {i} decoded to {len(got)} frames, expected 1")
+                frames.append(got[0])
+        finally:
+            ctx.flush_buffers()
+        return frames

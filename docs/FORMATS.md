@@ -15,6 +15,8 @@ are installed with the extra in brackets, for example `pip install 'gripstream[r
 | Folder of videos | `video` | `video` | one video, or one subfolder, each |
 
 Low-dim streams are read bit-exact. Camera streams are decoded to `(T, H, W, 3)` uint8 RGB.
+Depth images are read as `(T, H, W)` in their source dtype and point clouds as `(T, N, C)`
+float32 (see [Depth and point clouds](guide/depth.md) for how each reader finds them).
 
 ## Zarr (diffusion-policy replay buffers)
 
@@ -43,13 +45,21 @@ without them fall back to the Humble type store.
 Without a mapping, topics become streams automatically:
 
 - `sensor_msgs/Image` (rgb8, bgr8, rgba8, bgra8, mono8) and `sensor_msgs/CompressedImage`:
-  cameras named `observation.images.<topic>`. Depth images (16UC1, 32FC1) are skipped and
-  listed in `episode.metadata["skipped_streams"]`; map them explicitly if needed.
+  cameras named `observation.images.<topic>`.
+- `sensor_msgs/Image` with a depth encoding (16UC1, mono16, 32FC1): depth streams named
+  `observation.depth.<topic>` without the image suffix and the word `depth`
+  (`/camera/depth/image_rect_raw` becomes `observation.depth.camera`). 16-bit depth is
+  millimetres and 32FC1 metres. The first `sensor_msgs/CameraInfo` in the image's namespace
+  or its parent gives the intrinsics.
+- `sensor_msgs/PointCloud2` with the same number of points in every message (organised
+  clouds): `observation.points.<topic>`, x, y, z plus packed `rgb`/`rgba` as r, g, b in
+  [0, 1]. Clouds whose size changes are skipped unless a mapping sets `num_points` (evenly
+  resampled, or padded with NaN).
 - `sensor_msgs/JointState`: `position`, plus `velocity` and `effort` when not empty.
 - Any other message whose numeric fields have a fixed size (poses, twists, wrenches, IMU,
   `Float64MultiArray`): one flat float vector per message. Headers and covariance matrices
   are left out; `*MultiArray` uses `data` only.
-- TF, markers, point clouds, camera info, logs and strings are skipped.
+- TF, markers, camera info, logs and strings are skipped.
 - Topics with `action`, `cmd`, `command`, `target` or `goal` in their name are actions. A
   single action topic is named `action`, and a single `JointState` topic `observation.state`.
 
@@ -77,6 +87,10 @@ parser on real Open X-Embodiment data).
 
 - `steps/observation/<image>` become cameras `observation.images.<image>`; other
   `steps/observation/*` are state, `steps/action` (or `action/*` dicts) are actions.
+- 16-bit PNG image features, and image-shaped tensors or 1-channel images named like
+  `depth`, become depth streams `observation.depth.<key>` (ManiSkill, NYU Franka Play and
+  Stanford RoboCook in Open X-Embodiment). Tensors named like `point`, `pcd` or `cloud` with 3
+  to 9 columns become `observation.points.<key>`.
 - `reward` is `next.reward`, `is_terminal` is `next.done`; `is_first` and `is_last` are
   dropped. The first non-empty `language_instruction` is the episode task.
 - `episode_metadata/*` scalars and strings go into `episode.metadata`.

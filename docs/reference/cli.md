@@ -26,6 +26,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
+| [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 
 ## version
 
@@ -87,6 +89,11 @@ gripstream pack [OPTIONS] SOURCE
 | `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
 | `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
 | `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
+| `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
+| `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
+| `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
+| `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
+| `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
 
 ## check
 
@@ -319,6 +326,9 @@ gripstream bench [OPTIONS] PATH
 | `--batches` | `100` | Batches to time after warm-up. |
 | `--chunk-len` | `16` | Action chunk length (0 to disable). |
 | `--shuffle` | `block` | block, chunk, global or none. |
+| `--image-size` |  | Resize cameras and depth to height x width (uses a stored rendition). |
+| `--resize-mode` | `stretch` | stretch, pad or crop. |
+| `--no-renditions` |  | Decode full frames and resize even if a rendition fits. |
 
 ## review
 
@@ -480,3 +490,100 @@ gripstream pull [OPTIONS] REPO_ID
 | `--verify`, `--no-verify` |  | Check every episode's content hash and the fingerprint after the download. |
 | `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
 | `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+
+## record
+
+Record ROS 2 topics into episodes, encoded and checked while you record.
+
+Topics become streams as `gripstream pack` does for a ROS bag (same names, same mapping
+file). Episodes start and stop on keys, on the node's ~/start, ~/stop and ~/discard
+services (std_srvs/Trigger), or by --auto-start with --idle-stop or --max-duration. Each
+closed episode is packed in the background and checkpointed; after a crash, run the same
+command again and closed episodes are packed first. Needs rclpy from a ROS 2 install.
+
+```
+gripstream record [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Dataset folder (new, or one to add episodes to). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--topic`, `-t` |  | Topic to record (repeat). Default: every published topic with a supported type. |
+| `--mapping` |  | Topic mapping JSON, the same file `gripstream pack` takes. |
+| `--task` |  | Task text for the episodes. |
+| `--name` |  | Dataset name (default: the folder name). |
+| `--auto-start` |  | Start an episode when messages start to arrive. |
+| `--idle-stop` |  | Stop the episode after this many seconds without messages. |
+| `--max-duration` |  | Stop each episode after this many seconds. |
+| `--episodes` |  | End the session after N kept episodes. |
+| `--keys`, `--no-keys` |  | Space or enter starts and stops, d discards, q quits (default: on in a terminal). |
+| `--use-sim-time` |  | Stamp header-less messages with /clock (bag replays). |
+| `--receive-time` |  | Stamp every message on arrival, ignoring header.stamp. |
+| `--discover` | `2.0` | Seconds to wait for publishers before subscribing. |
+| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
+| `--codec` |  | Camera codec: h264 (default), av1 or ffv1 (lossless). |
+| `--crf` |  | Video quality, lower is better (default 23). |
+| `--quality` | `standard` | Quality profile for the per-episode checks, or none. |
+| `--episodes-per-shard` | `1` | Episodes per shard; each closed shard is a checkpoint. |
+| `--salvage`, `--no-salvage` |  | After a crash, also pack what the interrupted episode had recorded. |
+| `--status-every` | `5.0` | Seconds between status lines while recording (0: none). |
+
+## rendition
+
+Add, drop or list stored training-resolution copies of cameras and depth.
+
+```
+gripstream rendition [OPTIONS] COMMAND [ARGS]...
+```
+
+### rendition add
+
+Encode a SIZE copy of every camera and depth stream; full-resolution data is copied
+unchanged and hashes stay the same.
+
+```
+gripstream rendition add [OPTIONS] PATH SIZE
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `SIZE` | Height x width, for example 224x224. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--mode` | `stretch` | stretch, pad or crop. |
+| `--streams` |  | Comma-separated camera or depth streams (default: all of them). |
+| `--workers` |  | Encoder threads (default: CPU count). |
+
+### rendition drop
+
+Remove a stored rendition.
+
+```
+gripstream rendition drop [OPTIONS] PATH SIZE
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `SIZE` | Height x width, for example 224x224. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--streams` |  | Comma-separated streams (default: all). |
+
+### rendition list
+
+Show the stored renditions of each stream.
+
+```
+gripstream rendition list [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
