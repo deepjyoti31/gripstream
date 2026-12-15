@@ -54,6 +54,7 @@ nav:
       - Hugging Face Hub: guide/hub.md
       - Live recording: guide/recording.md
       - Auto-labelling: guide/labelling.md
+      - Visual search and duplicates: guide/search.md
       - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md
@@ -70,6 +71,7 @@ nav:
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
           - Auto-labelling: reference/api/labels.md
+          - Embeddings and duplicates: reference/api/embed.md
           - LeRobot integration: reference/api/integrations.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md

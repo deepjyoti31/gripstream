@@ -411,6 +411,14 @@ app.command("label")(_label_cmd)
 app.command("labels")(_labels_cmd)
 app.command("instructions")(_instructions_cmd)
 
+from gripstream.embed.cli import dedupe as _dedupe_cmd  # noqa: E402
+from gripstream.embed.cli import embed as _embed_cmd  # noqa: E402
+from gripstream.embed.cli import search as _search_cmd  # noqa: E402
+
+app.command("embed")(_embed_cmd)
+app.command("search")(_search_cmd)
+app.command("dedupe")(_dedupe_cmd)
+
 
 @app.command()
 def export(
@@ -807,6 +815,11 @@ QualityOpt = typer.Option(
     None, "--quality", help="Worst quality.json status to keep: pass, or warn (drops failures)."
 )
 MinLenOpt = typer.Option(None, "--min-length", help="Drop episodes shorter than N samples.")
+DedupeOpt = typer.Option(
+    False,
+    "--drop-duplicates",
+    help="Keep only the first episode of each duplicates.json group (gripstream dedupe).",
+)
 StreamsOpt = typer.Option(None, "--streams", help="Keep only these streams (comma separated).")
 OverwriteOpt = typer.Option(False, "--overwrite", help="Replace a non-empty output folder.")
 
@@ -817,6 +830,7 @@ def _filters(
     select: str | None,
     quality: str | None,
     min_length: int | None,
+    drop_duplicates: bool = False,
 ) -> dict[str, Any]:
     from gripstream.tools import parse_episode_list
 
@@ -831,6 +845,8 @@ def _filters(
         f["quality"] = quality
     if min_length is not None:
         f["min_length"] = min_length
+    if drop_duplicates:
+        f["drop_duplicates"] = True
     return f
 
 
@@ -924,6 +940,7 @@ def subset(
     select: str | None = SelectOpt,
     quality: str | None = QualityOpt,
     min_length: int | None = MinLenOpt,
+    drop_duplicates: bool = DedupeOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -933,7 +950,10 @@ def subset(
     from gripstream.tools import subset as do_subset
 
     try:
-        positions = select_episodes(path, **_filters(episodes, task, select, quality, min_length))
+        positions = select_episodes(
+            path,
+            **_filters(episodes, task, select, quality, min_length, drop_duplicates),
+        )
         if not positions:
             raise ValueError("no episode matches the filters")
         with _progress() as prog:
@@ -968,6 +988,7 @@ def split(
     select: str | None = SelectOpt,
     quality: str | None = QualityOpt,
     min_length: int | None = MinLenOpt,
+    drop_duplicates: bool = DedupeOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -977,7 +998,7 @@ def split(
 
     try:
         r = parse_ratios(ratios)
-        filters = _filters(episodes, task, select, quality, min_length)
+        filters = _filters(episodes, task, select, quality, min_length, drop_duplicates)
         total = len(select_episodes(path, **filters))
         with _progress() as prog:
             t = prog.add_task("splitting", total=total)

@@ -94,6 +94,7 @@ def select_episodes(
     quality: str | None = None,
     min_length: int | None = None,
     max_length: int | None = None,
+    drop_duplicates: bool = False,
 ) -> list[int]:
     """Episode positions of a packed dataset that pass every given filter, sorted.
 
@@ -102,6 +103,7 @@ def select_episodes(
     annotations: review selection, see `annotation_selection`
     quality:     worst `quality.json` status to keep: "pass" keeps clean episodes, "warn"
                  keeps clean and warned ones (drops failures)
+    drop_duplicates: drop every member of a `duplicates.json` group except its first
     """
     root = Path(root)
     manifest = json.loads((root / "manifest.json").read_text())
@@ -136,6 +138,15 @@ def select_episodes(
         limit = _STATUS_RANK[quality]
         status = {int(k): v["status"] for k, v in report["episodes"].items()}
         keep = [p for p in keep if _STATUS_RANK.get(status.get(p, "fail"), 2) <= limit]
+    if drop_duplicates:
+        from gripstream.embed.dedupe import DUPLICATES_FILE, load_duplicates, redundant_positions
+
+        if not (root / DUPLICATES_FILE).exists():
+            raise FileNotFoundError(
+                f"{root / DUPLICATES_FILE} not found: run `gripstream dedupe {root}` first"
+            )
+        gone = set(redundant_positions(load_duplicates(root)))
+        keep = [p for p in keep if p not in gone]
     return keep
 
 
@@ -396,6 +407,7 @@ def write_episodes(
     (out / "norm_stats.json").write_text(json.dumps(stats.compute(), indent=1))
     _carry_annotations(sources, refs, episodes, out, manifest["name"])
     _carry_quality(sources, refs, episodes, out, manifest["name"])
+    _carry_embeddings(sources, refs, manifest, out)
     return manifest
 
 
@@ -417,6 +429,48 @@ def _carry_annotations(
         if ann is not None:
             dst.episodes[new_pos] = replace(ann, index=episodes[new_pos]["index"])
     if dst.episodes:
+        dst.save()
+
+
+def _carry_embeddings(
+    sources: Sequence[Source], refs: list[tuple[int, int]], manifest: dict[str, Any], out: Path
+) -> None:
+    """Copy frame embeddings of the kept episodes (they are expensive to recompute)."""
+    import numpy as np
+
+    from gripstream.embed.store import EMBEDDINGS_FILE, EmbeddingIndex
+
+    paths = [s.dataset.root / EMBEDDINGS_FILE for s in sources]
+    if not any(p.exists() for p in paths):
+        return
+    loaded = [EmbeddingIndex.load(s.dataset.root) for s in sources]
+    models = {i.model for i in loaded if i.num_frames}
+    if len(models) != 1:
+        return  # different models live in different vector spaces
+    dst = EmbeddingIndex(out)
+    src0 = next(i for i in loaded if i.num_frames)
+    dst.model, dst.logit_scale, dst.logit_bias = src0.model, src0.logit_scale, src0.logit_bias
+    dst.config, dst.dataset = src0.config, manifest["name"]
+    for new_pos, (si, pos) in enumerate(refs):
+        idx = loaded[si]
+        if pos not in idx.hashes:
+            continue
+        rows = np.flatnonzero(idx.episode == pos)
+        cams = [_renamed(sources[si], idx.cameras[int(c)]) for c in idx.camera[rows]]
+        keep = [k for k, c in enumerate(cams) if c in manifest["streams"]]
+        if not keep:
+            continue
+        rows = rows[keep]
+        dst.set_episode(
+            new_pos,
+            idx.vectors[rows],
+            [cams[k] for k in keep],
+            idx.t[rows],
+            idx.frac[rows],
+            manifest["episodes"][new_pos].get("hash"),
+        )
+    if dst.num_frames:
+        dst.sort()
         dst.save()
 
 
