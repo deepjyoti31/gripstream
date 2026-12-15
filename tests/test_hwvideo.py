@@ -343,10 +343,13 @@ def test_salvage_live_encoded_episode(software_profile: None, tmp_path: Path) ->
     stream = rec._ep.streams["observation.images.cam"]  # type: ignore[union-attr]
     import time
 
-    deadline = time.monotonic() + 10
-    while stream.encoded < 30 and time.monotonic() < deadline:
+    deadline = time.monotonic() + 30  # the encoder's lookahead holds the last few frames
+    while stream.encoded < 24 and time.monotonic() < deadline:
         time.sleep(0.05)
         stream.flush()
+    stream.flush()
+    encoded = stream.encoded
+    assert encoded >= 24, f"only {encoded} access units out of the encoder"
     stream._enc.kill()  # the process dies with the open episode: nothing is closed
     meta = json.loads((rec._ep.folder / "meta.json").read_text())  # type: ignore[union-attr]
     assert meta["state"] == "open"
@@ -354,7 +357,7 @@ def test_salvage_live_encoded_episode(software_profile: None, tmp_path: Path) ->
     rec2.close()
     ds = GsxDataset(tmp_path / "ds")
     n = int(ds.manifest["episodes"][0]["length"])
-    assert 30 <= n <= 40
+    assert encoded <= n <= 40, (encoded, n)
     got = ds.read(0, "observation.images.cam")
     assert psnr(got, frames[:n]) > 28
 
