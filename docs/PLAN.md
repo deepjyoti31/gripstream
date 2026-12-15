@@ -219,7 +219,10 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     ratings plus rule-check metrics, VLM success guesses and embeddings, then score unrated
     episodes into `quality.json` and the dashboard. Done when: on a real dataset with held-out
     ratings or injected faults, the learned score ranks bad episodes above good ones better
-    (higher ROC AUC) than the rule-based score alone.
+    (higher ROC AUC) than the rule-based score alone. (done: `benchmarks/score_real_data.py` on
+    robomimic can, square and lift multi-human, 300 demonstrations each labelled by operator
+    skill: held-out AUC 0.91 / 0.90 / 0.99 after 10 ratings and 0.97 / 0.95 / 1.00 after 80,
+    against 0.46 / 0.50 / 0.52 for the rule-based score)
 28. **M27 Multi-user review server.** `gripstream review` for a team on a shared machine:
     reviewer accounts with tokens, per-reviewer annotations merged into `annotations.json`,
     review queues (unreviewed, flagged, disputed) and reviewer agreement stats, with an

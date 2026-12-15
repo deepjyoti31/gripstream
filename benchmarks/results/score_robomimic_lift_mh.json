@@ -1,0 +1,110 @@
+{
+ "dataset": "robomimic lift mh low_dim",
+ "episodes": 300,
+ "features": [
+  "log_duration",
+  "speed_mean",
+  "speed_p95",
+  "path_length",
+  "idle_frac",
+  "pauses",
+  "roughness",
+  "reversals_per_s",
+  "start_dev",
+  "end_dev",
+  "gripper_switches",
+  "action_roughness",
+  "tracking_error",
+  "quality_score",
+  "quality_fails",
+  "quality_warns",
+  "quality_idle_frac",
+  "quality_max_step",
+  "flag.action_spike",
+  "flag.velocity_spike"
+ ],
+ "sources": [
+  "motion of observation.robot0_joint_pos",
+  "quality.json"
+ ],
+ "feature_seconds": 0.25,
+ "learned_auc_random_ratings": {
+  "10": {
+   "mean": 0.9861,
+   "std": 0.0094
+  },
+  "20": {
+   "mean": 0.9955,
+   "std": 0.0047
+  },
+  "40": {
+   "mean": 0.9984,
+   "std": 0.0018
+  },
+  "80": {
+   "mean": 0.9999,
+   "std": 0.0001
+  }
+ },
+ "rule_based_auc": 0.5162,
+ "best_single_feature": {
+  "feature": "path_length",
+  "auc": 0.9559
+ },
+ "active_learning_auc": {
+  "uncertain": {
+   "8": 0.9896,
+   "12": 0.9919,
+   "16": 0.9967,
+   "20": 0.9989,
+   "24": 0.9998,
+   "28": 0.9999,
+   "32": 1.0,
+   "36": 1.0,
+   "40": 1.0
+  },
+  "random": {
+   "8": 0.9896,
+   "12": 0.9864,
+   "16": 0.9947,
+   "20": 0.9972,
+   "24": 0.998,
+   "28": 0.9982,
+   "32": 0.9986,
+   "36": 0.9982,
+   "40": 0.999
+  }
+ },
+ "mean_p_good_by_tier": {
+  "better": 0.9377,
+  "okay": 0.2777,
+  "worse": 0.024
+ },
+ "top_weights_40_ratings": [
+  {
+   "feature": "roughness",
+   "weight": -3.4481,
+   "description": "mean size of second differences over mean size of first differences"
+  },
+  {
+   "feature": "log_duration",
+   "weight": -3.046,
+   "description": "episode length vs the dataset median (log ratio)"
+  },
+  {
+   "feature": "path_length",
+   "weight": -2.5447,
+   "description": "distance travelled by the robot stream (standard deviations)"
+  },
+  {
+   "feature": "action_roughness",
+   "weight": -1.2597,
+   "description": "roughness of the action stream"
+  },
+  {
+   "feature": "speed_p95",
+   "weight": 1.1062,
+   "description": "95th percentile speed"
+  }
+ ]
+}

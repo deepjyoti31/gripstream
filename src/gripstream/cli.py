@@ -419,6 +419,10 @@ app.command("embed")(_embed_cmd)
 app.command("search")(_search_cmd)
 app.command("dedupe")(_dedupe_cmd)
 
+from gripstream.scoring.cli import score as _score_cmd  # noqa: E402
+
+app.command("score")(_score_cmd)
+
 
 @app.command()
 def export(
@@ -815,6 +819,11 @@ QualityOpt = typer.Option(
     None, "--quality", help="Worst quality.json status to keep: pass, or warn (drops failures)."
 )
 MinLenOpt = typer.Option(None, "--min-length", help="Drop episodes shorter than N samples.")
+MinScoreOpt = typer.Option(
+    None,
+    "--min-score",
+    help="Keep episodes whose learned P(good) in scores.json is at least this (gripstream score).",
+)
 DedupeOpt = typer.Option(
     False,
     "--drop-duplicates",
@@ -831,6 +840,7 @@ def _filters(
     quality: str | None,
     min_length: int | None,
     drop_duplicates: bool = False,
+    min_score: float | None = None,
 ) -> dict[str, Any]:
     from gripstream.tools import parse_episode_list
 
@@ -847,6 +857,8 @@ def _filters(
         f["min_length"] = min_length
     if drop_duplicates:
         f["drop_duplicates"] = True
+    if min_score is not None:
+        f["min_score"] = min_score
     return f
 
 
@@ -941,6 +953,7 @@ def subset(
     quality: str | None = QualityOpt,
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
+    min_score: float | None = MinScoreOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -952,7 +965,7 @@ def subset(
     try:
         positions = select_episodes(
             path,
-            **_filters(episodes, task, select, quality, min_length, drop_duplicates),
+            **_filters(episodes, task, select, quality, min_length, drop_duplicates, min_score),
         )
         if not positions:
             raise ValueError("no episode matches the filters")
@@ -989,6 +1002,7 @@ def split(
     quality: str | None = QualityOpt,
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
+    min_score: float | None = MinScoreOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -998,7 +1012,7 @@ def split(
 
     try:
         r = parse_ratios(ratios)
-        filters = _filters(episodes, task, select, quality, min_length, drop_duplicates)
+        filters = _filters(episodes, task, select, quality, min_length, drop_duplicates, min_score)
         total = len(select_episodes(path, **filters))
         with _progress() as prog:
             t = prog.add_task("splitting", total=total)
