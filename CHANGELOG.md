@@ -5,7 +5,8 @@ its own version (see `docs/FORMAT.md`).
 
 ## 0.3.0
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`), released 2026-12-15. The shard format is v3; 0.2
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`) plus M37 (episode editing) from v0.4,
+released 2026-12-15. The shard format is v3; 0.2
 datasets (v1) read as before.
 
 ### Upgrading from 0.2
