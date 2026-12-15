@@ -565,20 +565,33 @@ def export(
 @app.command()
 def info(
     path: str = typer.Argument(
-        ..., help="Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name."
+        ...,
+        help="Packed dataset folder, a Hub dataset as hf://datasets/namespace/name, or an "
+        "object storage URL (s3://, gs://, az://).",
     ),
     token: str | None = typer.Option(
         None, "--token", envvar="HF_TOKEN", show_envvar=False, help="Hub token for hf:// URLs."
     ),
-    endpoint: str | None = typer.Option(None, "--endpoint", help="Hub URL for hf:// URLs."),
+    endpoint: str | None = typer.Option(
+        None, "--endpoint", help="Hub URL for hf:// URLs; S3-compatible server (MinIO) for s3://."
+    ),
+    storage_option: list[str] | None = typer.Option(
+        None, "--storage-option", "-S", help="Object storage option KEY=VALUE (repeatable)."
+    ),
 ) -> None:
-    """Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub)."""
+    """Show episodes, streams, rates and sizes of a packed dataset (local, Hub or bucket)."""
     from gripstream.format.writer import human_bytes
+    from gripstream.objstore import is_object_url
 
     if path.startswith("hf://"):
         from gripstream.hub.cli import hub_info
 
         hub_info(path, token=token, endpoint=endpoint)
+        return
+    if is_object_url(path):
+        from gripstream.hub.cli import object_info
+
+        object_info(path, storage_option, endpoint)
         return
     m = json.loads((Path(path) / "manifest.json").read_text())
     table = Table(title=f"{m['name']}: {m['num_episodes']} episodes, {m['num_frames']} frames")

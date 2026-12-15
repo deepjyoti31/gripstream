@@ -54,6 +54,7 @@ nav:
       - Dataset tools and versioning: guide/dataset-tools.md
       - Dataset catalog: guide/catalog.md
       - Hugging Face Hub: guide/hub.md
+      - Object storage (S3, MinIO, GCS, Azure): guide/object-storage.md
       - Live recording: guide/recording.md
       - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
@@ -74,6 +75,7 @@ nav:
           - Episode edits: reference/api/edits.md
           - Catalog: reference/api/catalog.md
           - Hugging Face Hub: reference/api/hub.md
+          - Object storage: reference/api/objstore.md
           - Live recording: reference/api/record.md
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md

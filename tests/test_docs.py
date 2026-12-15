@@ -27,6 +27,7 @@ PACKAGES = [
     "gripstream.embed",
     "gripstream.scoring",
     "gripstream.hub",
+    "gripstream.objstore",
     "gripstream.record",
 ]
 

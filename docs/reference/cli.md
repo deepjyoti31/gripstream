@@ -17,7 +17,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`dedupe`](#dedupe) | Find exact and near-duplicate episodes; writes duplicates.json for review and subset. |
 | [`score`](#score) | Learn a quality score from your good and bad ratings and score every episode. |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
-| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub). |
+| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset (local, Hub or bucket). |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
 | [`verify`](#verify) | Check content hashes, then decode every stream and check lengths and timestamps. |
 | [`hash`](#hash) | Add content hashes and a fingerprint to a dataset packed before they existed. |
@@ -32,7 +32,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
 | [`edits`](#edits) | Show the episode edits (trims, cut sections, splits) made in the review dashboard. |
 | [`apply-edits`](#apply-edits) | Write a clean copy with the edits applied: each kept piece becomes an episode. Only |
-| [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
+| [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
@@ -353,7 +353,7 @@ gripstream export [OPTIONS] SOURCE
 
 ## info
 
-Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub).
+Show episodes, streams, rates and sizes of a packed dataset (local, Hub or bucket).
 
 ```
 gripstream info [OPTIONS] PATH
@@ -361,12 +361,13 @@ gripstream info [OPTIONS] PATH
 
 | Argument | Description |
 | --- | --- |
-| `PATH` | Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name. |
+| `PATH` | Packed dataset folder, a Hub dataset as hf://datasets/namespace/name, or an object storage URL (s3://, gs://, az://). |
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--token` |  | Hub token for hf:// URLs. |
-| `--endpoint` |  | Hub URL for hf:// URLs. |
+| `--endpoint` |  | Hub URL for hf:// URLs; S3-compatible server (MinIO) for s3://. |
+| `--storage-option`, `-S` |  | Object storage option KEY=VALUE (repeatable). |
 
 ## stats
 
@@ -639,19 +640,22 @@ gripstream apply-edits [OPTIONS] PATH OUT
 
 ## push
 
-Upload a packed dataset to a Hugging Face dataset repo, as one commit.
+Upload a packed dataset to a Hugging Face dataset repo or to object storage.
 
-Uploads the manifest, norm stats, sidecars, a dataset card and the shards the manifest
-lists; unchanged files are skipped and shards the manifest no longer lists are deleted.
+Hub: one commit with the manifest, norm stats, sidecars, a dataset card and the shards the
+manifest lists; unchanged files are skipped and shards the manifest no longer lists are
+deleted. Object storage (s3://, gs://, az://, MinIO with --endpoint): only files whose
+content hash changed are uploaded, large files go up in parts, and running the same
+command after an interruption resumes without re-sending what already arrived.
 
 ```
-gripstream push [OPTIONS] PATH REPO_ID
+gripstream push [OPTIONS] PATH TARGET
 ```
 
 | Argument | Description |
 | --- | --- |
 | `PATH` | Packed dataset folder. |
-| `REPO_ID` | Dataset repo, namespace/name (created if missing). |
+| `REPO_ID` | Hub dataset repo, namespace/name (created if missing), or an object storage URL: s3://bucket/prefix (also MinIO), gs://..., az://container/prefix. |
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -662,8 +666,12 @@ gripstream push [OPTIONS] PATH REPO_ID
 | `--card` | `auto` | Dataset card: auto (keep a README.md that gripstream did not write), always, never. A README.md in the dataset folder is uploaded as is. |
 | `--create-pr`, `--no-create-pr` |  | Open a pull request instead of committing. |
 | `--dry-run`, `--no-dry-run` |  | List what would change; change nothing. |
+| `--delete` |  | Object storage: remove files under the prefix that the dataset no longer has (the Hub always drops stale shards). |
+| `--jobs`, `-j` | `4` | Object storage: files transferred at once. |
+| `--part-size` | `64` | Object storage: MiB per part of a multipart upload. |
+| `--storage-option`, `-S` |  | Object storage option KEY=VALUE passed to fsspec (repeatable), e.g. profile=lab or anon=true. |
 | `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
-| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co); for s3:// the server of MinIO or another S3-compatible store, e.g. http://localhost:9000. |
 
 ## pull
 
@@ -673,12 +681,12 @@ Files already in the output folder with the right size and hash are kept, so run
 same command again after an interruption downloads only what is missing.
 
 ```
-gripstream pull [OPTIONS] REPO_ID
+gripstream pull [OPTIONS] SOURCE
 ```
 
 | Argument | Description |
 | --- | --- |
-| `REPO_ID` | Dataset repo, namespace/name. |
+| `REPO_ID` | Hub dataset repo (namespace/name) or an object storage URL (s3://, gs://, az://). |
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -687,8 +695,10 @@ gripstream pull [OPTIONS] REPO_ID
 | `--path-in-repo` | `` | Folder inside the repo (default: its root). |
 | `--shards`, `--no-shards` |  | Download the shards (--no-shards: only manifest, stats and sidecars). |
 | `--verify`, `--no-verify` |  | Check every episode's content hash and the fingerprint after the download. |
+| `--jobs`, `-j` | `4` | Object storage: files transferred at once. |
+| `--storage-option`, `-S` |  | Object storage option KEY=VALUE passed to fsspec (repeatable), e.g. profile=lab or anon=true. |
 | `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
-| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co); for s3:// the server of MinIO or another S3-compatible store, e.g. http://localhost:9000. |
 
 ## record
 
