@@ -1,6 +1,6 @@
-# .gsx dataset format (v2)
+# .gsx dataset format (v3)
 
-Status: v2, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
+Status: v3, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
 `format/shard.py` and is recorded under [Version history](#version-history).
 
 ## Dataset folder
@@ -25,6 +25,20 @@ A shard holds whole episodes. The writer closes a shard once it passes `shard_by
 the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
 absent; the quality checks use it to find gripper columns and label flags.
 
+Camera and depth stream entries (v3) list their stored renditions (see
+[Renditions](#renditions)):
+
+```
+"renditions": {"224x224": {"shape": [224, 224, 3], "mode": "stretch" | "pad" | "crop"}}
+```
+
+and each episode lists a hash per rendition, kept apart from `stream_hashes` so that the
+fingerprint covers full-resolution data only:
+
+```
+episodes[i]:   "rendition_hashes": {"<stream>@224x224": hex}
+```
+
 Depth stream entries (v2) add:
 
 ```
@@ -43,7 +57,7 @@ datasets):
 "hash_algo":   "sha256"
 "fingerprint": hex     sha256 of the stream layout (name, kind, shape, dtype, sorted by name)
                        followed by the ordered episode hashes; equal fingerprints mean equal samples
-"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash",
+"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash" | "rendition",
                  "time": iso8601, "gripstream_version": str, ...op fields}]
 episodes[i]:   "hash": hex, "stream_hashes": {"<stream>": hex}
 ```
@@ -114,6 +128,15 @@ FFV1 depth streams (v2) add:
 
 Depth stored with zstd (`--depth-codec zstd`, or integers that do not fit 16 bits even
 through tables) carries only `"depth_unit"`.
+
+Camera and depth streams (v3) may add renditions, each with its own chunks in the same shard:
+
+```
+"renditions": {"224x224": {"shape": [224, 224, 3], "mode": str, "codec": str,
+                           "container": "packets",     (video and FFV1 depth)
+                           ...the stream's depth fields,
+                           "chunks": [[offset, length, first sample, sample count], ...]}}
+```
 
 ## Segment codecs
 
@@ -239,8 +262,22 @@ written to a temporary file and renamed, so readers never see a partial file.
 The checks and their meaning are listed in the README. Flags are advisory; nothing in the
 dataset changes when they are written.
 
+## Renditions
+
+A rendition is a smaller copy of a camera or depth stream for training at that size
+(`pack --rendition 224x224`, `gripstream rendition add`). It has the same chunk boundaries
+(first sample and count) and codec as its stream and is coded the same way, at its own shape.
+Readers open it as the stream `"<name>@224x224"`, with the stream's timestamps. Frames are
+fit to the size by `mode`: `stretch` resizes to it, `pad` resizes to fit inside and pads with
+black (cameras) or 0 and NaN (integer and float depth), `crop` resizes to cover and keeps the
+centre. Cameras use an area filter and depth nearest-neighbour. Stream hashes and the
+fingerprint do not include renditions; `rendition_hashes` cover each rendition's chunks the
+same way.
+
 ## Version history
 
+- v3: renditions (`"renditions"` in footer and manifest stream entries, `rendition_hashes`
+  per episode). Readers still read v0, v1 and v2 shards.
 - v2: `depth` and `points` stream kinds; FFV1 `gray16le` depth chunks with value tables;
   depth fields in the footer and manifest; zstd chunks capped at 1 MiB raw. Readers still
   read v0 and v1 shards.

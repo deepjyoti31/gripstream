@@ -157,6 +157,16 @@ def pack(
     depth_codec: str | None = typer.Option(
         None, help="Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger)."
     ),
+    rendition: list[str] | None = typer.Option(
+        None,
+        "--rendition",
+        help="Also store cameras and depth at this size, height x width (224x224) for "
+        "loaders that train at it; repeat for more sizes. Existing datasets: "
+        "gripstream rendition add.",
+    ),
+    rendition_mode: str | None = typer.Option(
+        None, help="How frames fit a rendition size: stretch (default), pad or crop."
+    ),
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats.
 
@@ -176,8 +186,9 @@ def pack(
     source_bytes = 0
     t0 = time.perf_counter()
     given = any(
-        v is not None for v in (profile, codec, crf, depth_resolution, depth_unit, depth_codec)
-    )
+        v is not None
+        for v in (profile, codec, crf, depth_resolution, depth_unit, depth_codec, rendition_mode)
+    ) or bool(rendition)
     opts = (
         None  # keep the existing dataset's settings
         if (append or resume) and not given
@@ -189,6 +200,8 @@ def pack(
             depth_codec=depth_codec or "ffv1",
             depth_resolution=depth_resolution,
             depth_unit=depth_unit,
+            renditions=tuple(rendition or ()),
+            rendition_mode=rendition_mode or "stretch",
         )
     )
     collector = None
@@ -469,6 +482,15 @@ def info(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> Non
     for name, s in m["streams"].items():
         table.add_row(name, s["kind"], str(tuple(s["shape"])), s["dtype"], f"{s['rate_hz']:.1f}")
     console.print(table)
+    sizes = sorted(
+        {
+            f"{k} ({r['mode']})"
+            for s in m["streams"].values()
+            for k, r in s.get("renditions", {}).items()
+        }
+    )
+    if sizes:
+        console.print("renditions: " + ", ".join(sizes))
     p = m["pack"]
     console.print(
         f"size {human_bytes(m['total_bytes'])} in {len(m['shards'])} shard(s); "
@@ -618,13 +640,27 @@ def bench(
     batches: int = typer.Option(100, help="Batches to time after warm-up."),
     chunk_len: int | None = typer.Option(16, help="Action chunk length (0 to disable)."),
     shuffle: str = typer.Option("block", help="block, chunk, global or none."),
+    image_size: str | None = typer.Option(
+        None, help="Resize cameras and depth to height x width (uses a stored rendition)."
+    ),
+    resize_mode: str = typer.Option("stretch", help="stretch, pad or crop."),
+    no_renditions: bool = typer.Option(
+        False, "--no-renditions", help="Decode full frames and resize even if a rendition fits."
+    ),
 ) -> None:
     """Measure loader throughput (samples/s) and batch wait times on this machine."""
     import numpy as np
 
     from gripstream.loader import GsxTorchDataset, make_dataloader
 
-    ds = GsxTorchDataset(path, chunk_len=chunk_len or None, image_dtype="uint8")
+    ds = GsxTorchDataset(
+        path,
+        chunk_len=chunk_len or None,
+        image_dtype="uint8",
+        image_size=image_size,
+        resize_mode=resize_mode,
+        use_renditions=not no_renditions,
+    )
     dl = make_dataloader(
         ds,
         batch_size=batch_size,
@@ -790,6 +826,78 @@ def _split_list(s: str | None) -> list[str] | None:
 def _tool_error(e: Exception) -> typer.Exit:
     console.print(f"[red]error[/red]: {escape(str(e))}")
     return typer.Exit(code=2)
+
+
+rendition_app = typer.Typer(
+    help="Add, drop or list stored training-resolution copies of cameras and depth.",
+    no_args_is_help=True,
+)
+app.add_typer(rendition_app, name="rendition")
+
+
+@rendition_app.command("add")
+def rendition_add(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    size: str = typer.Argument(..., help="Height x width, for example 224x224."),
+    mode: str = typer.Option("stretch", help="stretch, pad or crop."),
+    streams: str | None = typer.Option(
+        None, help="Comma-separated camera or depth streams (default: all of them)."
+    ),
+    workers: int | None = typer.Option(None, help="Encoder threads (default: CPU count)."),
+) -> None:
+    """Encode a SIZE copy of every camera and depth stream; full-resolution data is copied
+    unchanged and hashes stay the same."""
+    from gripstream.format.writer import human_bytes
+    from gripstream.renditions import add_rendition
+
+    before = json.loads((path / "manifest.json").read_text())
+    try:
+        with _progress() as prog:
+            t = prog.add_task("encoding", total=int(before["num_episodes"]))
+            m = add_rendition(
+                path,
+                size,
+                mode,
+                streams=_split_list(streams),
+                workers=workers,
+                progress=lambda i: prog.update(t, completed=i),
+            )
+    except (ValueError, KeyError) as e:
+        raise _tool_error(e) from e
+    extra = int(m["total_bytes"]) - int(before["total_bytes"])
+    console.print(
+        f"[green]added[/green] {size} ({mode}): {human_bytes(m['total_bytes'])} in all, "
+        f"{extra / max(1, int(before['total_bytes'])):+.0%}"
+    )
+
+
+@rendition_app.command("drop")
+def rendition_drop(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    size: str = typer.Argument(..., help="Height x width, for example 224x224."),
+    streams: str | None = typer.Option(None, help="Comma-separated streams (default: all)."),
+) -> None:
+    """Remove a stored rendition."""
+    from gripstream.format.writer import human_bytes
+    from gripstream.renditions import drop_rendition
+
+    try:
+        m = drop_rendition(path, size, streams=_split_list(streams))
+    except (ValueError, KeyError) as e:
+        raise _tool_error(e) from e
+    console.print(f"[green]dropped[/green] {size}: {human_bytes(m['total_bytes'])} in all")
+
+
+@rendition_app.command("list")
+def rendition_list(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
+    """Show the stored renditions of each stream."""
+    from gripstream.renditions import list_renditions
+
+    found = list_renditions(path)
+    if not found:
+        console.print("no renditions")
+    for name, rs in found.items():
+        console.print(f"{name}: " + ", ".join(f"{k} ({r['mode']})" for k, r in rs.items()))
 
 
 @app.command()

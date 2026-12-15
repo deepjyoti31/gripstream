@@ -171,7 +171,8 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     drops them on an existing dataset without touching the full-resolution chunks. Shard
     format v3. Done when: on packed `lerobot/aloha_static_coffee` (4 cameras, 480x640) a
     224x224 rendition makes global-shuffle loading at least 3x faster than decoding full
-    frames and resizing, for at most 25 percent more bytes.
+    frames and resizing, for at most 25 percent more bytes. (done: 5.4x faster, 389 against 72
+    samples/s, for 20.7% more bytes on the first 10 episodes; see `benchmarks.md`)
 22. **M21 Language conditioning.** Per-frame language instructions in loader samples from
     `labels.json` (the active step label, the episode caption) or the task string, chosen by a
     `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass

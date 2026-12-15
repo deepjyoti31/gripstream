@@ -98,14 +98,14 @@ def test_depth_and_points_round_trip(tmp_path: Path) -> None:
     cloud = np.random.default_rng(3).normal(size=(30, 4096, 6)).astype(np.float32)
     _add(ep, "observation.points.cloud", StreamKind.POINTS, cloud)
     manifest = pack([ep, ep], tmp_path, PackOptions(profile="random_access"))
-    assert manifest["version"] == FORMAT_VERSION == 2
+    assert manifest["version"] == FORMAT_VERSION >= 2
     streams = manifest["streams"]
     assert streams["observation.depth.cam0"]["depth_unit"] == 0.001
     assert streams["observation.depth.cam0"]["intrinsics"]["fx"] == 32.0
     assert streams["observation.depth.metres"]["depth_unit"] == 1.0
     ds = GsxDataset(tmp_path)
     footer = read_footer(tmp_path / "shards" / "shard-00000.gsx")
-    assert footer["version"] == 2
+    assert footer["version"] == FORMAT_VERSION
     meta = footer["episodes"][0]["streams"]
     assert meta["observation.depth.cam0"]["codec"] == "ffv1"
     assert meta["observation.depth.cam0"]["intra"] is True
