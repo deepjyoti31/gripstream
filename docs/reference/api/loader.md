@@ -30,8 +30,36 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.sampling.ChunkBatchSampler
 
+::: gripstream.loader.sampling.SequentialSampler
+
 ::: gripstream.loader.sampling.block_shuffle
 
 ::: gripstream.loader.sampling.nearest_indices
 
 ::: gripstream.loader.jax
+
+## Multi-GPU training
+
+::: gripstream.loader.distributed.init_distributed
+
+::: gripstream.loader.distributed.destroy_distributed
+
+::: gripstream.loader.distributed.dist_info
+
+::: gripstream.loader.distributed.DistInfo
+
+::: gripstream.loader.distributed.resolve_replicas
+
+::: gripstream.loader.distributed.set_epoch
+
+::: gripstream.loader.torch.DistributedRandomSampler
+
+::: gripstream.loader.torch.DistributedSequentialSampler
+
+## GPU decoding
+
+::: gripstream.loader.device.DeviceLoader
+
+::: gripstream.loader.device.DeviceFrameDecoder
+
+::: gripstream.loader.device.yuv420_to_rgb

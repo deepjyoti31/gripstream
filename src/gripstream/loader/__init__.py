@@ -3,6 +3,9 @@
 - `GsxFrameDataset` builds samples as numpy arrays; `NumpyLoader` batches them with worker
   processes and prefetch (no framework needed); `gripstream.loader.jax` puts batches on device.
 - `GsxTorchDataset`, the torch samplers and `make_dataloader` need PyTorch.
+- `gripstream.loader.distributed` splits data across ranks for multi-GPU training
+  (`torchrun`); `DeviceLoader` decodes camera frames on the GPU (NVDEC) and prefetches
+  batches there.
 
 Everything is imported lazily, so `import gripstream.loader` stays light.
 """
@@ -11,11 +14,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from gripstream.loader.distributed import (
+    DistInfo,
+    destroy_distributed,
+    dist_info,
+    init_distributed,
+    resolve_replicas,
+    set_epoch,
+)
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
     FrameIndex,
     RandomSampler,
+    SequentialSampler,
     block_shuffle,
     nearest_indices,
 )
@@ -25,6 +37,11 @@ __all__ = [
     "BlockShuffleSampler",
     "ChunkBatchSampler",
     "ChunkShuffleBatchSampler",
+    "DeviceFrameDecoder",
+    "DeviceLoader",
+    "DistInfo",
+    "DistributedRandomSampler",
+    "DistributedSequentialSampler",
     "FrameIndex",
     "GsxFrameDataset",
     "GsxTorchDataset",
@@ -32,11 +49,18 @@ __all__ = [
     "MixtureSampler",
     "NumpyLoader",
     "RandomSampler",
+    "SequentialSampler",
     "TorchMixtureDataset",
     "block_shuffle",
     "collate",
+    "destroy_distributed",
+    "dist_info",
+    "init_distributed",
     "make_dataloader",
     "nearest_indices",
+    "resolve_replicas",
+    "set_epoch",
+    "yuv420_to_rgb",
 ]
 
 _LAZY = {
@@ -49,7 +73,12 @@ _LAZY = {
     "GsxTorchDataset": "torch",
     "BlockShuffleSampler": "torch",
     "ChunkShuffleBatchSampler": "torch",
+    "DistributedRandomSampler": "torch",
+    "DistributedSequentialSampler": "torch",
     "make_dataloader": "torch",
+    "DeviceFrameDecoder": "device",
+    "DeviceLoader": "device",
+    "yuv420_to_rgb": "device",
 }
 
 

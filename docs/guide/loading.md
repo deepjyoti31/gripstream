@@ -26,6 +26,9 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
             params, loss = train_step(params, batch)
 ```
 
+For several GPUs (`torchrun`) and for decoding cameras on the GPU (NVDEC), see
+[Multi-GPU and GPU decoding](multi-gpu.md).
+
 ## Choosing a profile and shuffle
 
 Pick the profile and shuffle by camera load:

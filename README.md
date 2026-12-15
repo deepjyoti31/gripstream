@@ -125,6 +125,23 @@ ds = GsxTorchDataset(
 ds.ds.store.warm()  # optional: fetch every shard up front
 ```
 
+### Multi-GPU training and GPU decoding
+
+Under `torchrun` every loader splits the data across GPUs by itself: each rank gets its own
+share, all ranks take the same number of steps (or DDP would hang), and with
+`drop_last=False` every sample is used exactly once per epoch. `video_decode="device"`
+decodes camera frames on the GPU (NVDEC, through PyAV's CUDA decoder) instead of in CPU
+workers, with a fallback to software decoding:
+
+```python
+info = init_distributed()  # from gripstream.loader; no-op without torchrun
+ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8", video_decode="device")
+loader = make_dataloader(ds, batch_size=8, shuffle="chunk", device=f"cuda:{info.local_rank}")
+```
+
+Details in [docs/guide/multi-gpu.md](docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
+checks a GPU machine (NVDEC against CPU decoding, throughput, and a DDP run).
+
 ### Review dashboard
 
 ```bash

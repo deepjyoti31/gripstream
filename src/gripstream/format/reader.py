@@ -70,6 +70,28 @@ class _StreamIndex:
     timestamps: tuple[int, int]
 
 
+@dataclass(frozen=True)
+class CameraChunks:
+    """Layout of one camera stream of one episode: where each encoded chunk starts.
+
+    codec: "h264", "av1" or "ffv1". container: "packets" (format v1) or "file" (v0).
+    shape: (H, W, 3) of the frames. coded_size: (H, W) as encoded; 4:2:0 codecs pad odd sizes
+    by one pixel, which readers crop off. starts / counts: first frame and frame count of
+    each chunk (one GOP, starting with a keyframe).
+    """
+
+    codec: str
+    container: str
+    shape: tuple[int, ...]
+    coded_size: tuple[int, int]
+    starts: npt.NDArray[np.int64]
+    counts: npt.NDArray[np.int64]
+
+    def locate(self, frames: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
+        """Chunk index of each frame index."""
+        return np.searchsorted(self.starts, frames, side="right").astype(np.int64) - 1
+
+
 class GsxDataset:
     """A packed dataset: a local folder or a remote URL. Thread-safe for reads; open one per
     worker process.
@@ -243,6 +265,29 @@ class GsxDataset:
         return out
 
     # -- public reads ------------------------------------------------------------------------
+
+    def camera_chunks(self, ep: int, name: str) -> CameraChunks:
+        """Chunk layout of a camera stream, for decoding its chunks elsewhere (on a GPU)."""
+        idx = self._stream(ep, name)
+        if idx.kind is not StreamKind.CAMERA:
+            raise ValueError(f"{name!r} is not a camera stream")
+        h, w = int(idx.shape[0]), int(idx.shape[1])
+        if idx.codec != "ffv1":
+            h, w = h + h % 2, w + w % 2
+        return CameraChunks(
+            codec=idx.codec,
+            container=idx.container,
+            shape=idx.shape,
+            coded_size=(h, w),
+            starts=np.asarray([c[2] for c in idx.chunks], dtype=np.int64),
+            counts=np.asarray([c[3] for c in idx.chunks], dtype=np.int64),
+        )
+
+    def read_chunk(self, ep: int, name: str, ci: int) -> bytes:
+        """The stored bytes of chunk `ci` of a stream, not decoded."""
+        idx = self._stream(ep, name)
+        off, ln, _, _ = idx.chunks[ci]
+        return self._pread(int(self.manifest["episodes"][ep]["shard"]), off, ln)
 
     def timestamps(self, ep: int, name: str) -> npt.NDArray[np.float64]:
         key = (ep, name, "ts")

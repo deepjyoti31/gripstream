@@ -8,6 +8,14 @@ uv run python examples/train_diffusion.py --data gsx:data/pusht_gsx --steps 2000
 uv run python examples/train_act.py --data gsx:data/so101_gsx --camera observation.images.side
 ```
 
+Both scripts run on several GPUs under `torchrun` (`--batch-size` is per GPU) and take
+`--decode device` to decode the cameras on the GPU; see
+[Multi-GPU and GPU decoding](multi-gpu.md):
+
+```bash
+torchrun --nproc-per-node 4 examples/train_diffusion.py --data gsx:data/pusht_gsx --decode device
+```
+
 - `train_diffusion.py`: a small Diffusion Policy (ResNet-18 with spatial softmax, a
   FiLM-conditioned 1D U-Net, 100-step DDPM, 2 observation frames, 16-step action horizon).
 - `train_act.py`: an ACT-style policy (CVAE over action chunks, transformer encoder and

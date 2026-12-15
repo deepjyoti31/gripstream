@@ -45,6 +45,7 @@ nav:
       - Source formats: FORMATS.md
       - Packing: guide/packing.md
       - Loading data: guide/loading.md
+      - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
