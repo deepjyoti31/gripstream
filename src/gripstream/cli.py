@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -74,6 +73,48 @@ def version() -> None:
     console.print(__version__)
 
 
+@app.command()
+def system(
+    as_json: bool = typer.Option(False, "--json", help="Print the report as JSON."),
+) -> None:
+    """Show the machine: CPU, memory, Jetson board and JetPack, extras and video codecs."""
+    from gripstream.format.writer import human_bytes
+    from gripstream.jetson import board_info, default_memory_budget, extras_status, video_codecs
+
+    info = board_info()
+    report = {
+        "gripstream": __version__,
+        **info,
+        "default_memory_budget_bytes": default_memory_budget(),
+        "extras": extras_status(),
+        "video_codecs": video_codecs(),
+    }
+    if as_json:
+        print(json.dumps(report, indent=1))
+        return
+    mem = info["memory_bytes"]
+    console.print(f"gripstream {__version__}, Python {info['python']} on {info['machine']}")
+    console.print(
+        f"{info['cpus']} CPUs, {human_bytes(mem) if mem else '?'} memory, default pack "
+        f"budget {human_bytes(report['default_memory_budget_bytes'])}"
+    )
+    if info["jetson"]:
+        console.print(
+            f"{info['model'] or 'Jetson'}: L4T {info['l4t'] or '?'}, JetPack "
+            f"{info['jetpack'] or '?'}, CUDA {info['cuda'] or '?'}, power mode "
+            f"{info['power_mode'] or '?'}"
+        )
+    table = Table(title="extras")
+    table.add_column("extra")
+    table.add_column("status")
+    for name, e in report["extras"].items():
+        table.add_row(name, f"ok {e.get('version', '')}" if e["ok"] else f"missing: {e['error']}")
+    console.print(table)
+    codecs = report["video_codecs"]
+    have = [n for n, ok in codecs.items() if ok]
+    console.print(f"video codecs: {', '.join(have) if have else 'none (install the video extra)'}")
+
+
 SourceArg = typer.Argument(
     ...,
     help="HDF5, LeRobot (folder or Hugging Face repo id), Zarr replay buffer, ROS bag/MCAP, "
@@ -140,7 +181,9 @@ def pack(
         "auto", help="Episodes read ahead in parallel, or auto (fits --memory-budget)."
     ),
     memory_budget: str | None = typer.Option(
-        None, help="Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM)."
+        None,
+        help="Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM; on "
+        "Jetson boards, whose GPU shares it, half of RAM or 3/4 of what is free).",
     ),
     shard_mb: int = typer.Option(
         256, "--shard-mb", help="Close a shard (and checkpoint) once it passes this size."
@@ -285,13 +328,10 @@ def pack(
 
 
 def _default_budget() -> int:
-    """60% of physical memory, or 8 GB if it cannot be read."""
-    try:
-        pages = os.sysconf("SC_PHYS_PAGES")
-        size = os.sysconf("SC_PAGE_SIZE")
-        return int(pages * size * 0.6)
-    except (ValueError, OSError, AttributeError):
-        return 8 * 1024**3
+    """See `gripstream.jetson.default_memory_budget` (60% of RAM, less on Jetson boards)."""
+    from gripstream.jetson import default_memory_budget
+
+    return default_memory_budget()
 
 
 def _print_quality(report: dict[str, Any], path: Path | None, top: int) -> None:
@@ -448,6 +488,9 @@ def export(
     image_format: str = typer.Option("jpeg", help="RLDS: camera images as jpeg or png."),
     name: str | None = typer.Option(None, help="RLDS: dataset name (default: from --out)."),
     max_episodes: int | None = typer.Option(None, help="Only export the first N episodes."),
+    use_edits: bool = typer.Option(
+        True, "--edits/--no-edits", help="Apply the dataset's edits.json (trims, cuts, splits)."
+    ),
 ) -> None:
     """Export a packed .gsx dataset or any readable source to another format."""
     from itertools import islice
@@ -459,11 +502,18 @@ def export(
         raise typer.BadParameter(f"unknown target {to!r}; expected one of {EXPORT_TARGETS}")
     src_path = Path(source)
     if (src_path / "manifest.json").exists():
+        from gripstream.edits import EditedView
         from gripstream.format import GsxDataset
 
         ds = GsxDataset(src_path, cache_bytes=0)
-        n = ds.num_episodes
-        episodes: Any = (ds.episode(i) for i in range(n))
+        view: Any = EditedView(ds) if use_edits else ds
+        if use_edits and view.plan.edited:
+            console.print(
+                f"applying edits.json: {view.num_episodes} episodes "
+                "(pass --no-edits to export the stored episodes)"
+            )
+        n = view.num_episodes
+        episodes: Any = (view.episode(i) for i in range(n))
     else:
         reader = _open(source, fmt, layout, mapping, fps)
         n = reader.num_episodes
@@ -1216,6 +1266,82 @@ def merge(
     console.print(
         f"[green]merged[/green] {len(paths)} datasets: {m['num_episodes']} episodes, "
         f"{m['num_frames']} frames, {human_bytes(m['total_bytes'])} to {out}"
+    )
+
+
+@app.command("edits")
+def edits_cmd(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    clear: str | None = typer.Option(
+        None, help="Revert the edits of these positions (for example 0,3,5-7) or 'all'."
+    ),
+) -> None:
+    """Show the episode edits (trims, cut sections, splits) made in the review dashboard."""
+    from gripstream.edits import EditPlan, Edits, EpisodeEdits
+    from gripstream.format import GsxDataset
+    from gripstream.tools import parse_episode_list
+
+    ed = Edits.load(path)
+    if clear:
+        todo = list(ed.episodes) if clear == "all" else parse_episode_list(clear)
+        for pos in todo:
+            ed.set(pos, EpisodeEdits(), save=False)
+        ed.save()
+        console.print(f"reverted {len(todo)} episodes")
+    plan = EditPlan(GsxDataset(path, cache_bytes=0), ed)
+    summ = plan.summary()
+
+    def t(v: float | None) -> str:
+        return "-" if v is None else f"{v:.3f}"
+
+    for pos, e in sorted(ed.episodes.items()):
+        bits = [f"keep {t(e.start)} to {t(e.end)} s"] if e.start or e.end else []
+        bits += [f"cut {a:.3f}-{b:.3f}" for a, b in e.cuts]
+        bits += [f"split at {s:.3f}" for s in e.splits]
+        n = sum(1 for p in plan.pieces if p.pos == pos)
+        console.print(f"position {pos}: {', '.join(bits)} -> {n} episodes")
+    for d in summ["dropped"]:
+        console.print(
+            f"[yellow]dropped[/yellow] position {d['pos']} {t(d['t_start'])} to "
+            f"{t(d['t_end'])} s: no samples of {', '.join(d['missing'])}"
+        )
+    console.print(
+        f"{summ['edited_episodes']} edited of {summ['episodes']} episodes; edited view: "
+        f"{summ['pieces']} episodes, {summ['frames']} frames, fingerprint "
+        f"{(summ['fingerprint'] or '-')[:12]}"
+    )
+
+
+@app.command("apply-edits")
+def apply_edits_cmd(
+    path: Path = typer.Argument(..., help="Packed dataset folder with an edits.json."),
+    out: Path = typer.Argument(..., help="Output folder for the clean copy."),
+    name: str | None = typer.Option(None, help="Dataset name (default: the folder name)."),
+    overwrite: bool = OverwriteOpt,
+) -> None:
+    """Write a clean copy with the edits applied: each kept piece becomes an episode. Only
+    the video chunks a cut passes through are encoded again."""
+    from gripstream.edits import EditPlan
+    from gripstream.format import GsxDataset
+    from gripstream.format.writer import human_bytes
+    from gripstream.tools import apply_edits
+
+    try:
+        total = len(EditPlan(GsxDataset(path, cache_bytes=0)).pieces)
+        with _progress() as prog:
+            t = prog.add_task("writing", total=total)
+            m = apply_edits(
+                path,
+                out,
+                name=name,
+                overwrite=overwrite,
+                progress=lambda i: prog.update(t, completed=i),
+            )
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        raise _tool_error(e) from e
+    console.print(
+        f"[green]wrote[/green] {m['num_episodes']} episodes, {m['num_frames']} frames, "
+        f"{human_bytes(m['total_bytes'])} to {out} (fingerprint {m['fingerprint'][:12]})"
     )
 
 

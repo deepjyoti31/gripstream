@@ -22,6 +22,47 @@ jobs:
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync gripstream --help
 
+  arch-reference:
+    # x86 half of the cross-machine check (M30): packs synthetic episodes and a small LeRobot
+    # folder with an H.264 camera, and hands both to the ARM job, whose packs must hash the same.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.10 --extra lerobot --extra video --extra compress
+      - run: >-
+          uv run --no-sync python benchmarks/jetson_check.py --synthetic-only
+          --work arch/work --lerobot-source arch/lerobot_src
+          --out arch/x86.json --reference arch/reference.json --write-reference
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-reference
+          path: |
+            arch/reference.json
+            arch/lerobot_src/
+
+  arm64:
+    # The CPU test suite on aarch64 (Jetson-class CPUs), then the cross-machine check against
+    # the x86 job's packs. Python 3.10 is what JetPack 5 boards run gripstream on.
+    needs: arch-reference
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.10 --extra hdf5 --extra lerobot --extra video --extra compress --extra zarr --extra ros --extra rlds --extra jax --extra remote --extra hub
+      - run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: uv run --no-sync python -c "import platform; assert platform.machine() == 'aarch64'"
+      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync gripstream system
+      - uses: actions/download-artifact@v4
+        with:
+          name: arch-reference
+          path: arch
+      - run: >-
+          uv run --no-sync python benchmarks/jetson_check.py --synthetic-only
+          --work arch/work --lerobot-source arch/lerobot_src
+          --out arch/arm64.json --reference arch/reference.json
+
   package:
     # Build the wheel and sdist, install the wheel into a clean venv outside the checkout,
     # and run the end-to-end smoke test against the installed package.

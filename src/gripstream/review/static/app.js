@@ -42,6 +42,9 @@ const S = {
   visual: false, // the search box runs a visual (embedding) search instead of filtering text
   hits: null, // {label, list: [{position, t, camera, score, probability}], byPos: Map}
   searchSeq: 0,
+  edits: null, // {start, end, cuts, splits, pieces, dropped} of the open episode
+  cutFrom: null, // first frame time of a cut in progress
+  stepTimer: null,
 };
 
 // -- helpers -------------------------------------------------------------------------------
@@ -326,6 +329,11 @@ function listItem(e) {
     b.title = e.quality.checks.join(", ");
     badges.append(b);
   }
+  if (e.edited) {
+    const b = el("span", "badge edited", "edited");
+    b.title = "Trimmed, cut or split in this dashboard (edits.json)";
+    badges.append(b);
+  }
   if (e.score) {
     const v = e.score.p_good;
     const b = el("span", `badge score ${v < 0.3 ? "low" : v >= 0.7 ? "high" : ""}`, `${Math.round(v * 100)}`);
@@ -417,6 +425,10 @@ async function openEpisode(pos, t) {
   renderAnnotation();
   renderQuality();
   renderLabels();
+  S.edits = structuredClone(ep.edits);
+  S.cutFrom = null;
+  renderEdits();
+  renderSteps();
   renderDuplicates();
   renderScore();
   Team.renderEpisode();
@@ -751,6 +763,10 @@ function drawCursor() {
     if (!p.X) continue;
     const { ctx, w, h } = sizeCanvas(p.over);
     ctx.clearRect(0, 0, w, h);
+    for (const [ra, rb] of removedRanges()) { // time an edit removes, dimmed
+      const x0 = Math.max(PAD.l, p.X(Math.max(ra, S.t0))), x1 = Math.min(w - PAD.r, p.X(Math.min(rb, S.t1)));
+      if (x1 > x0) { ctx.fillStyle = "rgba(10, 10, 10, 0.6)"; ctx.fillRect(x0, PAD.t, x1 - x0, h - PAD.t - PAD.b); }
+    }
     const x = Math.round(p.X(S.t)) + 0.5;
     ctx.strokeStyle = "#efefef";
     ctx.lineWidth = 1;
@@ -854,6 +870,27 @@ function drawTimeline() {
     ctx.beginPath(); ctx.moveTo(x - 5, 0); ctx.lineTo(x + 5, 0); ctx.lineTo(x, 8); ctx.closePath(); ctx.fill();
     ctx.fillRect(x - 0.75, 0, 1.5, h - 10);
   }
+  // Edits: removed time dimmed and hatched, splits as amber lines.
+  for (const [a, b] of removedRanges()) {
+    const x0 = Math.max(0, X(a)), x1 = Math.min(w, X(b));
+    if (x1 <= x0) continue;
+    ctx.fillStyle = "rgba(10, 10, 10, 0.72)";
+    ctx.fillRect(x0, 0, x1 - x0, h);
+    ctx.strokeStyle = "rgba(220, 60, 61, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = x0 - h; x < x1; x += 7) { ctx.moveTo(Math.max(x, x0), Math.max(0, x0 - x) + 0); ctx.lineTo(Math.min(x + h, x1), h - Math.max(0, x + h - x1)); }
+    ctx.stroke();
+  }
+  if (S.edits) {
+    ctx.fillStyle = "#fbb315";
+    for (const t of S.edits.splits) ctx.fillRect(Math.round(X(t)) - 1, 0, 3, h);
+  }
+  if (S.cutFrom != null) {
+    const a = Math.min(S.cutFrom, S.t), b = Math.max(S.cutFrom, S.t);
+    ctx.fillStyle = "rgba(220, 60, 61, 0.35)";
+    ctx.fillRect(X(a), 0, Math.max(2, X(b) - X(a)), h);
+  }
   // Playhead.
   ctx.fillStyle = "#efefef";
   ctx.fillRect(Math.round(X(S.t)) - 1, 0, 2, h);
@@ -875,6 +912,8 @@ function bindTimeline() {
     const tol = (8 / r.width) * (S.t1 - S.t0);
     for (const m of S.ann ? S.ann.marks : []) if (Math.abs(m.t - t) <= tol) near.push(`Mark: ${m.label || "(no label)"}`);
     for (const s of labelSteps()) if (t >= s.t_start && t <= s.t_end) near.push(`Step: ${s.label}`);
+    for (const [a, b] of removedRanges()) if (t >= a && t < b) near.push("Removed by an edit");
+    for (const sp of S.edits ? S.edits.splits : []) if (Math.abs(sp - t) <= tol) near.push("Split: a new episode starts here");
     for (const f of qualityFlags()) {
       if (f.t_start == null) continue;
       if (t >= f.t_start - tol && t <= (f.t_end ?? f.t_start) + tol) near.push(`${f.severity}: ${f.check}${f.message ? `: ${f.message}` : ""}`);
@@ -1018,6 +1057,274 @@ async function flushSave() {
     S.saving = S.saving.then(() => doSave(pos, payload));
   }
   await S.saving;
+}
+
+// -- episode edits (edits.json) and subtask steps (labels.json) ---------------------------------
+
+// Timestamps of the stream the cursor steps through: the first camera, else the first plot.
+function frameTimes() {
+  if (S.videos[0] && S.videos[0].ts.length) return S.videos[0].ts;
+  if (S.plots[0] && S.plots[0].ts.length) return S.plots[0].ts;
+  return null;
+}
+
+// Time of the frame under the cursor, and of the frame after it (Infinity at the last one).
+function cursorFrame() {
+  const ts = frameTimes();
+  if (!ts) return { t: S.t, next: Infinity, first: true, last: true };
+  const i = sampleAt(ts, S.t);
+  return { t: ts[i], next: i + 1 < ts.length ? ts[i + 1] : Infinity, first: i === 0, last: i === ts.length - 1 };
+}
+
+// Time ranges an edit removes, for drawing: before start, after end, and the cuts.
+function removedRanges() {
+  const e = S.edits;
+  if (!e) return [];
+  const out = [];
+  if (e.start != null) out.push([-Infinity, e.start]);
+  if (e.end != null) out.push([e.end, Infinity]);
+  for (const c of e.cuts) out.push([c[0], c[1]]);
+  for (const d of e.dropped || []) out.push([d.t_start ?? -Infinity, d.t_end ?? Infinity]);
+  return out;
+}
+
+function canEdit() {
+  return !Team.on || Team.admin;
+}
+
+function renderEdits() {
+  const e = S.edits;
+  const ul = $("edit-list");
+  ul.replaceChildren();
+  const ok = canEdit();
+  for (const id of ["edit-start", "edit-end", "edit-cut", "edit-split", "edit-revert", "step-add"]) $(id).disabled = !ok || !e;
+  if (!e) return;
+  const item = (cls, text, t, onRemove) => {
+    const li = el("li", cls);
+    const span = el("span", null, text);
+    li.append(span);
+    if (t != null && isFinite(t)) {
+      li.title = "Click to jump here";
+      li.addEventListener("click", () => { setPlaying(false); seek(t); });
+    }
+    if (onRemove && ok) {
+      const x = el("button", "x", "×");
+      x.title = "Undo this edit";
+      x.addEventListener("click", (ev) => { ev.stopPropagation(); onRemove(); saveEdits(); });
+      li.append(x);
+    }
+    ul.append(li);
+  };
+  if (e.start != null) item("trim", `Starts at ${fmtTime(e.start - S.t0)}`, e.start, () => { e.start = null; });
+  if (e.end != null) item("trim", `Ends before ${fmtTime(e.end - S.t0)}`, e.end, () => { e.end = null; });
+  e.cuts.forEach((c, k) => item("cut", `Cut ${fmtTime(c[0] - S.t0)} to ${fmtTime(c[1] - S.t0)}`, c[0], () => { e.cuts.splice(k, 1); }));
+  e.splits.forEach((t, k) => item("split", `Split at ${fmtTime(t - S.t0)}`, t, () => { e.splits.splice(k, 1); }));
+  for (const d of e.dropped || []) {
+    const li = el("li", "dropped small", `Dropped ${fmtTime((d.t_start ?? S.t0) - S.t0)} to ${fmtTime((d.t_end ?? S.t1) - S.t0)}: too short for ${d.missing.join(", ")}`);
+    ul.append(li);
+  }
+  const n = (e.pieces || []).length;
+  const edited = e.start != null || e.end != null || e.cuts.length || e.splits.length;
+  if (!edited) ul.append(el("li", "muted small", "Not edited. Trim, cut or split at the cursor."));
+  const st = $("edit-status");
+  st.textContent = edited ? `${n} episode${n === 1 ? "" : "s"} · ${(e.pieces || []).reduce((a, p) => a + p.length, 0)} frames` : "";
+  st.className = `status ${edited ? "warn" : ""}`;
+  const p = $("edit-pending");
+  p.hidden = S.cutFrom == null;
+  if (S.cutFrom != null) p.textContent = `Cutting from ${fmtTime(S.cutFrom - S.t0)}: move to the last frame to drop and press x again (Esc cancels).`;
+  if (!ok) $("edit-state").textContent = "Only admins edit episodes in team mode.";
+}
+
+function editsBody() {
+  const e = S.edits;
+  return JSON.stringify({ start: e.start, end: e.end, cuts: e.cuts, splits: e.splits });
+}
+
+async function saveEdits() {
+  if (!S.edits || !canEdit()) return;
+  const pos = S.pos;
+  const payload = editsBody();
+  $("edit-state").textContent = "Saving...";
+  $("edit-state").classList.remove("error");
+  const prev = S.saving;
+  S.saving = prev.then(async () => {
+    try {
+      const saved = await api(`${epURL(pos)}/edits`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: payload,
+      });
+      const edited = saved.start != null || saved.end != null || saved.cuts.length || saved.splits.length;
+      if (S.episodes[pos]) { S.episodes[pos].edited = !!edited; updateListItem(pos); }
+      if (S.pos !== pos) return;
+      S.edits = saved;
+      $("edit-state").textContent = edited ? `Saved ${new Date().toLocaleTimeString()}` : "No edits";
+      renderEdits();
+      drawCursor();
+    } catch (err) {
+      if (S.pos === pos) {
+        $("edit-state").textContent = `Not saved: ${err.message}`;
+        $("edit-state").classList.add("error");
+      }
+    }
+  });
+  renderEdits();
+  drawCursor();
+  await S.saving;
+}
+
+function editStart() {
+  if (!S.edits || !canEdit()) return;
+  const f = cursorFrame();
+  S.edits.start = f.first ? null : f.t;
+  if (S.edits.end != null && S.edits.start != null && S.edits.end <= S.edits.start) S.edits.end = null;
+  saveEdits();
+}
+
+function editEnd() {
+  if (!S.edits || !canEdit()) return;
+  const f = cursorFrame();
+  S.edits.end = f.last ? null : f.next;
+  if (S.edits.start != null && S.edits.end != null && S.edits.end <= S.edits.start) S.edits.start = null;
+  saveEdits();
+}
+
+function editCut() {
+  if (!S.edits || !canEdit()) return;
+  const f = cursorFrame();
+  if (S.cutFrom == null) {
+    S.cutFrom = f.t;
+    renderEdits();
+    drawCursor();
+    return;
+  }
+  const ts = frameTimes();
+  const a = Math.min(S.cutFrom, f.t);
+  const lastT = Math.max(S.cutFrom, f.t);
+  let b = Infinity;
+  if (ts) { const i = sampleAt(ts, lastT); b = i + 1 < ts.length ? ts[i + 1] : Infinity; }
+  S.cutFrom = null;
+  if (!isFinite(b)) S.edits.end = a; // cutting to the last frame is a trim
+  else if (!ts || a <= ts[0]) S.edits.start = b; // and from the first frame too
+  else S.edits.cuts.push([a, b]);
+  S.edits.cuts.sort((x, y) => x[0] - y[0]);
+  saveEdits();
+}
+
+function editSplit() {
+  if (!S.edits || !canEdit()) return;
+  const f = cursorFrame();
+  if (f.first || S.edits.splits.some((t) => Math.abs(t - f.t) < 1e-9)) return;
+  S.edits.splits.push(f.t);
+  S.edits.splits.sort((x, y) => x - y);
+  saveEdits();
+}
+
+function revertEdits() {
+  if (!S.edits || !canEdit()) return;
+  S.cutFrom = null;
+  Object.assign(S.edits, { start: null, end: null, cuts: [], splits: [] });
+  saveEdits();
+}
+
+// Subtask steps are labels.json segments: boundaries split the episode into named steps.
+function stepSegments() {
+  return (S.ep && S.ep.labels && Array.isArray(S.ep.labels.segments)) ? S.ep.labels.segments : [];
+}
+
+function renderSteps() {
+  const ul = $("step-list");
+  ul.replaceChildren();
+  const ok = canEdit();
+  stepSegments().forEach((sg, k) => {
+    const li = el("li");
+    const tb = el("button", "t", fmtTime(sg.t_start - S.t0));
+    tb.title = `${fmtTime(sg.t_start - S.t0)} to ${fmtTime(sg.t_end - S.t0)}. Click to jump.`;
+    tb.addEventListener("click", () => { setPlaying(false); seek(sg.t_start); });
+    const input = el("input");
+    input.value = sg.label || "";
+    input.placeholder = `step ${k + 1}`;
+    input.disabled = !ok;
+    input.addEventListener("input", () => { sg.label = input.value; saveSteps(600); });
+    const x = el("button", "x", "×");
+    x.title = k === 0 ? "Remove this boundary (merge with the next step)" : "Remove this boundary (merge with the previous step)";
+    x.disabled = !ok;
+    x.addEventListener("click", () => removeStep(k));
+    li.append(tb, input, x);
+    ul.append(li);
+  });
+  if (!stepSegments().length) ul.append(el("li", "muted small", "No steps. Press p at the start of each subtask."));
+}
+
+function addStepBoundary() {
+  if (!S.ep || !canEdit()) return;
+  if (!S.ep.labels) S.ep.labels = { segments: [] };
+  if (!Array.isArray(S.ep.labels.segments)) S.ep.labels.segments = [];
+  const segs = S.ep.labels.segments;
+  const t = cursorFrame().t;
+  if (!segs.length) {
+    if (t <= S.t0 + 1e-9) segs.push({ t_start: S.t0, t_end: S.t1, label: "" });
+    else segs.push({ t_start: S.t0, t_end: t, label: "" }, { t_start: t, t_end: S.t1, label: "" });
+  } else {
+    if (segs.some((s) => Math.abs(s.t_start - t) < 1e-9)) return;
+    const k = segs.findIndex((s) => t > s.t_start && t < s.t_end);
+    if (k >= 0) {
+      segs.splice(k + 1, 0, { t_start: t, t_end: segs[k].t_end, label: "" });
+      segs[k].t_end = t;
+    } else if (t >= segs[segs.length - 1].t_end) {
+      segs.push({ t_start: t, t_end: S.t1, label: "" });
+    } else if (t < segs[0].t_start) {
+      segs.unshift({ t_start: t, t_end: segs[0].t_start, label: "" });
+    } else return;
+  }
+  afterStepsChange();
+  const inputs = $("step-list").querySelectorAll("input");
+  const k = segs.findIndex((s) => Math.abs(s.t_start - t) < 1e-9);
+  if (inputs[k]) inputs[k].focus();
+}
+
+function removeStep(k) {
+  const segs = stepSegments();
+  if (!segs[k]) return;
+  if (segs.length === 1) segs.splice(0, 1);
+  else if (k === 0) { segs[1].t_start = segs[0].t_start; segs.splice(0, 1); }
+  else { segs[k - 1].t_end = segs[k].t_end; segs.splice(k, 1); }
+  afterStepsChange();
+}
+
+function afterStepsChange() {
+  renderSteps();
+  renderLabels();
+  drawCursor();
+  saveSteps();
+}
+
+function saveSteps(delay = 0) {
+  if (!S.ep || !canEdit()) return;
+  clearTimeout(S.stepTimer);
+  const pos = S.pos;
+  const payload = JSON.stringify({ segments: stepSegments().map((s) => ({ t_start: s.t_start, t_end: s.t_end, label: s.label || "" })) });
+  const run = () => {
+    S.stepTimer = null;
+    $("edit-state").textContent = "Saving steps...";
+    S.saving = S.saving.then(async () => {
+      try {
+        const saved = await api(`${epURL(pos)}/steps`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: payload,
+        });
+        if (S.pos === pos) $("edit-state").textContent = `Steps saved ${new Date().toLocaleTimeString()}`;
+        if (S.episodes[pos]) {
+          S.episodes[pos].labels = { ...(S.episodes[pos].labels || {}), steps: (saved.segments || []).map((x) => x.label) };
+        }
+        if (!S.ds.has_labels) { S.ds.has_labels = true; if (S.pos === pos) renderLabels(); }
+      } catch (err) {
+        if (S.pos === pos) {
+          $("edit-state").textContent = `Steps not saved: ${err.message}`;
+          $("edit-state").classList.add("error");
+        }
+      }
+    });
+  };
+  if (delay) S.stepTimer = setTimeout(run, delay);
+  else run();
 }
 
 // -- model labels panel ----------------------------------------------------------------------
@@ -1347,6 +1654,12 @@ function bindUI() {
   });
   $("notes").addEventListener("input", (e) => { if (S.ann) { S.ann.notes = e.target.value; save(700); } });
   $("help-btn").addEventListener("click", () => $("help").showModal());
+  $("edit-start").addEventListener("click", editStart);
+  $("edit-end").addEventListener("click", editEnd);
+  $("edit-cut").addEventListener("click", editCut);
+  $("edit-split").addEventListener("click", editSplit);
+  $("edit-revert").addEventListener("click", revertEdits);
+  $("step-add").addEventListener("click", addStepBoundary);
   bindTimeline();
   window.addEventListener("resize", () => { for (const p of S.plots) drawPlot(p); drawCursor(); });
   window.addEventListener("beforeunload", () => { if (S.saveTimer) flushSave(); });
@@ -1366,6 +1679,12 @@ function bindUI() {
     else if (k === "b") setRating("bad");
     else if (k === "u") { if (S.ann) { S.ann.rating = null; renderAnnotation(); save(); } }
     else if (k === "m") addMark();
+    else if (k === "[") editStart();
+    else if (k === "]") editEnd();
+    else if (k === "x") editCut();
+    else if (k === "s") editSplit();
+    else if (k === "p") addStepBoundary();
+    else if (k === "Escape" && S.cutFrom != null) { S.cutFrom = null; renderEdits(); drawCursor(); }
     else if (k === "t") $("tag-input").focus();
     else if (k === "n") $("notes").focus();
     else if (k === "/") $("search").focus();

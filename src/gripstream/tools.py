@@ -3,8 +3,13 @@
 Every tool copies the compressed segments of the chosen episodes byte for byte into new
 shards and rewrites only the offsets in the footers, so camera streams are never decoded or
 re-encoded and samples read back bit-identical to the source. Norm stats are recomputed from
-the low-dim streams (zstd only, cheap). `annotations.json` and `quality.json` are carried over
-and re-keyed to the new episode positions.
+the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json` and `edits.json`
+are carried over and re-keyed to the new episode positions.
+
+`apply_edits` is the one tool that changes episodes: it writes the edited view of a dataset
+(`gripstream.edits`). Chunks that lie wholly inside a kept range are still copied byte for
+byte; only the chunks a cut passes through are decoded and encoded again, for the frames
+that are kept.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
 from gripstream.schema import StreamKind
@@ -171,6 +177,7 @@ class Source:
     dataset: GsxDataset
     positions: list[int]
     rename: dict[str, str] | None = None
+    pieces: list[Piece] | None = None  # apply_edits: the piece of each position to write
 
     @property
     def name(self) -> str:
@@ -251,6 +258,7 @@ def write_episodes(
     overwrite: bool = False,
     operation: dict[str, Any] | None = None,
     progress: Callable[[int], None] | None = None,
+    carry_edits: bool = True,
 ) -> dict[str, Any]:
     """Copy the chosen episodes of `sources` into a new dataset at `out_dir`.
 
@@ -273,6 +281,11 @@ def write_episodes(
 
     spec = _check_compatible(sources, streams, common_streams)
     refs = [(si, p) for si, s in enumerate(sources) for p in s.positions]
+    cuts: list[Piece | None] = [
+        s.pieces[j] if s.pieces is not None else None
+        for s in sources
+        for j in range(len(s.positions))
+    ]
     if renumber is None:
         seen = [int(sources[si].dataset.manifest["episodes"][p]["index"]) for si, p in refs]
         renumber = len(set(seen)) != len(seen)
@@ -309,7 +322,15 @@ def write_episodes(
         metas: dict[str, Any] = {}
         hashes: dict[str, str] = {}
         rhashes: dict[str, str] = {}
+        piece = cuts[k]
         for out_name in spec:
+            if piece is not None and piece.ranges is not None:
+                src_name = inverse[si][out_name]
+                metas[out_name], hashes[out_name], got = _cut_stream(
+                    ds, pos, src_name, out_name, footer["streams"][src_name], piece, spec, shard
+                )
+                rhashes.update(got)
+                continue
             m = dict(footer["streams"][inverse[si][out_name]])
             hasher = StreamHasher()
             ts_off, ts_len = m["timestamps"]
@@ -343,11 +364,25 @@ def write_episodes(
             metas[out_name] = m
             hashes[out_name] = hasher.hexdigest()
         for out_name in stat_streams:
-            arr = ds.read(pos, inverse[si][out_name])
+            src_name = inverse[si][out_name]
+            if piece is not None and piece.ranges is not None:
+                arr = ds.read(pos, src_name, *piece.ranges[src_name])
+            else:
+                arr = ds.read(pos, src_name)
             if arr.size:
                 stats.add_array(out_name, arr)
-        index = k if renumber else int(info["index"])
+        if piece is not None:
+            index = piece.index
+        else:
+            index = k if renumber else int(info["index"])
         length = max((int(m["length"]) for m in metas.values()), default=0)
+        duration = info.get("duration_s")
+        if piece is not None and piece.ranges is not None:
+            ends = [
+                float(ds.timestamps(pos, inverse[si][n])[piece.ranges[inverse[si][n]][1] - 1])
+                for n in spec
+            ]
+            duration = max(ends) if ends else 0.0
         shard_eps.append(
             {"index": index, "task": info.get("task"), "length": length, "streams": metas}
         )
@@ -356,7 +391,7 @@ def write_episodes(
             "shard": len(shards),
             "local": len(shard_eps) - 1,
             "length": length,
-            "duration_s": info.get("duration_s"),
+            "duration_s": duration,
             "task": info.get("task"),
             "origin": {
                 "dataset": src.name,
@@ -364,6 +399,8 @@ def write_episodes(
                 "index": int(info["index"]),
             },
         }
+        if piece is not None and piece.ranges is not None:
+            entry["origin"]["edit"] = piece.to_json()
         entry["hash"] = episode_hash(hashes)
         entry["stream_hashes"] = hashes
         if rhashes:
@@ -416,10 +453,134 @@ def write_episodes(
             manifest["lineage"] = [op]
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     (out / "norm_stats.json").write_text(json.dumps(stats.compute(), indent=1))
-    _carry_annotations(sources, refs, episodes, out, manifest["name"])
-    _carry_quality(sources, refs, episodes, out, manifest["name"])
-    _carry_embeddings(sources, refs, manifest, out)
+    _carry_annotations(sources, refs, episodes, out, manifest["name"], cuts)
+    if not any(c is not None and c.ranges is not None for c in cuts):
+        _carry_quality(sources, refs, episodes, out, manifest["name"])  # flags would be stale
+    _carry_embeddings(sources, refs, manifest, out, cuts)
+    if carry_edits:
+        remap_edits(
+            (
+                (sources[si].dataset.root, pos, int(e["index"]))
+                for (si, pos), e in zip(refs, episodes, strict=True)
+            ),
+            out,
+            manifest["name"],
+        )
     return manifest
+
+
+def _encode_like(frames: Any, meta: dict[str, Any], pack: dict[str, Any], fps: float) -> bytes:
+    """Encode decoded samples the way a stream (or rendition) with footer `meta` stores them.
+
+    Depth is stored losslessly (value tables or 16-bit) where it fits, else with the
+    dataset's own quantisation step; camera frames go through the same video codec again.
+    """
+    import numpy as np
+
+    from gripstream.format.codecs import encode_array
+
+    if meta.get("codec") == "zstd-shuffle" or meta.get("container") != "packets":
+        return encode_array(np.ascontiguousarray(frames), int(pack.get("zstd_level", 9)))
+    if StreamKind(meta["kind"]) is StreamKind.DEPTH:
+        from gripstream.depth import fits_uint16
+        from gripstream.format.writer import _depth_chunk, _DepthPlan
+        from gripstream.renditions import depth_plan
+
+        if np.dtype(frames.dtype).kind in "iu":
+            plan = _DepthPlan("int" if fits_uint16(frames) else "table")
+            return _depth_chunk(frames, plan, fps)[0]
+        try:
+            return _depth_chunk(frames, _DepthPlan("table"), fps)[0]
+        except ValueError:
+            return _depth_chunk(frames, depth_plan(meta, pack), fps)[0]
+    from gripstream.video import encode_packets
+
+    t, h, w, _ = frames.shape
+    codec = str(meta.get("codec") or pack.get("codec") or "h264")
+    if codec != "ffv1" and (h % 2 or w % 2):
+        frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
+    crf = int(pack.get("crf", 23))
+    return encode_packets(np.ascontiguousarray(frames), fps, codec, crf, t, 1)
+
+
+def _cut_chunks(
+    ds: GsxDataset,
+    pos: int,
+    read_name: str,
+    meta: dict[str, Any],
+    chunks: list[list[int]],
+    lo: int,
+    hi: int,
+    fps: float,
+    shard: ShardFileWriter,
+    hasher: StreamHasher,
+) -> list[list[int]]:
+    """Chunks of samples [lo, hi): whole chunks copied, the ones a cut passes through
+    decoded and encoded again."""
+    src_shard = int(ds.manifest["episodes"][pos]["shard"])
+    pack = ds.manifest.get("pack", {})
+    out = []
+    for off, ln, start, count in chunks:
+        a, b = max(lo, start), min(hi, start + count)
+        if b <= a:
+            continue
+        if a == start and b == start + count:
+            data = ds._pread(src_shard, off, ln)
+        else:
+            data = _encode_like(ds.read(pos, read_name, a, b), meta, pack, fps)
+        hasher.update(data)
+        new_off, new_len = shard.append(data)
+        out.append([new_off, new_len, a - lo, b - a])
+    return out
+
+
+def _cut_stream(
+    ds: GsxDataset,
+    pos: int,
+    src_name: str,
+    out_name: str,
+    src_meta: dict[str, Any],
+    piece: Piece,
+    spec: dict[str, dict[str, Any]],
+    shard: ShardFileWriter,
+) -> tuple[dict[str, Any], str, dict[str, str]]:
+    """Footer meta, stream hash and rendition hashes of samples [lo, hi) of one stream."""
+    import numpy as np
+
+    from gripstream.format.codecs import encode_array
+
+    assert piece.ranges is not None
+    lo, hi = piece.ranges[src_name]
+    m = dict(src_meta)
+    fps = float(ds.manifest["streams"][src_name].get("rate_hz") or 0.0) or 30.0
+    pack = ds.manifest.get("pack", {})
+    hasher = StreamHasher()
+    ts = ds.timestamps(pos, src_name)[lo:hi].astype(np.float64)
+    data = encode_array(ts, int(pack.get("zstd_level", 9)))
+    hasher.update(data)
+    m["timestamps"] = list(shard.append(data))
+    m["length"] = hi - lo
+    if "chunks" in m:
+        m["chunks"] = _cut_chunks(
+            ds, pos, src_name, m, src_meta["chunks"], lo, hi, fps, shard, hasher
+        )
+    keep_r = spec[out_name].get("renditions") or {}
+    copied: dict[str, Any] = {}
+    rhashes: dict[str, str] = {}
+    for key, r in (src_meta.get("renditions") or {}).items():
+        if key not in keep_r:
+            continue
+        rh = StreamHasher()
+        rmeta = {**r, "kind": m["kind"]}
+        rchunks = _cut_chunks(
+            ds, pos, f"{src_name}@{key}", rmeta, r["chunks"], lo, hi, fps, shard, rh
+        )
+        copied[key] = {**r, "chunks": rchunks}
+        rhashes[f"{out_name}@{key}"] = rh.hexdigest()
+    m.pop("renditions", None)
+    if copied:
+        m["renditions"] = copied
+    return m, hasher.hexdigest(), rhashes
 
 
 def _carry_annotations(
@@ -428,6 +589,7 @@ def _carry_annotations(
     episodes: list[dict[str, Any]],
     out: Path,
     name: str,
+    cuts: Sequence[Piece | None] = (),
 ) -> None:
     from gripstream.annotations import Annotations
 
@@ -438,13 +600,21 @@ def _carry_annotations(
     for new_pos, (si, pos) in enumerate(refs):
         ann = loaded[si].episodes.get(pos)
         if ann is not None:
-            dst.episodes[new_pos] = replace(ann, index=episodes[new_pos]["index"])
+            ann = replace(ann, index=episodes[new_pos]["index"])
+            piece = cuts[new_pos] if cuts else None
+            if piece is not None and piece.ranges is not None:  # marks inside the piece only
+                ann.marks = [m for m in ann.marks if piece.t_start <= m.t < piece.t_end]
+            dst.episodes[new_pos] = ann
     if dst.episodes:
         dst.save()
 
 
 def _carry_embeddings(
-    sources: Sequence[Source], refs: list[tuple[int, int]], manifest: dict[str, Any], out: Path
+    sources: Sequence[Source],
+    refs: list[tuple[int, int]],
+    manifest: dict[str, Any],
+    out: Path,
+    cuts: Sequence[Piece | None] = (),
 ) -> None:
     """Copy frame embeddings of the kept episodes (they are expensive to recompute)."""
     import numpy as np
@@ -467,6 +637,9 @@ def _carry_embeddings(
         if pos not in idx.hashes:
             continue
         rows = np.flatnonzero(idx.episode == pos)
+        piece = cuts[new_pos] if cuts else None
+        if piece is not None and piece.ranges is not None:  # frames inside the piece only
+            rows = rows[(idx.t[rows] >= piece.t_start) & (idx.t[rows] < piece.t_end)]
         cams = [_renamed(sources[si], idx.cameras[int(c)]) for c in idx.camera[rows]]
         keep = [k for k, c in enumerate(cams) if c in manifest["streams"]]
         if not keep:
@@ -719,3 +892,67 @@ def merge(
         operation={"op": "merge", "rename": renames},
         progress=progress,
     )
+
+
+def apply_edits(
+    src: str | Path,
+    out_dir: str | Path,
+    *,
+    name: str | None = None,
+    shard_bytes: int = DEFAULT_SHARD_BYTES,
+    overwrite: bool = False,
+    progress: Callable[[int], None] | None = None,
+) -> dict[str, Any]:
+    """Write the edited view of `src` (its `edits.json`, see `gripstream.edits`) to `out_dir`.
+
+    Each kept piece becomes an episode. The copy reads back like the loaders read the edited
+    source, sample for sample: low-dim streams and depth bit-exact, camera frames bit-exact
+    except in the chunks a cut passes through, which are encoded again (within the codec's
+    PSNR floor; FFV1 stays exact). `labels.json` steps and review marks are cut to each
+    piece; `quality.json` is left out because its flags may no longer apply.
+    """
+    from gripstream.labels.sidecar import Labels
+
+    ds = GsxDataset(src, cache_bytes=128 * 1024 * 1024)
+    if ds.remote:
+        raise ValueError("apply-edits needs a local dataset")
+    plan = EditPlan(ds)
+    op = {
+        "op": "apply-edits",
+        "source": str(src),
+        "edits": {str(p): e.to_json() for p, e in sorted(plan.edits.episodes.items())},
+        "pieces": len(plan.pieces),
+        "dropped": plan.dropped,
+    }
+    manifest = write_episodes(
+        [Source(ds, [p.pos for p in plan.pieces], pieces=plan.pieces)],
+        out_dir,
+        name=name,
+        renumber=plan.renumbered,
+        shard_bytes=shard_bytes,
+        overwrite=overwrite,
+        operation=op,
+        progress=progress,
+        carry_edits=False,
+    )
+    labels = Labels.load(ds.root)
+    if labels.episodes:
+        dst = Labels(out_dir, manifest["name"])
+        dst.model, dst.config = labels.model, labels.config
+        for new_pos, piece in enumerate(plan.pieces):
+            lab = labels.episodes.get(piece.pos)
+            if lab is None:
+                continue
+            lab = replace(lab, index=piece.index, segments=list(lab.segments))
+            if piece.ranges is not None:
+                lab.segments = [
+                    replace(
+                        s, t_start=max(s.t_start, piece.t_start), t_end=min(s.t_end, piece.t_end)
+                    )
+                    for s in lab.segments
+                    if s.t_end > piece.t_start and s.t_start < piece.t_end
+                ]
+            dst.episodes[new_pos] = lab
+        if dst.episodes:
+            dst.save()
+    return manifest

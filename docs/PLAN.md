@@ -23,7 +23,8 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: see the v0.2 roadmap (M9 to M18) and the v0.3 roadmap (M19 to M28) below.
+Later: see the v0.2 roadmap (M9 to M18), the v0.3 roadmap (M19 to M28) and the v0.4 roadmap
+(M29 to M38) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -249,6 +250,100 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     identical; Deep chose to run the GPU part later with `benchmarks/gpu_check.py`, which
     checks both bars on real GPUs)
 
+## Roadmap v0.4 (M29 to M38)
+
+Agreed 2026-12-15. One PR per milestone; each branch merges `main` before its PR opens. Work
+runs in four parallel tracks: M29, M35 and M38 (release, storage and catalog); M30, M31 and M32
+(on the robot: ARM64 and NVIDIA Jetson); M33, M34 and M36 (training and deployment inputs);
+M37 (dashboard editing). Deep has a Jetson Xavier NX dev kit; build machines cannot reach it,
+so each Jetson milestone ships a check script that Deep runs on the board, and its "Done when"
+is met by that script's output. Each format change bumps `FORMAT_VERSION` and is recorded in
+`FORMAT.md`.
+
+30. **M29 Release 0.3.0.** Version 0.3.0, the "Unreleased" changelog section dated, release
+    notes covering format v1 to v3 compatibility, and an upgrade note for 0.2 users. Cloud
+    sessions cannot push tags, so Deep pushes `v0.2.0` (main at 7e0c7de) and `v0.3.0`. Done
+    when: the `v0.3.0` tag runs `release.yml` green and the built wheel installs in a clean
+    environment, imports without optional extras and packs, loads and exports a synthetic
+    dataset.
+31. **M30 ARM64 and Jetson support.** gripstream installs and passes its tests on aarch64: a
+    CI job on an ARM64 runner (QEMU emulation if hosted ARM runners are not available to the
+    private repo), a JetPack 5 install guide (Ubuntu 20.04 ships Python 3.8, so gripstream runs
+    on a uv-managed Python 3.10 with the system CUDA libraries left alone; JetPack 6 on Orin
+    uses its own Python 3.10), a `--memory-budget` default tuned for 8 GB shared memory, and
+    `benchmarks/jetson_check.py`, which reports the board, JetPack, Python, extras that import,
+    and pack and load throughput. Done when: the CPU test suite passes on aarch64 in CI, and
+    `jetson_check.py` on Deep's Xavier NX packs and loads a real dataset (`lerobot/pusht` and
+    two ALOHA coffee episodes) with fingerprints equal to an x86 pack of the same input.
+32. **M31 Hardware video on Jetson.** Use the Jetson's own video engines (NVENC for encode,
+    NVDEC through `nvv4l2dec`, reached via NVIDIA's L4T FFmpeg or GStreamer, not the desktop
+    CUDA path of M28) in `pack` and `record`, picked by `--encoder auto|jetson|cpu`, with
+    automatic fallback to the CPU encoder. Shards stay standard H.264 (or H.265 where chosen),
+    so any machine decodes them. Done when: on the Xavier NX, recording 3 cameras at 640x480
+    30 fps through the hardware encoder keeps up in real time with at most 30% CPU use, its
+    chunks decode on x86 within the PSNR floor, and CPU use is at least 2x lower than the x264
+    path for the same input.
+33. **M32 Recording service on the robot.** `gripstream record --service` runs from systemd at
+    boot: episodes start and stop from a ROS topic or service, a GPIO or USB button, or the
+    Python API; a disk budget with a ring buffer for unsaved takes; a status topic and a small
+    status page; and a background uploader that pushes closed episodes to a lab server, the Hub
+    (M22) or object storage (M35) when the network is up, resuming after drops. Done when: on
+    the Xavier NX, an 8 hour soak with a ROS 2 bag replayed in a loop records every episode
+    with no dropped messages, a power cut mid-episode loses only the open episode, and every
+    closed episode arrives upstream with matching hashes after the network is cut and
+    restored.
+34. **M33 Deploy-time preprocessing.** `gripstream.deploy.Preprocessor` built from a packed
+    dataset (or saved alongside a checkpoint) applies exactly the training transforms to live
+    observations: normalisation stats, renditions and resizing, observation history,
+    language, and action un-normalisation and chunk handling. It is NumPy only, so it runs on
+    a Jetson without PyTorch, with optional torch and TensorRT-friendly array output. Done
+    when: feeding recorded episodes frame by frame through the preprocessor gives inputs
+    identical to the training loader's samples (bit-exact low-dim, cameras within the PSNR
+    floor), and a policy trained by `examples/` runs closed-loop on the LeRobot PushT sim at
+    the same success rate as with LeRobot's own preprocessing, and on the Xavier NX the
+    preprocessor adds at most 5 ms per step at 3 cameras.
+35. **M34 Real GPU check.** Run `benchmarks/gpu_check.py` from M28 on a rented 2-GPU NVIDIA
+    machine (Deep's call when and where) and fix what it finds; add GPU loader numbers to
+    `benchmarks.md`. Done when: `gpu_check.json` reports a 2-GPU DDP epoch that sees every
+    sample exactly once and NVDEC decode within the PSNR floor at higher throughput than CPU
+    workers.
+36. **M35 Push to object storage.** `gripstream push` and `pull` take `s3://`, `gs://`,
+    `az://` and MinIO URLs as well as the Hub, uploading only changed files (compared by
+    content hash), with multipart resume and an optional `--delete` for files no longer in the
+    manifest. Done when: a dataset pushed to a local MinIO server pulls back with the same
+    fingerprint, a second push uploads nothing, an interrupted push resumes without re-sending
+    finished files, and streaming it over `s3://` yields samples identical to the local copy.
+    (done: `benchmarks/m35_object_store.py` on a local MinIO server, pusht and 10 ALOHA sim
+    episodes in FFV1: byte-identical pulls with equal fingerprints, zero write requests on
+    the second push, a push killed with SIGKILL resumed 40 MiB of multipart parts and sent no
+    finished file again, 300 streamed samples identical. GCS and Azure tested on emulators;
+    GCS in-file resume only against documented replies)
+37. **M36 Common action spaces across robots.** Named action and state layouts (joint
+    position, end-effector pose with a chosen rotation format, gripper, base velocity), a
+    per-dataset mapping that converts each robot's columns to a shared layout with padding
+    masks, rotation conversions and absolute/relative/delta actions, and `MixtureDataset`
+    support so mixed robots train in one batch with correct per-robot normalisation. Done
+    when: ALOHA, SO-101, robomimic and a Franka RLDS dataset mix into one shared end-effector
+    layout whose converted values match each source's own forward kinematics or recorded
+    end-effector pose within 1e-5, and a round trip through the mapping restores the original
+    columns bit-exact.
+38. **M37 Trim and split episodes in the dashboard.** In `gripstream review`, cut the start and
+    end of an episode, drop a bad section, split an episode in two and mark subtask boundaries
+    (written as `labels.json` steps). Edits are stored as a sidecar of time ranges and applied
+    by the loaders and dataset tools without re-encoding (`gripstream apply-edits` makes a
+    clean copy). Done when: edits made in a real browser on a real dataset are honoured by the
+    loader (no sample from a cut range, split halves are separate episodes), `apply-edits`
+    output matches the loader's view sample for sample, and reverting every edit gives back the
+    original fingerprint.
+39. **M38 Dataset catalog.** `gripstream catalog` indexes many packed datasets (local folders,
+    object storage, the Hub) into one SQLite file: episodes, robots, tasks, cameras, stats,
+    quality and scores, labels, embeddings and lineage (M10). A catalog page in the dashboard
+    searches across datasets (text, filters, visual search from M25), shows the lineage graph,
+    and builds a mixture or subset from a search result. Done when: on at least five real
+    datasets a text or filter query returns the same episodes as searching each dataset on its
+    own, incremental re-indexing after a dataset changes touches only that dataset, and a
+    mixture built from a search result loads in training.
+
 ## Risks
 
 - Video decode speed can make the loader slower than raw HDF5: short-GOP profile and decoded cache.
@@ -258,3 +353,6 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
 - Licensing undecided (Apache-2.0 or closed); codec terms differ (H.264 patents, AV1 royalty-free).
 - Depth from different sensors comes in different units and invalid-value conventions: keep
   the source unit in the manifest and convert to metres only in the loader.
+- Jetson Xavier NX is capped at JetPack 5 (Python 3.8, CUDA 11.4) and NVIDIA ships no
+  Python 3.10 PyTorch for it: keep on-robot code NumPy only and test the board through
+  check scripts Deep runs.
