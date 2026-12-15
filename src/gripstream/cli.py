@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -760,28 +761,125 @@ def review(
         None, help="Keep browser-ready MP4s here between runs (default: a temp folder)."
     ),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Log every request."),
+    team: Path | None = typer.Option(
+        None,
+        help="Team mode: logins, one review per reviewer, queues and agreement. The folder "
+        "holds accounts (add them with `gripstream review-users`).",
+    ),
+    blind: bool = typer.Option(
+        True,
+        "--blind/--no-blind",
+        help="Team mode: hide other reviewers' ratings of an episode until you rate it.",
+    ),
+    min_votes: int = typer.Option(
+        1, min=1, help="Team mode: ratings an episode needs before the majority counts."
+    ),
+    secure_cookie: bool = typer.Option(
+        False, help="Team mode: mark the login cookie Secure (when served over HTTPS)."
+    ),
 ) -> None:
-    """Open the local review dashboard: play cameras, plot streams, rate and tag episodes.
+    """Open the review dashboard: play cameras, plot streams, rate and tag episodes.
 
-    Annotations are saved to annotations.json inside each dataset folder.
+    Annotations are saved to annotations.json inside each dataset folder. With --team, every
+    reviewer logs in and keeps their own reviews (reviews.json); annotations.json gets the
+    consensus.
     """
     from gripstream.review import serve
+    from gripstream.review.server import TeamConfig
 
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if host not in ("127.0.0.1", "localhost", "::1") and team is None:
         console.print(
             f"[yellow]warning[/yellow]: binding to {host} lets other machines on the network "
-            "open the dashboard and edit annotations; there is no login."
+            "open the dashboard and edit annotations; there is no login (see --team)."
         )
+    if team is not None and host not in ("127.0.0.1", "localhost", "::1") and not secure_cookie:
+        console.print(
+            "[yellow]note[/yellow]: passwords travel in plain HTTP; put the server behind an "
+            "HTTPS proxy and pass --secure-cookie when other machines connect."
+        )
+    team_cfg = (
+        None if team is None else TeamConfig(team, blind, min_votes, secure_cookie=secure_cookie)
+    )
 
     def ready(url: str, app_: Any) -> None:
         for d in app_.datasets.values():
             console.print(f"  {d.id}: {d.root} ({d.manifest['num_episodes']} episodes)")
+        if team_cfg is not None:
+            console.print(f"  team mode: {len(app_.users.users)} accounts in {team}")
         console.print(f"[green]gripstream review[/green] running at {url}  (Ctrl+C to stop)")
 
     try:
-        serve(paths, host, port, open_browser, cache_dir, quiet=not verbose, on_ready=ready)
-    except FileNotFoundError as e:
+        serve(
+            paths,
+            host,
+            port,
+            open_browser,
+            cache_dir,
+            quiet=not verbose,
+            on_ready=ready,
+            team=team_cfg,
+        )
+    except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]error[/red]: {e}")
+        raise typer.Exit(code=1) from e
+
+
+@app.command("review-users")
+def review_users(
+    action: str = typer.Argument(..., help="list, add, passwd, role, disable, enable or remove."),
+    state: Path = typer.Argument(..., help="The team folder passed to `review --team`."),
+    name: str | None = typer.Argument(None, help="User name (not for list)."),
+    admin: bool = typer.Option(False, "--admin", help="add/role: make the user an admin."),
+    display: str = typer.Option("", help="add: name shown in the dashboard."),
+    password_stdin: bool = typer.Option(
+        False, help="add/passwd: read the password from stdin instead of prompting."
+    ),
+) -> None:
+    """Manage team-mode accounts: list, add, passwd, role, disable, enable, remove.
+
+    Passwords are stored as scrypt hashes in STATE/users.json (mode 0600). Changing a password
+    or disabling a user ends their open sessions.
+    """
+    from gripstream.review.team import UserStore
+
+    users = UserStore(state)
+    if action == "list":
+        table = Table("name", "display", "role", "status", "created")
+        for u in sorted(users.users.values(), key=lambda u: u.name):
+            status = "disabled" if u.disabled else "active"
+            table.add_row(u.name, u.display or u.name, u.role, status, u.created)
+        console.print(table)
+        return
+    if action not in ("add", "passwd", "role", "disable", "enable", "remove"):
+        console.print(f"[red]error[/red]: unknown action {action!r}")
+        raise typer.Exit(code=2)
+    if not name:
+        console.print(f"[red]error[/red]: {action} needs a user name")
+        raise typer.Exit(code=2)
+
+    def ask_password() -> str:
+        if password_stdin:
+            return sys.stdin.readline().rstrip("\n")
+        return str(typer.prompt("password", hide_input=True, confirmation_prompt=True))
+
+    try:
+        if action == "add":
+            u = users.add(name, ask_password(), "admin" if admin else "reviewer", display)
+            console.print(f"added {u.role} {u.name}")
+        elif action == "passwd":
+            users.update(name, password=ask_password())
+            console.print(f"changed the password of {name}")
+        elif action == "role":
+            u = users.update(name, role="admin" if admin else "reviewer")
+            console.print(f"{u.name} is now {u.role}")
+        elif action in ("disable", "enable"):
+            users.update(name, disabled=action == "disable")
+            console.print(f"{action}d {name}")
+        else:
+            users.remove(name)
+            console.print(f"removed {name} (their reviews stay in reviews.json)")
+    except (KeyError, ValueError) as e:
+        console.print(f"[red]error[/red]: {str(e).strip(chr(39))}")
         raise typer.Exit(code=1) from e
 
 

@@ -16,6 +16,8 @@ dataset/
   embeddings.npz     optional: frame embeddings for visual search (gripstream embed)
   duplicates.json    optional: exact and near-duplicate episodes (gripstream dedupe)
   scores.json        optional: learned quality score per episode (gripstream score)
+  reviews.json       optional: every reviewer's own review (gripstream review --team)
+  queues.json        optional: review queues (gripstream review --team)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -297,6 +299,27 @@ episode's features `x` (missing features count as `center`); `top` lists the thr
 terms of that sum. `model` is everything needed to score another dataset
 (`gripstream score --model`); there `training` holds `auc_on_this_dataset` and
 `missing_features` instead of the cross-validation fields.
+
+`reviews.json` and `queues.json` are written by `gripstream review --team` (read with
+`gripstream.review.Reviews` and `gripstream.review.Queues`). Each reviewer's review has the
+shape of an `annotations.json` entry; `final` is an admin's override:
+
+```
+{"format": "gsx-reviews", "version": 1, "dataset": str,
+ "episodes": {"<position>": {"index": int,
+                             "reviews": {"<user>": {annotation entry, as above}},
+                             "final": {"rating": "good" | "bad" | null, "by": user,
+                                       "time": ISO-8601 UTC, "note": str} | null}}}
+
+{"format": "gsx-queues", "version": 1,
+ "queues": {"<id>": {"id": str, "name": str, "episodes": [position],
+                     "reviews_per_episode": int, "assignees": [user] | null,
+                     "created": ISO-8601 UTC, "created_by": user, "closed": bool}}}
+```
+
+In team mode `annotations.json` holds the consensus (final rating, else the majority once an
+episode has enough ratings; tags merged, notes joined with author names), so every reader of
+`annotations.json` sees the team's verdict.
 
 ### quality.json (report version 1)
 

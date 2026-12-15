@@ -509,6 +509,23 @@ the rule-based score sits at chance (0.46 / 0.50 / 0.52); rating the most uncert
 first beats random picks at 40 ratings on all three. Details in
 [docs/guide/scoring.md](docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
 
+## Team review
+
+```bash
+gripstream review-users add team/ lead --admin
+gripstream review-users add team/ ann
+gripstream review data/ --team team/ --host 0.0.0.0 --min-votes 2
+```
+
+`--team` turns the dashboard into a review server: logins (scrypt hashes, signed HttpOnly
+cookies), one review per reviewer in `reviews.json`, blind mode (others' ratings stay hidden
+until you rate), the consensus (admin final rating, else the majority) in `annotations.json`
+for every existing tool, review queues that hand each reviewer the next episode that still
+needs ratings, and an agreement report (Krippendorff's alpha, Cohen's kappa per pair, each
+reviewer's agreement with the others, disputed episodes). Three reviewers working one queue
+at the same time in a real browser kept all 24 of their ratings, and the report matched a
+hand count. See [docs/guide/team-review.md](docs/guide/team-review.md).
+
 ## Benchmarks vs LeRobot
 
 Reproduce with one script (it downloads, packs, checks quality and parity, and times both
