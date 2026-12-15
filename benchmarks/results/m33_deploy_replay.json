@@ -1,0 +1,51 @@
+{
+ "pusht": {
+  "source": "/home/user/data/pusht",
+  "episodes": [
+   0,
+   51,
+   102,
+   153,
+   205
+  ],
+  "steps": 494,
+  "loader_settings": {
+   "normalize": {
+    "observation.state": "min_max",
+    "action": "min_max"
+   }
+  },
+  "lowdim_values_compared": 3952,
+  "lowdim_bit_exact": 3952,
+  "camera_inputs_compared": 494,
+  "camera_psnr_db_min": 36.53,
+  "camera_psnr_db_mean": 39.19,
+  "prepare_ms_per_step": 0.117,
+  "describe": "observation.image: camera, 96x96x3, history 2\nobservation.state: state, 2, min_max, history 2\nnext.reward: other, \nnext.done: other, \nnext.success: other, \naction: chunk 16 from 1, run 8 (queue), min_max"
+ },
+ "so101": {
+  "source": "/home/user/data/svla_so101_pickplace",
+  "episodes": [
+   0,
+   12,
+   24,
+   36,
+   49
+  ],
+  "steps": 1261,
+  "loader_settings": {
+   "image_size": "224x224",
+   "normalize": {
+    "observation.state": "mean_std",
+    "action": "mean_std"
+   }
+  },
+  "lowdim_values_compared": 7566,
+  "lowdim_bit_exact": 7566,
+  "camera_inputs_compared": 2522,
+  "camera_psnr_db_min": 41.75,
+  "camera_psnr_db_mean": 43.16,
+  "prepare_ms_per_step": 2.274,
+  "describe": "observation.state: state, 6, mean_std, history 2\nobservation.images.up: camera, 480x640x3, -> 224x224 stretch, history 2\nobservation.images.side: camera, 480x640x3, -> 224x224 stretch, history 2\naction: chunk 16 from 1, run 8 (queue), mean_std"
+ }
+}

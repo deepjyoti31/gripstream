@@ -1,0 +1,157 @@
+{
+ "format": "gripstream.preprocessor",
+ "version": 1,
+ "streams": {
+  "observation.image": {
+   "kind": "camera",
+   "shape": [
+    96,
+    96,
+    3
+   ],
+   "dtype": "uint8",
+   "rate_hz": 10.000002086163002,
+   "offsets": [
+    -0.1,
+    0.0
+   ],
+   "depth_unit": null,
+   "names": null
+  },
+  "observation.state": {
+   "kind": "state",
+   "shape": [
+    2
+   ],
+   "dtype": "float32",
+   "rate_hz": 10.000002086163002,
+   "offsets": [
+    -0.1,
+    0.0
+   ],
+   "depth_unit": null,
+   "names": [
+    "motor_0",
+    "motor_1"
+   ]
+  },
+  "action": {
+   "kind": "action",
+   "shape": [
+    2
+   ],
+   "dtype": "float32",
+   "rate_hz": 10.000002086163002,
+   "offsets": [
+    -0.1,
+    0.0,
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.2,
+    1.3,
+    1.4
+   ],
+   "depth_unit": null,
+   "names": [
+    "motor_0",
+    "motor_1"
+   ]
+  }
+ },
+ "anchor": "action",
+ "fps": 10.000002086163002,
+ "tolerance": 0.049999989569187164,
+ "image_size": null,
+ "resize_mode": "stretch",
+ "image_dtype": "float",
+ "image_layout": "chw",
+ "normalize": {
+  "observation.image": {
+   "mode": "mean_std",
+   "stats": {
+    "mean": [
+     [
+      [
+       0.48500001430511475
+      ]
+     ],
+     [
+      [
+       0.4560000002384186
+      ]
+     ],
+     [
+      [
+       0.4059999883174896
+      ]
+     ]
+    ],
+    "std": [
+     [
+      [
+       0.2290000021457672
+      ]
+     ],
+     [
+      [
+       0.2240000069141388
+      ]
+     ],
+     [
+      [
+       0.22499999403953552
+      ]
+     ]
+    ]
+   }
+  },
+  "observation.state": {
+   "mode": "min_max",
+   "stats": {
+    "max": [
+     496.14617919921875,
+     510.9578857421875
+    ],
+    "min": [
+     13.45642375946045,
+     32.93829345703125
+    ]
+   }
+  },
+  "action": {
+   "mode": "min_max",
+   "stats": {
+    "max": [
+     511.0,
+     511.0
+    ],
+    "min": [
+     12.0,
+     25.0
+    ]
+   }
+  }
+ },
+ "action": {
+  "mode": "queue",
+  "coeff": 0.01,
+  "stream": "action",
+  "start": 1,
+  "horizon": 16,
+  "n_action_steps": 8
+ },
+ "language": null,
+ "dataset": {
+  "fingerprint": "e953d40cdb20d616d820553ecb13da7e5a9f2b7beea734b9e005f6ccf043e286",
+  "name": "pusht"
+ }
+}

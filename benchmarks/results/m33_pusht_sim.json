@@ -1,0 +1,30 @@
+{
+ "episodes": 2,
+ "lerobot_success_rate": 0.5,
+ "gripstream_success_rate": 0.5,
+ "same_outcome": 2,
+ "max_action_diff": 0.0,
+ "policy": "/home/user/data/diffusion_pusht",
+ "episodes_detail": [
+  {
+   "seed": 1000,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 205,
+   "gripstream_steps": 205,
+   "max_action_diff": 0.0,
+   "lerobot_s": 237.5,
+   "gripstream_s": 411.3
+  },
+  {
+   "seed": 1001,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 276.7,
+   "gripstream_s": 300.5
+  }
+ ]
+}

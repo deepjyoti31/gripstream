@@ -58,6 +58,7 @@ nav:
       - Learned quality score: guide/scoring.md
       - Team review: guide/team-review.md
       - Training examples: guide/training.md
+      - Running policies on the robot: guide/deploy.md
   - Reference:
       - CLI: reference/cli.md
       - Python API:
@@ -76,6 +77,7 @@ nav:
           - Embeddings and duplicates: reference/api/embed.md
           - Learned score: reference/api/scoring.md
           - LeRobot integration: reference/api/integrations.md
+          - Deploy: reference/api/deploy.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md
   - Benchmarks: benchmarks.md

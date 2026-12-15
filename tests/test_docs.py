@@ -26,6 +26,8 @@ PACKAGES = [
     "gripstream.scoring",
     "gripstream.hub",
     "gripstream.record",
+    "gripstream.deploy",
+    "gripstream.normalize",
 ]
 
 

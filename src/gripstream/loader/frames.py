@@ -17,6 +17,7 @@ from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_
 from gripstream.format.reader import GsxDataset
 from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
+from gripstream.normalize import Normalizer, resolve_modes
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
 
@@ -35,7 +36,15 @@ class GsxFrameDataset:
     image_dtype: "float" gives float32 CHW in [0, 1] (LeRobot's convention); "uint8" gives uint8
         CHW, four times less memory traffic, normalise on the accelerator.
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
-    normalize: subtract mean and divide by std from norm_stats.json for state and action.
+    normalize: True subtracts the mean and divides by the std from norm_stats.json for state
+        and action streams. A `{stream: mode}` mapping picks a mode per stream instead:
+        "mean_std", "min_max" (to [-1, 1]), "quantiles" (1st and 99th percentiles to [-1, 1])
+        or "identity", with LeRobot's formulas (see `gripstream.normalize`); cameras can be
+        normalised too (per channel, after scaling to [0, 1]), given their stats in
+        `norm_stats`.
+    norm_stats: `{stream: {"mean": ..., "std": ..., ...}}` used instead of the dataset's
+        norm_stats.json for the streams it names (for example the stats a pretrained policy
+        was trained with). LeRobot's layout (`q01`, `q99`, tensors) is accepted.
     episodes: restrict to these episode positions (for train/val splits).
     root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
         keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
@@ -79,7 +88,7 @@ class GsxFrameDataset:
         chunk_len: int | None = None,
         streams: Sequence[str] | None = None,
         image_dtype: str = "float",
-        normalize: bool = False,
+        normalize: bool | Mapping[str, str] = False,
         episodes: Sequence[int] | None = None,
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
@@ -91,6 +100,7 @@ class GsxFrameDataset:
         resize_mode: str = "stretch",
         use_renditions: bool = True,
         language: Any = None,
+        norm_stats: Mapping[str, Mapping[str, Any]] | None = None,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -176,13 +186,32 @@ class GsxFrameDataset:
         self.language: LanguageTable | None = None
         if language is not None and language is not False:
             self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
-        self._norm = {
-            k: (
-                np.asarray(v["mean"], dtype=np.float32),
-                np.maximum(np.asarray(v["std"], dtype=np.float32), 1e-8),
-            )
-            for k, v in self.ds.norm_stats.items()
-        }
+        self.stats_override = {k: dict(v) for k, v in (norm_stats or {}).items()}
+        self.norm_modes = self._norm_modes(normalize)
+        self._norm: dict[str, Normalizer] = {}
+        for name, mode in self.norm_modes.items():
+            stats = self.stats_override.get(name) or self.ds.norm_stats.get(name)
+            if stats is None:
+                raise KeyError(f"normalize: no stats for {name!r}; pass norm_stats={{...}}")
+            cam = self.kinds[name] is StreamKind.CAMERA
+            axis = (-3 if image_layout == "chw" else -1) if cam else None
+            self._norm[name] = Normalizer(mode, stats, axis)
+
+    def _norm_modes(self, normalize: Any) -> dict[str, str]:
+        stats = {*self.ds.norm_stats, *self.stats_override}
+        lowdim = [
+            s
+            for s in self.streams
+            if self.kinds[s] in (StreamKind.STATE, StreamKind.ACTION)
+            and (normalize is not True or s in stats)
+        ]
+        cams = [s for s in self.streams if self.kinds[s] is StreamKind.CAMERA]
+        modes = resolve_modes(normalize, lowdim, cams)
+        if self.image_dtype != "float" and any(s in cams for s in modes):
+            raise ValueError("normalising cameras needs image_dtype='float'")
+        if self.video_decode == "device" and any(s in cams for s in modes):
+            raise ValueError("normalising cameras is not supported with video_decode='device'")
+        return modes
 
     def __len__(self) -> int:
         return len(self.index)
@@ -221,7 +250,10 @@ class GsxFrameDataset:
             if self.image_layout == "chw":
                 arr = np.moveaxis(arr, -1, -3)
             arr = np.ascontiguousarray(arr)
-            return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+            if self.image_dtype != "float":
+                return arr
+            arr = arr.astype(np.float32) / _INV_255
+            return self._norm[name](arr) if name in self._norm else arr
         if kind is StreamKind.DEPTH:
             m = depth_in_metres(arr, self.depth_units.get(name))
             return np.ascontiguousarray(
@@ -229,9 +261,8 @@ class GsxFrameDataset:
             )
         if kind is StreamKind.POINTS:
             return np.nan_to_num(np.asarray(arr, dtype=np.float32), copy=False)
-        if self.normalize and name in self._norm:
-            mean, std = self._norm[name]
-            arr = ((arr - mean) / std).astype(np.float32)
+        if name in self._norm:
+            arr = self._norm[name](arr)
         return np.ascontiguousarray(arr)
 
     def _is_aligned(self, ep: int, name: str, anchor_ts: npt.NDArray[np.float64]) -> bool:

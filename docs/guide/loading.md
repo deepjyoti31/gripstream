@@ -29,6 +29,13 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
 To train at a smaller size, pass `image_size=(224, 224)`: the loader reads a stored
 [rendition](renditions.md) of that size when the dataset has one, else resizes full frames.
 
+`normalize=True` scales state and action streams by the mean and std in `norm_stats.json`.
+A mapping such as `normalize={"observation.state": "min_max", "observation.image":
+"mean_std"}` picks LeRobot's modes per stream (cameras included, with their stats in
+`norm_stats=`); see [Normalisation](deploy.md#normalisation). The same settings drive the
+deploy-time `Preprocessor` that feeds the trained policy on the robot
+([Running policies on the robot](deploy.md)).
+
 For several GPUs (`torchrun`) and for decoding cameras on the GPU (NVDEC), see
 [Multi-GPU and GPU decoding](multi-gpu.md).
 

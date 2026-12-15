@@ -9,6 +9,17 @@ Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 dataset
 as before.
 
 ### Added
+- Deploy-time preprocessing (M33): `gripstream.deploy.Preprocessor` applies the training
+  loader's transforms to live observations (resize, layout, dtype, normalisation,
+  observation history with pad masks, language tokens), un-normalises action chunks and runs
+  them through an `ActionQueue` (open-loop chunks or ACT temporal ensembling). NumPy only;
+  saved as `preprocessor.json` (the training examples write it next to `--save`
+  checkpoints); `input_spec()` for ONNX and TensorRT; `examples/eval_pusht.py`;
+  `benchmarks/deploy_check.py` times it on the robot computer.
+- Loaders take `normalize={stream: mode}` with LeRobot's modes (`mean_std`, `min_max`,
+  `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
+  stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
+  "numpy"); without PyAV it falls back to a NumPy area filter.
 - Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
   (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
   lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),
@@ -89,6 +100,8 @@ as before.
 - `ZarrReader` and `RLDSReader` take `fps=None` (the default rate is still 10 Hz unless the
   data carries a stream map). `GsxDataset.episode()` returns `intrinsics` and `depth_units`
   in the episode metadata. The `rlds` extra adds `google-crc32c`.
+- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
+  `max(std, 1e-8)`; values differ only in the last bits.
 
 ### Fixed
 - Resized camera frames (renditions and `image_size`) keep full colour resolution: swscale
