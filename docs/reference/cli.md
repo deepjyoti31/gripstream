@@ -12,7 +12,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
 | [`instructions`](#instructions) | Preview the language instructions the loaders give each frame (`language=` option). |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
-| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
+| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub). |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
 | [`verify`](#verify) | Check content hashes, then decode every stream and check lengths and timestamps. |
 | [`hash`](#hash) | Add content hashes and a fingerprint to a dataset packed before they existed. |
@@ -24,6 +24,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+| [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
+| [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 
 ## version
@@ -220,7 +222,7 @@ gripstream export [OPTIONS] SOURCE
 
 ## info
 
-Show episodes, streams, rates and sizes of a packed dataset.
+Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub).
 
 ```
 gripstream info [OPTIONS] PATH
@@ -228,7 +230,12 @@ gripstream info [OPTIONS] PATH
 
 | Argument | Description |
 | --- | --- |
-| `PATH` | Packed dataset folder. |
+| `PATH` | Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--token` |  | Hub token for hf:// URLs. |
+| `--endpoint` |  | Hub URL for hf:// URLs. |
 
 ## stats
 
@@ -429,6 +436,59 @@ gripstream merge [OPTIONS] PATHS...
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
 | `--overwrite` |  | Replace a non-empty output folder. |
+
+## push
+
+Upload a packed dataset to a Hugging Face dataset repo, as one commit.
+
+Uploads the manifest, norm stats, sidecars, a dataset card and the shards the manifest
+lists; unchanged files are skipped and shards the manifest no longer lists are deleted.
+
+```
+gripstream push [OPTIONS] PATH REPO_ID
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `REPO_ID` | Dataset repo, namespace/name (created if missing). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--private`, `--public` |  | Visibility of a new repo (default: the Hub's). |
+| `--revision` |  | Branch to commit to, created from main if missing. |
+| `--path-in-repo` | `` | Folder inside the repo (default: its root). |
+| `--message`, `-m` |  | Commit message. |
+| `--card` | `auto` | Dataset card: auto (keep a README.md that gripstream did not write), always, never. A README.md in the dataset folder is uploaded as is. |
+| `--create-pr`, `--no-create-pr` |  | Open a pull request instead of committing. |
+| `--dry-run`, `--no-dry-run` |  | List what would change; change nothing. |
+| `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+
+## pull
+
+Download a dataset pushed with `gripstream push` (resumes an interrupted pull).
+
+Files already in the output folder with the right size and hash are kept, so running the
+same command again after an interruption downloads only what is missing.
+
+```
+gripstream pull [OPTIONS] REPO_ID
+```
+
+| Argument | Description |
+| --- | --- |
+| `REPO_ID` | Dataset repo, namespace/name. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Folder to download into. |
+| `--revision` |  | Branch, tag or commit (default: main). |
+| `--path-in-repo` | `` | Folder inside the repo (default: its root). |
+| `--shards`, `--no-shards` |  | Download the shards (--no-shards: only manifest, stats and sidecars). |
+| `--verify`, `--no-verify` |  | Check every episode's content hash and the fingerprint after the download. |
+| `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
 
 ## rendition
 
