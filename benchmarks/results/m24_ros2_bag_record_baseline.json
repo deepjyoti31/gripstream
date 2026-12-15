@@ -1,0 +1,6 @@
+{
+  "what": "ros2 bag record (C++, Jazzy) recording a real-time replay of fr1_xyz with the player's default QoS, same machine (4 cores)",
+  "bag_messages": {"/imu": 15158, "/camera/rgb/image_color": 798, "/camera/depth/image": 798},
+  "recorded": {"/imu": 15155, "/camera/rgb/image_color": 798, "/camera/depth/image": 798},
+  "note": "the player's reliable KEEP_LAST publishers lose a few 500 Hz IMU messages in transport, whatever records them"
+}

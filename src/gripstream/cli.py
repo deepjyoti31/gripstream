@@ -1051,6 +1051,10 @@ from gripstream.hub.cli import pull_cmd, push_cmd  # noqa: E402
 app.command("push")(push_cmd)
 app.command("pull")(pull_cmd)
 
+from gripstream.record.cli import record_cmd  # noqa: E402
+
+app.command("record")(record_cmd)
+
 
 if __name__ == "__main__":
     app()
