@@ -117,6 +117,8 @@ def compare(offline: Path, live: Path, lossless: bool) -> dict[str, Any]:
     out: dict[str, Any] = {
         "episodes": [a.num_episodes, b.num_episodes],
         "same_streams": a.manifest["streams"].keys() == b.manifest["streams"].keys(),
+        # kinds, shapes, dtypes, intrinsics, depth units, codecs
+        "same_stream_specs": a.manifest["streams"] == b.manifest["streams"],
         "fingerprint_equal": a.manifest.get("fingerprint") == b.manifest.get("fingerprint"),
         "per_episode": [],
     }
@@ -140,8 +142,13 @@ def compare(offline: Path, live: Path, lossless: bool) -> dict[str, Any]:
                     r["min_psnr_db"] = round(worst, 2)
                     if lossless:
                         r["bit_exact"] = worst == 99.0
-                else:
-                    r["bit_exact"] = bool(np.array_equal(a.read(ep, name), b.read(ep, name)))
+                else:  # low-dim, depth and points: in slices, NaN (no reading) equals NaN
+                    same = True
+                    for s in range(0, ta.size, 64):
+                        x = a.read(ep, name, s, s + 64)
+                        y = b.read(ep, name, s, s + 64)
+                        same = same and bool(np.array_equal(x, y, equal_nan=x.dtype.kind == "f"))
+                    r["bit_exact"] = same
             row[name] = r
         out["per_episode"].append(row)
     return out

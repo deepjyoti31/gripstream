@@ -521,7 +521,9 @@ def run_ros2(
             def status() -> None:
                 s = recorder.status()
                 if s["recording"]:
-                    counts = ", ".join(f"{k.split('.')[-1]}={v}" for k, v in s["samples"].items())
+                    counts = ", ".join(
+                        f"{k.removeprefix('observation.')}={v}" for k, v in s["samples"].items()
+                    )
                     log(f"episode {s['episode']} {s['duration_s']:.1f} s: {counts}")
 
             node.create_timer(status_every, status, clock=steady)

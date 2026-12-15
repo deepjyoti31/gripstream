@@ -1,36 +1,31 @@
 """Live recording into packed datasets: `Recorder`, ROS 2 topics and LeRobot teleop loops.
 
 - `Recorder` (`recorder.py`): start, add samples, stop; episodes are packed in the background.
-- `ros2.py`: `gripstream record`, ROS 2 topics into episodes (needs `rclpy` from a ROS 2 install).
-- `lerobot.py`: `record_lerobot`, a teleop loop for LeRobot robots and teleoperators.
+- `ros2.py`: `gripstream record`, ROS 2 topics into episodes (`run_ros2` needs `rclpy` from a
+  ROS 2 install; `RosTopicRecorder` only needs `rosbags`).
+- `lerobot.py`: `record_lerobot`, a teleop or policy loop for LeRobot robots.
 - `control.py`: starting and stopping episodes from keys, timers and idle detection.
+
+Nothing here imports ROS, LeRobot or the encoders until it is used.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
+from gripstream.record.control import EpisodeControl, KeyControl
+from gripstream.record.lerobot import LeRobotFrames, record_lerobot
 from gripstream.record.recorder import EpisodeInfo, Recorder, infer_kind, load_spilled
+from gripstream.record.ros2 import RosTopicRecorder, run_ros2, topic_plans
 
 __all__ = [
+    "EpisodeControl",
     "EpisodeInfo",
+    "KeyControl",
+    "LeRobotFrames",
     "Recorder",
+    "RosTopicRecorder",
     "infer_kind",
     "load_spilled",
+    "record_lerobot",
+    "run_ros2",
+    "topic_plans",
 ]
-
-
-def __getattr__(name: str) -> Any:  # heavier parts load on first use
-    if name in ("RosTopicRecorder", "topic_plans"):
-        from gripstream.record import ros2
-
-        return getattr(ros2, name)
-    if name in ("record_lerobot", "LeRobotFrames"):
-        from gripstream.record import lerobot
-
-        return getattr(lerobot, name)
-    if name in ("EpisodeControl", "KeyControl"):
-        from gripstream.record import control
-
-        return getattr(control, name)
-    raise AttributeError(name)

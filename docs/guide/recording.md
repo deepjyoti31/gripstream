@@ -38,6 +38,12 @@ Topics become streams the way `gripstream pack` reads a ROS bag (see
 Sample times are `header.stamp` when it is set, otherwise the arrival time on the node's
 clock. `--receive-time` uses arrival times for everything.
 
+Depth images (`16UC1`, `mono16`, `32FC1`) become depth streams and `PointCloud2` topics become
+point streams, as in `pack`: an `Image` topic is a camera or depth stream depending on the
+encoding of its first message, and the `CameraInfo` in an image topic's namespace gives the
+stream's intrinsics (the recorder subscribes to it even when `--topic` lists only the images).
+Point clouds whose size changes need `num_points` in a mapping file, as they do offline.
+
 Starting and stopping episodes:
 
 | Way | How |
@@ -70,7 +76,15 @@ ros2 service call /rosbag2_player/resume rosbag2_interfaces/srv/Resume
 ```
 
 Starting the player paused lets the recorder find the topics and subscribe before the first
-message. `benchmarks/record_ros2_replay.py` runs this check end to end.
+message. `benchmarks/record_ros2_replay.py` runs this check end to end. On two TUM RGB-D bags
+(30 s each: 500 Hz IMU, 30 Hz RGB and 32FC1 depth with camera calibration) replayed in real
+time on 4 cores, the live dataset had every message (29,228 frames) and the same fingerprint
+as the offline pack, with intrinsics and depth units equal; the whole machine (player
+included) was about 15% busy and each 30 s episode was packed in about 7 s.
+
+Callbacks only queue the serialized message, and one worker thread decodes and writes it, so a
+slow write never holds up DDS. Where the distro has it (Jazzy and later), the C++ events
+executor takes the messages, which is several times faster than rclpy's default one.
 
 ## Python: `Recorder`
 
@@ -125,5 +139,14 @@ dataset uses LeRobot's stream names (`observation.state`, `action`,
 `observation.images.<camera>`) with the robot's feature names, so `LeRobotAdapter` and
 `gripstream export` treat it like any LeRobot dataset. LeRobot sim robots are reset at the
 start of each episode and end it when the simulator does. `policy=` records rollouts of a
-policy instead of a teleoperator. `examples/record_lerobot.py` is a command-line version that
-takes LeRobot's own `--robot.*` and `--teleop.*` arguments.
+policy instead of a teleoperator.
+
+`examples/record_lerobot.py` is a command-line version for an SO-101 arm with a leader arm
+(`--robot-port`, `--teleop-port`, `--camera front=0`), or for LeRobot's PushT simulation with a
+scripted policy (`--sim pusht`), which needs no hardware:
+
+```bash
+pip install gym-pusht
+python examples/record_lerobot.py data/pusht_live_gsx --sim pusht --episodes 3 \
+    --episode-time 10 --reset-time 0
+```
