@@ -3,10 +3,18 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
-## Unreleased
+## 0.3.0
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
-as before.
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`), released 2026-12-15. The shard format is v3; 0.2
+datasets (v1) read as before.
+
+### Upgrading from 0.2
+- 0.3 reads every dataset 0.1 and 0.2 wrote (shard format v1) without changes. Datasets that
+  0.3 writes are format v3, and 0.2 refuses them ("format version 3 is newer than this
+  gripstream"), so upgrade every machine that reads a dataset before re-packing it.
+- New extras: `hub` (Hugging Face Hub) and `embed` (SigLIP embeddings for search and
+  dedupe). `uv sync --all-extras` pulls CUDA PyTorch; install the CPU build afterwards if you
+  have no GPU.
 
 ### Added
 - Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
