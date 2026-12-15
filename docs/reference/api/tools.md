@@ -8,6 +8,8 @@ Subset, split and merge without re-encoding; hashes, fingerprints and lineage.
 
 ::: gripstream.tools.merge
 
+::: gripstream.tools.apply_edits
+
 ::: gripstream.tools.select_episodes
 
 ::: gripstream.tools.write_episodes

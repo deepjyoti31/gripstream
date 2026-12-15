@@ -19,6 +19,10 @@ black), with their range in metres.
 Keys: Space play, Left and Right step a frame, j and k next and previous episode, g good,
 b bad, m mark, t tag, n notes, / search, ? all shortcuts.
 
+The "Edit episode" panel trims (`[` and `]`), cuts sections out of (`x`) and splits (`s`)
+episodes, and marks subtask steps (`p`); see
+[Trimming and splitting episodes](editing.md).
+
 ```python
 from gripstream.annotations import Annotations
 

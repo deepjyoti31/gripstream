@@ -30,6 +30,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+| [`edits`](#edits) | Show the episode edits (trims, cut sections, splits) made in the review dashboard. |
+| [`apply-edits`](#apply-edits) | Write a clean copy with the edits applied: each kept piece becomes an episode. Only |
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
@@ -347,6 +349,7 @@ gripstream export [OPTIONS] SOURCE
 | `--image-format` | `jpeg` | RLDS: camera images as jpeg or png. |
 | `--name` |  | RLDS: dataset name (default: from --out). |
 | `--max-episodes` |  | Only export the first N episodes. |
+| `--edits`, `--no-edits` |  | Apply the dataset's edits.json (trims, cuts, splits). |
 
 ## info
 
@@ -596,6 +599,41 @@ gripstream merge [OPTIONS] PATHS...
 | `--common-streams` |  | Keep only the streams that every source has. |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
+| `--overwrite` |  | Replace a non-empty output folder. |
+
+## edits
+
+Show the episode edits (trims, cut sections, splits) made in the review dashboard.
+
+```
+gripstream edits [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--clear` |  | Revert the edits of these positions (for example 0,3,5-7) or 'all'. |
+
+## apply-edits
+
+Write a clean copy with the edits applied: each kept piece becomes an episode. Only
+the video chunks a cut passes through are encoded again.
+
+```
+gripstream apply-edits [OPTIONS] PATH OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder with an edits.json. |
+| `OUT` | Output folder for the clean copy. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--name` |  | Dataset name (default: the folder name). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
 ## push

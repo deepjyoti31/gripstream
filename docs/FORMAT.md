@@ -13,6 +13,7 @@ dataset/
   annotations.json   optional: human review (rating, tags, notes, marks); see below
   quality.json       optional: automatic quality-check report, read by the review dashboard
   labels.json        optional: model captions, steps and success guesses (gripstream label)
+  edits.json         optional: trims, cut sections and splits (review dashboard); see below
   embeddings.npz     optional: frame embeddings for visual search (gripstream embed)
   duplicates.json    optional: exact and near-duplicate episodes (gripstream dedupe)
   scores.json        optional: learned quality score per episode (gripstream score)
@@ -62,7 +63,8 @@ datasets):
 "hash_algo":   "sha256"
 "fingerprint": hex     sha256 of the stream layout (name, kind, shape, dtype, sorted by name)
                        followed by the ordered episode hashes; equal fingerprints mean equal samples
-"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash" | "rendition",
+"lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash" | "rendition"
+                       | "apply-edits",
                  "time": iso8601, "gripstream_version": str, ...op fields}]
 episodes[i]:   "hash": hex, "stream_hashes": {"<stream>": hex}
 ```
@@ -238,6 +240,32 @@ dashboard shows the caption, the steps (on the timeline and in a list) and the s
 probabilities (the in-process `transformers` backend does); `success` is `success_p >= 0.5`,
 or parsed from the text answer otherwise. Segment times use the camera's timestamps. The
 version is the file's own and is independent of `FORMAT_VERSION`.
+
+### Episode edits
+
+`edits.json` is written by the review dashboard (and `gripstream edits --clear`) and read
+with `gripstream.edits.Edits`:
+
+```
+{"format": "gsx-edits", "version": 1, "updated": ISO-8601 UTC, "dataset": str,
+ "episodes": {
+   "<position>": {"index": int,
+                  "start": s | null,          keep samples with t >= start
+                  "end": s | null,            keep samples with t < end
+                  "cuts": [[a, b], ...],      drop samples with a <= t < b (sorted, merged)
+                  "splits": [s, ...],         a new episode starts at each (sorted)
+                  "updated": ISO-8601 UTC, "by": str | null}}}
+```
+
+Times are the episode's stream timestamps; each stream is cut by its own. The kept ranges,
+cut again at every split, are the episodes of the edited view ("pieces"); a cut separates the
+parts on its sides. A piece in which some stream has no sample is dropped. Episodes without
+edits are left out and the file is removed when none are left, so reverting every edit leaves
+the dataset as packed. Loaders and `export` apply the edits; `gripstream apply-edits` writes a
+clean copy whose manifest episodes record `"origin": {..., "edit": {"pos", "part", "t_start",
+"t_end", "length", "index"}}`. Subtask boundaries made in the dashboard are `labels.json`
+segments (with `"model": "human"` on episodes that had no model labels). The version is the
+file's own and is independent of `FORMAT_VERSION`.
 
 `embeddings.npz` is written by `gripstream embed` and read with
 `gripstream.embed.EmbeddingIndex`. It is a NumPy `.npz` archive (no pickles) with one row per

@@ -295,3 +295,40 @@ def test_selection_feeds_the_loader(tmp_path: Path) -> None:
     keep = Annotations.load(root).select(exclude_bad=True, num_episodes=3)
     ds = GsxTorchDataset(root, episodes=keep)
     assert len(ds) == 40 + 50  # episodes 0 and 2
+
+
+def test_edits_and_steps_api(server: str, dataset: Path) -> None:
+    from gripstream.edits import Edits
+    from gripstream.labels.sidecar import Labels
+
+    url = f"{server}/api/datasets/synth/episodes/1"
+    try:
+        ts = _b64(json.loads(_get(url)[2])["lowdim"]["action"]["timestamps"])
+        status, body = _put(f"{url}/edits", {"start": ts[3], "splits": [ts[10]]})
+        assert status == 200, body
+        assert [p["part"] for p in body["pieces"]] == [0, 1]
+        assert Edits.load(dataset).get(1).start == ts[3]
+        detail = json.loads(_get(url)[2])
+        assert detail["edits"]["splits"] == [ts[10]]
+        listed = json.loads(_get(f"{server}/api/datasets/synth/episodes")[2])
+        assert listed[1]["edited"] and not listed[0]["edited"]
+        assert _put(f"{url}/edits", {"start": 5.0, "end": 1.0})[0] == 400
+        assert _put(f"{url}/edits", {"cuts": [[1.0]]})[0] == 400
+        status, body = _put(f"{url}/edits", {})  # revert
+        assert status == 200 and body["pieces"][0]["t_start"] is None
+        assert not (dataset / "edits.json").exists()
+        segs = [
+            {"t_start": ts[0], "t_end": ts[6], "label": "reach"},
+            {"t_start": ts[6], "t_end": ts[-1], "label": "grasp"},
+        ]
+        status, body = _put(f"{url}/steps", {"segments": segs})
+        assert status == 200, body
+        got = Labels.load(dataset).get(1)
+        assert got is not None and [s.label for s in got.segments] == ["reach", "grasp"]
+        assert got.model == "human"
+        assert _put(f"{url}/steps", {"segments": [{"t_start": 2, "t_end": 1}]})[0] == 400
+        assert _put(f"{url}/steps", {"segments": []})[0] == 200
+        assert Labels.load(dataset).get(1) is None
+    finally:
+        (dataset / "edits.json").unlink(missing_ok=True)
+        (dataset / "labels.json").unlink(missing_ok=True)

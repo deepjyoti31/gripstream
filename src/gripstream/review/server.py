@@ -7,6 +7,10 @@ API (all JSON unless noted):
     GET  /api/datasets/<ds>/episodes/<pos>/video/<camera>.mp4   (supports Range)
     GET  /api/datasets/<ds>/episodes/<pos>/frame/<camera>.jpg?t=&w=   one frame as a thumbnail
     PUT  /api/datasets/<ds>/episodes/<pos>/annotation           save one annotation
+    PUT  /api/datasets/<ds>/episodes/<pos>/edits {start, end, cuts, splits}   trims, cut
+         sections and splits in edits.json ({} reverts; admins only in team mode)
+    PUT  /api/datasets/<ds>/episodes/<pos>/steps {segments: [{t_start, t_end, label}]}
+         subtask steps in labels.json (admins only in team mode)
     POST /api/datasets/<ds>/score                               retrain the learned score
 
 With `embeddings.npz` (gripstream embed):
@@ -47,6 +51,7 @@ import numpy as np
 
 from gripstream import __version__
 from gripstream.annotations import Annotations, EpisodeAnnotation
+from gripstream.edits import EDITS_FILE, EditPlan, Edits, EpisodeEdits
 from gripstream.format.reader import GsxDataset
 from gripstream.schema import StreamKind
 
@@ -199,6 +204,8 @@ class _Dataset:
         self.labels = _Sidecar(root / LABELS_FILE)
         self.duplicates = _Sidecar(root / DUPLICATES_FILE)
         self.scores = _Sidecar(root / SCORES_FILE)
+        self.edits = _Sidecar(root / EDITS_FILE)
+        self.edit_lock = threading.Lock()  # one edits.json or labels.json write at a time
         self.embeddings = _EmbeddingSidecar(root)
         self.features: tuple[tuple[float | None, ...], Any] | None = None  # (mtimes, table)
         self.reviews: Any = None  # team mode: gripstream.review.team.Reviews
@@ -237,6 +244,7 @@ class _Dataset:
             "duplicates_summary": self.duplicates.get().get("summary"),
             "has_scores": bool(self.scores.get().get("episodes")),
             "scores_training": self.scores.get().get("training"),
+            "edited_episodes": len(self.edits.get().get("episodes") or {}),
         }
 
     def score_for(self, pos: int, detail: bool = False) -> dict[str, Any] | None:
@@ -296,6 +304,27 @@ class _Dataset:
         eps = self.labels.get().get("episodes") or {}
         val = eps.get(str(pos)) if isinstance(eps, dict) else None
         return val if isinstance(val, dict) else None
+
+    def edits_for(self, pos: int) -> dict[str, Any] | None:
+        eps = self.edits.get().get("episodes") or {}
+        val = eps.get(str(pos)) if isinstance(eps, dict) else None
+        return val if isinstance(val, dict) else None
+
+    def edit_detail(self, pos: int, edits: EpisodeEdits | None = None) -> dict[str, Any]:
+        """One episode's edits and the episodes they make (pieces), for the dashboard."""
+        if edits is None:
+            raw = self.edits_for(pos)
+            edits = EpisodeEdits.from_json(raw) if raw else EpisodeEdits()
+        one = Edits(self.root)
+        if not edits.is_empty():
+            one.episodes[pos] = edits
+        with self.lock:
+            plan = EditPlan(self.gsx, one, [pos])
+        return {
+            **edits.to_json(),
+            "pieces": [p.to_json() for p in plan.pieces],
+            "dropped": plan.dropped,
+        }
 
     def annotation_for(self, pos: int, user: Any = None) -> dict[str, Any]:
         """The annotation the dashboard edits: the user's own review in team mode."""
@@ -364,6 +393,7 @@ class _Dataset:
                     },
                     "duplicates": self.duplicates_for(pos),
                     "score": self.score_for(pos),
+                    "edited": self.edits_for(pos) is not None,
                     "labels": None
                     if lab is None
                     else {
@@ -430,6 +460,7 @@ class _Dataset:
             "labels": self.labels_for(pos),
             "duplicates": self.duplicate_detail(pos),
             "score": self.score_for(pos, detail=True),
+            "edits": self.edit_detail(pos),
         }
 
 
@@ -814,6 +845,67 @@ class ReviewApp:
             return out
         return dict(ds.annotations.set(pos, ann).to_json())
 
+    def _may_edit(self, ds: _Dataset, user: Any) -> None:
+        if ds.reviews is not None:
+            if user is None:
+                raise Unauthorized("log in first")
+            if not user.is_admin:
+                raise Forbidden("only admins edit episodes in team mode")
+
+    def save_edits(
+        self, ds_id: str, pos: int, body: dict[str, Any], user: Any = None
+    ) -> dict[str, Any]:
+        """Replace one episode's trims, cuts and splits (an empty body reverts it)."""
+        ds = self.dataset(ds_id)
+        self._may_edit(ds, user)
+        e = EpisodeEdits.from_json(body)
+        e.index = int(ds.manifest["episodes"][pos]["index"])
+        e.by = getattr(user, "name", None)
+        with ds.edit_lock:
+            edits = Edits.load(ds.root)
+            if edits.name is None:
+                edits.name = str(ds.manifest.get("name"))
+            saved = edits.set(pos, e)
+        return ds.edit_detail(pos, saved)
+
+    def save_steps(
+        self, ds_id: str, pos: int, body: dict[str, Any], user: Any = None
+    ) -> dict[str, Any]:
+        """Replace one episode's subtask steps in labels.json (keeps the other labels)."""
+        from gripstream.labels.sidecar import EpisodeLabels, Labels, Segment
+
+        ds = self.dataset(ds_id)
+        self._may_edit(ds, user)
+        raw = body.get("segments")
+        if not isinstance(raw, list) or len(raw) > 1000:
+            raise ValueError("segments must be a list of at most 1000 steps")
+        segs = []
+        for s in raw:
+            if not isinstance(s, dict):
+                raise ValueError("a step is {t_start, t_end, label}")
+            a, b = s.get("t_start"), s.get("t_end")
+            if not all(isinstance(v, (int, float)) and np.isfinite(v) for v in (a, b)):
+                raise ValueError("step times must be numbers")
+            if float(b) < float(a):  # type: ignore[arg-type]
+                raise ValueError("a step must end after it starts")
+            label = str(s.get("label") or "")[:500]
+            segs.append(Segment(float(a), float(b), label))  # type: ignore[arg-type]
+        segs.sort(key=lambda x: x.t_start)
+        with ds.edit_lock:
+            labels = Labels.load(ds.root)
+            if labels.name is None:
+                labels.name = str(ds.manifest.get("name"))
+            ep = labels.get(pos) or EpisodeLabels(
+                index=int(ds.manifest["episodes"][pos]["index"]), model="human"
+            )
+            ep.segments = segs
+            if not segs and not ep.caption and ep.success is None:
+                labels.episodes.pop(pos, None)
+                labels.save()
+            else:
+                labels.set(pos, ep)
+        return ds.labels_for(pos) or {"segments": []}
+
     def close(self) -> None:
         for ds in self.datasets.values():
             ds.gsx.close()
@@ -1039,6 +1131,10 @@ class _Handler(BaseHTTPRequestHandler):
             pos = self._pos(ds, parts[4])
             if parts[5] == "annotation":
                 return self._json(app.save_annotation(ds.id, pos, body, user))
+            if parts[5] == "edits":
+                return self._json(app.save_edits(ds.id, pos, body, user))
+            if parts[5] == "steps":
+                return self._json(app.save_steps(ds.id, pos, body, user))
             if parts[5] == "final":
                 admin = self._need_admin()
                 return self._json(app.save_final(ds.id, pos, body, admin))
