@@ -3,7 +3,8 @@
     python scripts/smoke_test.py [--torch]
 
 Writes a small synthetic LeRobot v3.0 dataset, then runs the installed `gripstream` CLI to
-pack, verify, check, subset and inspect it, and loads batches with the NumPy loader (and the
+pack, verify, check, subset, inspect and export it (LeRobot v3.0 and RLDS, then re-pack
+the LeRobot export), and loads batches with the NumPy loader (and the
 PyTorch one with --torch). Fails loudly if the package imports from a source checkout instead
 of the installed wheel.
 """
@@ -50,6 +51,10 @@ def main() -> None:
         run("subset", str(out), "-o", str(root / "sub"), "--episodes", "0-1")
         assert "2 episodes" in run("info", str(root / "sub"))
         assert "subset" in run("log", str(root / "sub"))
+        run("export", str(out), "-o", str(root / "exp_lerobot"), "--to", "lerobot")
+        run("export", str(out), "-o", str(root / "exp_rlds"), "--to", "rlds")
+        run("pack", str(root / "exp_lerobot"), "-o", str(root / "repacked"))
+        assert "4 episodes" in run("info", str(root / "repacked"))
 
         from gripstream.loader import GsxFrameDataset, NumpyLoader
 

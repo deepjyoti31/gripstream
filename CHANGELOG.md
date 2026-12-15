@@ -5,7 +5,21 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased (v0.4)
 
-Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
+Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
+
+## 0.3.0
+
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`) plus M30 (ARM64 and Jetson) and M37 (episode
+editing) from v0.4, released 2026-12-15. The shard format is v3; 0.2 datasets (v1) read as
+before.
+
+### Upgrading from 0.2
+- 0.3 reads every dataset 0.1 and 0.2 wrote (shard format v1) without changes. Datasets that
+  0.3 writes are format v3, and 0.2 refuses them ("format version 3 is newer than this
+  gripstream"), so upgrade every machine that reads a dataset before re-packing it.
+- New extras: `hub` (Hugging Face Hub) and `embed` (SigLIP embeddings for search and
+  dedupe). `uv sync --all-extras` pulls CUDA PyTorch; install the CPU build afterwards if you
+  have no GPU.
 
 ### Added
 - ARM64 and Jetson support (M30): a CI job runs the CPU test suite on an ARM64 runner and
@@ -15,19 +29,6 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
   `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
   shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
   ALOHA episodes with an x86 reference and measures pack and load throughput.
-
-### Changed
-- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
-  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
-  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
-  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
-
-## Unreleased
-
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
-as before.
-
-### Added
 - Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
   splits and `p` marks subtask steps (written to `labels.json`). Trims, cuts and splits are
   time ranges in `edits.json`; the loaders and `export` apply them without re-encoding
@@ -107,6 +108,10 @@ as before.
   `benchmarks/gpu_check.py` checks NVDEC decoding, throughput and a DDP run on a GPU machine.
 
 ### Changed
+- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
+  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
+  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
+  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 - `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count
