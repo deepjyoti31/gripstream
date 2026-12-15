@@ -813,7 +813,9 @@ def bench(
 @app.command()
 def review(
     paths: list[Path] = typer.Argument(
-        ..., help="Packed dataset folders, or folders that contain them (searched 2 levels deep)."
+        None,
+        help="Packed dataset folders, or folders that contain them (searched 2 levels deep). "
+        "With --catalog and no paths: the catalog's local datasets.",
     ),
     host: str = typer.Option(
         "127.0.0.1", help="Address to bind. Keep the default so only this machine can connect."
@@ -840,6 +842,9 @@ def review(
     secure_cookie: bool = typer.Option(
         False, help="Team mode: mark the login cookie Secure (when served over HTTPS)."
     ),
+    catalog: Path | None = typer.Option(
+        None, help="Catalog file (gripstream catalog): adds the catalog page at /catalog."
+    ),
 ) -> None:
     """Open the review dashboard: play cameras, plot streams, rate and tag episodes.
 
@@ -849,6 +854,16 @@ def review(
     """
     from gripstream.review import serve
     from gripstream.review.server import TeamConfig
+
+    paths = list(paths or [])
+    if not paths and catalog is None:
+        console.print("[red]error[/red]: give dataset folders, or --catalog FILE")
+        raise typer.Exit(code=1)
+    if catalog is not None and not catalog.exists():
+        console.print(
+            f"[red]error[/red]: {catalog} not found (make it with gripstream catalog add)"
+        )
+        raise typer.Exit(code=1)
 
     if host not in ("127.0.0.1", "localhost", "::1") and team is None:
         console.print(
@@ -869,6 +884,8 @@ def review(
             console.print(f"  {d.id}: {d.root} ({d.manifest['num_episodes']} episodes)")
         if team_cfg is not None:
             console.print(f"  team mode: {len(app_.users.users)} accounts in {team}")
+        if app_.catalog is not None:
+            console.print(f"  catalog: {app_.catalog.path} at {url}catalog")
         console.print(f"[green]gripstream review[/green] running at {url}  (Ctrl+C to stop)")
 
     try:
@@ -881,6 +898,7 @@ def review(
             quiet=not verbose,
             on_ready=ready,
             team=team_cfg,
+            catalog=catalog,
         )
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]error[/red]: {e}")
@@ -1344,6 +1362,10 @@ def apply_edits_cmd(
         f"{human_bytes(m['total_bytes'])} to {out} (fingerprint {m['fingerprint'][:12]})"
     )
 
+
+from gripstream.catalog.cli import catalog_app  # noqa: E402
+
+app.add_typer(catalog_app, name="catalog")
 
 from gripstream.hub.cli import pull_cmd, push_cmd  # noqa: E402
 

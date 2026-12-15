@@ -122,6 +122,7 @@ async function init() {
   try {
     const res = await api("/api/datasets");
     S.datasets = res.datasets;
+    $("catalog-link").hidden = !res.catalog;
   } catch (e) {
     $("empty").textContent = `Could not load datasets: ${e.message}`;
     return;
