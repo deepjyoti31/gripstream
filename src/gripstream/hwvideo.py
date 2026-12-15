@@ -352,7 +352,7 @@ def rgb_to_i420(rgb: npt.NDArray[np.uint8]) -> bytes:
     sizes = ((w, h), (w // 2, h // 2), (w // 2, h // 2))
     for plane, (pw, ph) in zip(vf.planes, sizes, strict=True):
         line = int(plane.line_size)
-        arr = np.frombuffer(plane, np.uint8)
+        arr = np.frombuffer(plane, np.uint8)  # type: ignore[call-overload,unused-ignore]
         if line == pw:
             parts.append(arr[: pw * ph].tobytes())
         else:
@@ -374,7 +374,7 @@ def i420_to_rgb(data: bytes, width: int, height: int) -> npt.NDArray[np.uint8]:
     layout = ((width, height, 0, y), (cw, ch, y, y + c), (cw, ch, y + c, y + 2 * c))
     for plane, (pw, ph, lo, hi) in zip(frame.planes, layout, strict=True):
         line = int(plane.line_size)
-        src = arr[lo:hi].reshape(ph, pw)
+        src: npt.NDArray[np.uint8] = arr[lo:hi].reshape(ph, pw)
         if line != pw:
             src = np.pad(src, ((0, 0), (0, line - pw)))
         plane.update(np.ascontiguousarray(src).tobytes())
