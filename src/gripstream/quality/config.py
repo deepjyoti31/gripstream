@@ -30,6 +30,7 @@ class QualityConfig:
     # cameras
     blank_std: float = 2.0  # grey-level std below which a frame is blank
     blank_min_frames: int = 3
+    depth_min_valid: float = 0.2  # depth frames with fewer valid pixels than this are dropouts
     frozen_eps: float = 0.05  # mean absolute grey-level change below which frames are repeats
     frozen_seconds: float = 0.5
     desync_max_s: float = 0.2  # camera lag away from the dataset's usual lag for that camera

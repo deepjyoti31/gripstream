@@ -98,9 +98,14 @@ def write_fake_rlds(
     num_frames: int = 10,
     image_size: tuple[int, int] = (16, 16),
     shards: int = 2,
+    depth: bool = False,
 ) -> Path:
     """An Open X-Embodiment style dataset (`<root>/fake_rlds/1.0.0/`), PNG images, 7-dim
-    state and action, a language instruction and reward/terminal flags."""
+    state and action, a language instruction and reward/terminal flags.
+
+    With `depth`, adds `observation/depth` (16-bit PNG Image feature, millimetres, as in
+    ManiSkill) and `observation/wrist_depth` (float32 metres tensor `(H, W, 1)`, as in
+    Stanford RoboCook), both from `make_episode(..., depth_cameras=1)`."""
     from PIL import Image
 
     out = Path(root) / "fake_rlds" / "1.0.0"
@@ -120,6 +125,21 @@ def write_fake_rlds(
                         },
                     },
                     "state": _tensor([7], "float32"),
+                    **(
+                        {
+                            "depth": {
+                                "pythonClassName": _IMAGE,
+                                "image": {
+                                    "shape": {"dimensions": [str(h), str(w), "1"]},
+                                    "dtype": "uint16",
+                                    "encodingFormat": "png",
+                                },
+                            },
+                            "wrist_depth": _tensor([h, w, 1], "float32"),
+                        }
+                        if depth
+                        else {}
+                    ),
                 }
             },
         },
@@ -165,7 +185,12 @@ def write_fake_rlds(
     records: list[bytes] = []
     for i in range(num_episodes):
         ep = make_episode(
-            i, num_frames=num_frames + i, image_size=image_size, state_dim=7, action_dim=7
+            i,
+            num_frames=num_frames + i,
+            image_size=image_size,
+            state_dim=7,
+            action_dim=7,
+            depth_cameras=1 if depth else 0,
         )
         n = ep.streams["action"].num_samples
         pngs = []
@@ -176,9 +201,20 @@ def write_fake_rlds(
         flags = np.zeros(n, dtype=np.int64)
         first, last = flags.copy(), flags.copy()
         first[0], last[-1] = 1, 1
+        extra: dict[str, Any] = {}
+        if depth:
+            d = ep.streams["observation.depth.cam0"].data
+            dpngs = []
+            for fr in d:
+                buf = io.BytesIO()
+                Image.fromarray(fr).save(buf, format="PNG")
+                dpngs.append(buf.getvalue())
+            extra["steps/observation/depth"] = dpngs
+            extra["steps/observation/wrist_depth"] = (d.astype(np.float32) / 1000.0).ravel()
         records.append(
             encode_example(
                 {
+                    **extra,
                     "steps/observation/image": pngs,
                     "steps/observation/state": ep.streams["observation.state"].data.ravel(),
                     "steps/action": ep.streams["action"].data.ravel(),

@@ -43,11 +43,14 @@ def feature_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, tuple[int, .
 
     Mirrors LeRobot's `dataset_to_policy_features`: cameras are VISUAL (channel first),
     `observation.environment_state` is ENV, other `observation.*` streams are STATE and
-    `action*` streams are ACTION. Streams with other names are left out.
+    `action*` streams are ACTION. Streams with other names are left out, and so are depth
+    and point cloud streams, which LeRobot policies do not take.
     """
     out: dict[str, tuple[str, tuple[int, ...]]] = {}
     for key, s in manifest["streams"].items():
         shape = tuple(int(x) for x in s["shape"])
+        if s["kind"] in (StreamKind.DEPTH.value, StreamKind.POINTS.value):
+            continue
         if s["kind"] == StreamKind.CAMERA.value:
             h, w = shape[:2]
             c = shape[2] if len(shape) > 2 else 1

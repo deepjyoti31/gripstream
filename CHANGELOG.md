@@ -3,6 +3,24 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased
+
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v2; 0.2 datasets (v1) read
+as before.
+
+### Added
+- Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
+  (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
+  lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),
+  `--depth-codec`, `--depth-unit` and `--depth-resolution`. The loader returns depth in
+  metres and builds fixed-size point clouds per sample (`PointCloudSpec`: farthest-point,
+  random or uniform sampling, colour, transform, crop). The dashboard shows depth in false
+  colour and `gripstream check` flags `depth_dropout`.
+
+### Changed
+- Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
+  data.
+
 ## 0.2.0
 
 Roadmap M9 to M18 (`docs/PLAN.md`). The shard format is still v1: everything new in the

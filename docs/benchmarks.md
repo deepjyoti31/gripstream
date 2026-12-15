@@ -71,3 +71,30 @@ What the first run exposed, and what changed:
 - **Long GOPs and big frames starve a global shuffle** (23 samples/s vs LeRobot's 159). The
   `random_access` profile gets 116, and the new `chunk` shuffle 414 (2.6x LeRobot) while the
   files stay 4.3x smaller.
+
+## Depth and point clouds (M19)
+
+`benchmarks/m19_depth_real.py` packs the depth streams of four real datasets twice, as FFV1
+(the default) and as byte-shuffled zstd, and checks the round trip and the loader's point
+clouds (results in `benchmarks/results/m19_depth_real.json`; 4 cores, no GPU; up to 3
+episodes each):
+
+| Source | Depth | Raw | FFV1 | zstd | FFV1 vs zstd | Round trip | Read, one frame |
+|---|---|---|---|---|---|---|---|
+| TUM RGB-D `freiburg1_xyz` ROS1 bag (Kinect), 1 episode | 1 camera, 798 frames of 480x640 float32 m, 25% NaN | 981 MB | 32.9 MB | 153.2 MB | 4.66x | bit-exact (value tables) | 5.5 ms |
+| Open X-Embodiment NYU Franka Play, 3 episodes | 2 cameras, 284 frames of 128x128 int32 mm | 37 MB | 6.0 MB | 9.9 MB | 1.64x | bit-exact | 0.9 ms |
+| Open X-Embodiment ManiSkill (simulated), 3 episodes | 2 cameras, 436 frames of 256x256 uint16 mm | 114 MB | 2.9 MB | 2.9 MB | 1.01x | bit-exact | 0.9 ms |
+| Open X-Embodiment Stanford RoboCook, 1 episode | 4 cameras, 48 frames of 256x256 float32 mm, continuous | 50 MB | 7.7 MB | 32.3 MB | 4.21x | within 0.5 mm (1 mm steps) | 3.5 ms |
+
+- Kinect depth computed from disparity has a few hundred distinct values per chunk: with value
+  tables the float32 metres of the TUM bag are stored bit-exact, 30x smaller than raw.
+- On simulated depth (ManiSkill) zstd matches FFV1: large flat regions repeat across frames,
+  which zstd finds and an intra-only codec does not. NYU's real depth is 1.6x smaller as FFV1.
+- RoboCook's float depth is continuous (it looks resized), so it is stored in 1 mm steps,
+  within 0.5 mm. Values below half a step (3% to 4% of pixels, down to 1e-20 mm, next to
+  missing depth) and negative values (about 12%) read back as 0, which means invalid.
+- Point clouds from the loader (every valid pixel, `sampling="uniform"`) match an independent
+  pinhole back-projection of the source depth on every checked frame: within 2.3e-7 m
+  (float32 rounding) where depth is exact, and within half a step for RoboCook. The loader
+  builds about 28 samples per second per worker with a 1024-point farthest-point-sampled
+  cloud at 480x640 and 43 to 60 at 128x128 and 256x256.

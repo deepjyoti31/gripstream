@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import IO, Any
 
 MAGIC = b"GSX0"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 _HEADER = struct.Struct("<4sHHI")
 _TRAILER = struct.Struct("<QQ4s")
 

@@ -16,6 +16,13 @@ class StreamKind(str, Enum):
     STATE = "state"  # float array, shape (T, D)
     ACTION = "action"  # float array, shape (T, D)
     OTHER = "other"  # any other numeric array, shape (T, ...)
+    DEPTH = "depth"  # depth images, shape (T, H, W): integer sensor units or float metres
+    POINTS = "points"  # fixed-size point clouds, shape (T, N, C) with x, y, z first
+
+
+# Kinds stored as one image per sample (video codecs), and kinds that are plain vectors.
+IMAGE_KINDS = (StreamKind.CAMERA, StreamKind.DEPTH)
+LOWDIM_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.OTHER)
 
 
 @dataclass
