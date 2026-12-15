@@ -6,7 +6,7 @@ depth, zstd for state and action), and streams them into PyTorch training with a
 dataloader. Everything runs on your
 own machines.
 
-Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
+Status: v0.3.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
 [docs/PLAN.md](docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
 `uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
 
@@ -16,11 +16,11 @@ Releases are built by CI: download the wheel from the GitHub release and install
 extras you need, for example
 
 ```bash
-pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
+pip install "gripstream-0.3.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `all`. To cut a release, bump
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `embed` (search and dedupe), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
 `v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 

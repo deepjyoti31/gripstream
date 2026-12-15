@@ -1,5 +1,5 @@
 name: Release
-# Push a tag like v0.2.0 to build, smoke-test and publish a GitHub release with the wheel and
+# Push a tag like v0.3.0 to build, smoke-test and publish a GitHub release with the wheel and
 # sdist attached. Publishing to PyPI is off unless the repository variable PUBLISH_PYPI is
 # "true" (and PyPI trusted publishing is set up for this repository).
 on:
@@ -18,6 +18,12 @@ jobs:
           version=$(grep -Po '__version__ = "\K[^"]+' src/gripstream/__init__.py)
           test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != v$version"; exit 1; }
       - run: uv build
+      - name: The bare wheel imports without optional extras
+        run: |
+          uv venv /tmp/bare --python 3.10
+          uv pip install --python /tmp/bare "$(ls dist/*.whl)"
+          cd /tmp && /tmp/bare/bin/python -I -c "import gripstream; print(gripstream.__version__)"
+          /tmp/bare/bin/gripstream version
       - name: Smoke test the wheel in a clean venv
         run: |
           uv venv /tmp/clean --python 3.12
