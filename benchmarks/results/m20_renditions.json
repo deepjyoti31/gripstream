@@ -1,0 +1,22 @@
+{
+  "source": "/home/user/data/aloha",
+  "size": "224x224",
+  "pack_s": 82.9,
+  "add_rendition_s": 56.2,
+  "bytes_full": 71243311,
+  "bytes_with_rendition": 86009950,
+  "episodes": 10,
+  "frames": 11000,
+  "extra_bytes": 0.207,
+  "rendition_psnr_min_db": 35.8,
+  "samples_per_s": {
+    "global/rendition": 388.6,
+    "global/resize_on_the_fly": 71.5,
+    "global/full_480x640": 108.0,
+    "chunk/rendition": 508.8,
+    "chunk/resize_on_the_fly": 149.3,
+    "chunk/full_480x640": 304.7
+  },
+  "speedup_global": 5.43,
+  "speedup_chunk": 3.41
+}

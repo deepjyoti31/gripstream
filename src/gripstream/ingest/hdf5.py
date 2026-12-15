@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.depth import as_depth
 from gripstream.ingest.base import Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
@@ -45,6 +46,20 @@ def _decode_jpeg_rows(rows: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
 
 def _is_image(ds: Any) -> bool:
     return ds.dtype == np.uint8 and ds.ndim == 4 and ds.shape[-1] in (1, 3, 4)
+
+
+def _is_depth(key: str, ds: Any) -> bool:
+    """Depth images: keys named like depth, shaped (T, H, W) or (T, H, W, 1)."""
+    if "depth" not in key.lower() or ds.dtype.kind not in "iuf":
+        return False
+    shape = tuple(ds.shape[1:-1]) if ds.ndim == 4 and ds.shape[-1] == 1 else tuple(ds.shape[1:])
+    return len(shape) == 2 and min(shape) >= 8
+
+
+def _is_points(key: str, ds: Any) -> bool:
+    low = key.lower()
+    named = "point" in low or "pcd" in low or "cloud" in low
+    return named and ds.ndim == 3 and 3 <= ds.shape[-1] <= 9 and ds.dtype.kind == "f"
 
 
 # --------------------------------------------------------------------------------------------
@@ -253,6 +268,13 @@ class HDF5Reader(Reader):
                 if _is_image(ds):
                     name = f"observation.images.{key}"
                     streams[name] = Stream(name, StreamKind.CAMERA, ds[()], t.copy())
+                elif _is_depth(key, ds):
+                    name = f"observation.depth.{key}"
+                    streams[name] = Stream(name, StreamKind.DEPTH, as_depth(ds[()]), t.copy())
+                elif _is_points(key, ds):
+                    name = f"observation.points.{key}"
+                    data = np.asarray(ds[()], dtype=np.float32)
+                    streams[name] = Stream(name, StreamKind.POINTS, data, t.copy())
                 else:
                     name = f"observation.{key}"
                     data = np.asarray(ds[()], dtype=np.float32)
@@ -286,6 +308,8 @@ class HDF5Reader(Reader):
                 data: npt.NDArray[Any] = _decode_jpeg_rows(raw)
             elif sm.kind is StreamKind.CAMERA:
                 data = np.asarray(raw)
+            elif sm.kind is StreamKind.DEPTH:
+                data = as_depth(raw)
             else:
                 data = np.asarray(raw, dtype=np.float32)
             if sm.timestamps is not None:

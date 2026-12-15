@@ -14,6 +14,7 @@ Flags are for review; nothing is deleted.
 | `irregular_timestamps` | warn | repeated timestamps or jittery spacing |
 | `frozen_frames` | warn | camera image stops changing while the robot moves |
 | `blank_frames` | warn | black, white or empty frames |
+| `depth_dropout` | warn | a depth stream has fewer than 20% valid pixels for `blank_min_frames` frames or more (`depth_min_valid`) |
 | `camera_desync` | warn | image motion lags or leads joint motion (cross-correlation, vs the dataset's usual lag) |
 | `static_episode` | fail | the robot barely moves at all |
 | `idle_period` | warn / info | long pause mid-episode (info at the start or end) |

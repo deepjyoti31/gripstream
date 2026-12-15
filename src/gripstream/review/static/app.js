@@ -359,8 +359,12 @@ function buildCameras(cams) {
     video.preload = "auto";
     video.src = `${epURL(S.pos)}/video/${encodeURIComponent(name)}.mp4`;
     video.style.aspectRatio = `${c.width} / ${c.height}`;
-    const short = name.replace(/^observation\.images?\./, "");
-    const label = el("span", "label", `${short} · ${c.width}x${c.height} · ${c.fps.toFixed(1)} fps`);
+    const short = name.replace(/^observation\.(images?|depth)\./, "");
+    const what = c.kind === "depth" && c.range
+      ? `depth ${c.range[0].toFixed(2)} to ${c.range[1].toFixed(2)} m · `
+      : "";
+    if (c.kind === "depth") wrap.classList.add("depth");
+    const label = el("span", "label", `${short} · ${what}${c.width}x${c.height} · ${c.fps.toFixed(1)} fps`);
     label.title = name;
     wrap.append(video, label);
     box.append(wrap);

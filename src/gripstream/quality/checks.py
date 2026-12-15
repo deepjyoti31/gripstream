@@ -33,6 +33,7 @@ CHECKS: dict[str, tuple[str, str]] = {
     "dropped_frames": ("warn", "gap in a camera stream's timestamps"),
     "frozen_frames": ("warn", "camera image stops changing while the robot moves"),
     "blank_frames": ("warn", "near-uniform (black, white or empty) camera frames"),
+    "depth_dropout": ("warn", "depth frames where most pixels have no valid depth"),
     "camera_desync": ("warn", "camera motion lags or leads robot motion"),
     "static_episode": ("fail", "the robot barely moves during the whole episode"),
     "idle_period": ("warn", "a long stretch with no robot motion (info at start or end)"),
@@ -395,9 +396,10 @@ def _check_streams_and_timestamps(sig: EpisodeSignals, cfg: QualityConfig) -> li
             groups.setdefault(ts.tobytes(), []).append(name)
     for names in groups.values():
         ts = sig.timestamps[names[0]]
-        has_cam = any(sig.kinds[n] is StreamKind.CAMERA for n in names)
+        image = (StreamKind.CAMERA, StreamKind.DEPTH)
+        has_cam = any(sig.kinds[n] in image for n in names)
         label = names[0] if len(names) == 1 else f"{names[0]} (+{len(names) - 1} on same clock)"
-        stream = next((n for n in names if sig.kinds[n] is StreamKind.CAMERA), names[0])
+        stream = next((n for n in names if sig.kinds[n] in image), names[0])
         steps = np.diff(ts)
         pos = steps[steps > 0]
         if pos.size == 0:
@@ -488,6 +490,31 @@ def _check_cameras(sig: EpisodeSignals, ctx: DatasetContext, cfg: QualityConfig)
                         value=(b - a) / fps,
                     )
                 )
+    return flags
+
+
+def _check_depth(sig: EpisodeSignals, cfg: QualityConfig, metrics: dict[str, float]) -> list[Flag]:
+    flags: list[Flag] = []
+    for name, ds in sig.depth.items():
+        if ds.valid.size == 0:
+            continue
+        metrics[f"depth_valid_frac.{name}"] = round(float(ds.valid.mean()), 4)
+        ts = sig.timestamps[name]
+        low = ds.valid < cfg.depth_min_valid
+        for a, b in _runs(low)[:MAX_RUNS_PER_FLAG]:
+            if b - a < cfg.blank_min_frames:
+                continue
+            flags.append(
+                _flag(
+                    "depth_dropout",
+                    f"{name}: {b - a} frames with under {cfg.depth_min_valid:.0%} valid depth "
+                    f"(lowest {float(np.min(ds.valid[a:b])):.0%})",
+                    stream=name,
+                    span=(a, b),
+                    ts=ts,
+                    value=b - a,
+                )
+            )
     return flags
 
 
@@ -776,6 +803,7 @@ def check_episode(sig: EpisodeSignals, ctx: DatasetContext, config: QualityConfi
     res.flags += _check_length(sig, ctx, config)
     res.flags += _check_streams_and_timestamps(sig, config)
     res.flags += _check_cameras(sig, ctx, config)
+    res.flags += _check_depth(sig, config, m)
     res.flags += _check_desync(sig, ctx, config, m)
     res.flags += _check_motion(sig, ctx, config, m)
     res.flags += _check_spikes(sig, ctx, config, m)

@@ -175,6 +175,9 @@ class _ImageStats:
         }
 
 
+SKIPPED_KINDS = (StreamKind.DEPTH, StreamKind.POINTS)
+
+
 def export_lerobot(
     source: Any,
     out: str | Path,
@@ -184,12 +187,14 @@ def export_lerobot(
     robot_type: str | None = None,
     episodes_per_file: int = 100,
     default_task: str = "",
+    skipped: list[str] | None = None,
 ) -> dict[str, Any]:
     """Write `source` as a LeRobot v3.0 dataset under `out` and return its `info.json`.
 
     `fps` defaults to the first episode's anchor rate, rounded to an integer. `codec` is
     `"h264"` (fast) or `"av1"` (LeRobot's own default, smaller). Data and video files roll
-    over every `episodes_per_file` episodes.
+    over every `episodes_per_file` episodes. Depth and point cloud streams are left out
+    (LeRobot stores video as 8-bit colour); their names are appended to `skipped` if given.
     """
     pa = _pa()
     import pyarrow.parquet as pq
@@ -239,7 +244,13 @@ def export_lerobot(
             rate = int(round(fps if fps else _anchor(ep).rate_hz or 30.0))
         grid = episode_grid(ep, rate)
         n = grid.shape[0]
-        names = [k for k in ep.streams if k not in LEROBOT_RESERVED]
+        names = [
+            k
+            for k, s in ep.streams.items()
+            if k not in LEROBOT_RESERVED and s.kind not in SKIPPED_KINDS
+        ]
+        if not features and skipped is not None:
+            skipped.extend(k for k, s in ep.streams.items() if s.kind in SKIPPED_KINDS)
         if not features:
             for name in names:
                 s = ep.streams[name]

@@ -1,8 +1,9 @@
 # gripstream
 
 On-prem data toolkit for robot learning. gripstream ingests robot datasets (LeRobot, HDF5, Zarr, ROS bag and MCAP, RLDS, video folders),
-packs them into compact sharded `.gsx` files (video codec for cameras, zstd for state and
-action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
+packs them into compact sharded `.gsx` files (video codec for cameras, lossless 16-bit FFV1 for
+depth, zstd for state and action), and streams them into PyTorch training with a fast
+dataloader. Everything runs on your
 own machines.
 
 Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
@@ -82,6 +83,31 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
         for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
             params, loss = train_step(params, batch)
 ```
+
+### Depth and point clouds
+
+Depth images (ROS 16UC1 and 32FC1, RLDS, HDF5, Zarr) pack losslessly as 16-bit FFV1, and
+the loader turns them into metres or into fixed-size point clouds per sample:
+
+```python
+from gripstream.depth import PointCloudSpec
+
+ds = GsxTorchDataset(
+    "data/tum_gsx",
+    point_clouds={"pc": PointCloudSpec("observation.depth.camera", num_points=1024)},
+)  # item["pc"] (1024, 3) metres in the camera frame, item["pc_valid"] (1024,)
+```
+
+Intrinsics come from ROS `CameraInfo` (or `intrinsics=`); colour, a camera-to-base
+transform, a crop box and farthest-point, random or uniform sampling are options. See
+[docs/guide/depth.md](docs/guide/depth.md).
+
+### Training-resolution renditions
+
+`pack --rendition 224x224` (or `gripstream rendition add DATASET 224x224` later) also stores
+every camera and depth stream at the training size. Loaders given `image_size=(224, 224)` read
+that copy and skip decoding full frames; without one they resize on the fly the same way. See
+[docs/guide/renditions.md](docs/guide/renditions.md).
 
 ### Mixing datasets
 
@@ -352,6 +378,7 @@ Flags are for review; nothing is deleted.
 | `irregular_timestamps` | warn | repeated timestamps or jittery spacing |
 | `frozen_frames` | warn | camera image stops changing while the robot moves |
 | `blank_frames` | warn | black, white or empty frames |
+| `depth_dropout` | warn | a depth stream has fewer than 20% valid pixels for `blank_min_frames` frames or more (`depth_min_valid`) |
 | `camera_desync` | warn | image motion lags or leads joint motion (cross-correlation, vs the dataset's usual lag) |
 | `static_episode` | fail | the robot barely moves at all |
 | `idle_period` | warn / info | long pause mid-episode (info at the start or end) |

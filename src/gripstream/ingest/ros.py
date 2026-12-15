@@ -6,10 +6,19 @@ the recording when it embeds them, and from the ROS2 Humble type store otherwise
 
 Without a topic mapping every topic with a supported message type becomes a stream:
 
-- `sensor_msgs/Image` and `sensor_msgs/CompressedImage`: camera streams.
+- `sensor_msgs/Image` and `sensor_msgs/CompressedImage`: camera streams; images with a depth
+  encoding (`16UC1`, `mono16`: millimetres; `32FC1`: metres) become depth streams
+  `observation.depth.<topic>`.
+- `sensor_msgs/PointCloud2`: point cloud streams `observation.points.<topic>` with x, y, z
+  (plus r, g, b in [0, 1] when the cloud has an `rgb` or `rgba` field), when every message of
+  the episode has the same number of points (organised clouds from depth cameras do); for
+  clouds whose size varies, set `num_points` in a topic mapping.
 - `sensor_msgs/JointState`: `position` (plus `velocity` and `effort` when present).
 - Any other message whose numeric fields have a fixed size (poses, twists, wrenches,
   `Float64MultiArray`, ...): one flat float vector per message.
+
+The first `sensor_msgs/CameraInfo` next to an image topic (`<namespace>/camera_info`) gives
+the stream's pinhole intrinsics, kept in the manifest for point clouds from depth.
 
 Stream timestamps are `header.stamp` when the message has a non-zero one, otherwise the
 recording time, in seconds from the earliest message of the episode.
@@ -33,9 +42,10 @@ from gripstream.schema import Episode, Stream, StreamKind
 _IMAGE_TYPES = {"sensor_msgs/msg/Image", "sensor_msgs/Image"}
 _COMPRESSED_TYPES = {"sensor_msgs/msg/CompressedImage", "sensor_msgs/CompressedImage"}
 _JOINT_TYPES = {"sensor_msgs/msg/JointState", "sensor_msgs/JointState"}
-# never streamed by default: variable-sized, static or log data
+_CLOUD_TYPES = {"sensor_msgs/msg/PointCloud2", "sensor_msgs/PointCloud2"}
+_INFO_TYPE = "sensor_msgs/msg/CameraInfo"
+# never streamed by default: static or log data
 _SKIP_TYPES = {
-    "sensor_msgs/msg/PointCloud2",
     "sensor_msgs/msg/CameraInfo",
     "tf2_msgs/msg/TFMessage",
     "tf/msg/tfMessage",
@@ -98,11 +108,21 @@ class TopicMapping:
     field: str | None = None
 
 
+_IMAGE_SUFFIX = r"_(image_raw|image_rect_raw|image_rect_color|image_rect|image_color|image)"
+
+
 def _stream_name(topic: str, kind: StreamKind, suffix: str = "") -> str:
     clean = re.sub(r"[^0-9A-Za-z_]+", "_", topic.strip("/")).strip("_") or "topic"
     if kind is StreamKind.CAMERA:
-        clean = re.sub(r"_(image_raw|image_rect_color|image_color|image)(_compressed)?$", "", clean)
+        clean = re.sub(_IMAGE_SUFFIX + r"(_compressed)?$", "", clean)
         return f"observation.images.{clean}"
+    if kind is StreamKind.DEPTH:
+        clean = re.sub(_IMAGE_SUFFIX + "$", "", clean)
+        clean = re.sub(r"(^|_)depth(_|$)", r"\1", clean).strip("_") or "depth"
+        return f"observation.depth.{clean}"
+    if kind is StreamKind.POINTS:
+        clean = re.sub(r"_(points|point_cloud|pointcloud|cloud)$", "", clean) or "points"
+        return f"observation.points.{clean}"
     base = "action" if kind is StreamKind.ACTION else "observation"
     return f"{base}.{clean}{suffix}"
 
@@ -163,7 +183,35 @@ def _stamp_ns(msg: Any) -> int | None:
 
 
 class UnsupportedImage(ValueError):
-    """An Image message that cannot become an RGB camera stream (for example depth)."""
+    """An Image message that cannot become the stream it was planned as."""
+
+
+# depth encodings: numpy dtype (little-endian) and metres per step (None: already metres)
+DEPTH_ENCODINGS: dict[str, tuple[str, float | None]] = {
+    "16uc1": ("<u2", 0.001),
+    "mono16": ("<u2", 0.001),
+    "32fc1": ("<f4", None),
+}
+
+
+def is_depth_encoding(encoding: str) -> bool:
+    return str(encoding).lower() in DEPTH_ENCODINGS
+
+
+def decode_depth_msg(msg: Any) -> npt.NDArray[Any]:
+    """sensor_msgs/Image with a depth encoding to (H, W): uint16 millimetres or float32 metres
+    (REP 118)."""
+    h, w, enc = int(msg.height), int(msg.width), str(msg.encoding).lower()
+    if enc not in DEPTH_ENCODINGS:
+        raise UnsupportedImage(f"image encoding {msg.encoding!r} is not a depth encoding")
+    dt = np.dtype(DEPTH_ENCODINGS[enc][0])
+    if int(getattr(msg, "is_bigendian", 0)):
+        dt = dt.newbyteorder(">")
+    raw = np.asarray(msg.data, dtype=np.uint8)
+    step = int(msg.step) if msg.step else w * dt.itemsize
+    rows = raw.reshape(h, step)[:, : w * dt.itemsize]
+    out = np.frombuffer(np.ascontiguousarray(rows).tobytes(), dtype=dt).reshape(h, w)
+    return out.astype(dt.newbyteorder("="))
 
 
 def decode_image_msg(msg: Any) -> npt.NDArray[np.uint8]:
@@ -188,6 +236,50 @@ def decode_image_msg(msg: Any) -> npt.NDArray[np.uint8]:
     return np.ascontiguousarray(img)
 
 
+_PC2_TYPES = {1: "i1", 2: "u1", 3: "i2", 4: "u2", 5: "i4", 6: "u4", 7: "f4", 8: "f8"}
+
+
+def decode_pointcloud_msg(msg: Any) -> npt.NDArray[np.float32]:
+    """sensor_msgs/PointCloud2 to (N, 3) float32 x, y, z, or (N, 6) with r, g, b in [0, 1]
+    when the cloud has an `rgb` or `rgba` field (packed as in PCL). Invalid points stay NaN."""
+    fields_ = {str(f.name): (int(f.offset), int(f.datatype)) for f in msg.fields}
+    if not {"x", "y", "z"} <= set(fields_):
+        raise UnsupportedImage(f"point cloud has no x, y, z fields: {sorted(fields_)}")
+    order = ">" if int(getattr(msg, "is_bigendian", 0)) else "<"
+    n = int(msg.width) * int(msg.height)
+    step = int(msg.point_step)
+    raw = np.asarray(msg.data, dtype=np.uint8)
+    row_bytes = int(msg.width) * step
+    if int(msg.row_step) and int(msg.row_step) != row_bytes and int(msg.height) > 1:
+        raw = raw.reshape(int(msg.height), int(msg.row_step))[:, :row_bytes]
+    buf = np.ascontiguousarray(raw).reshape(-1)[: n * step].reshape(n, step)
+
+    def column(name: str, as_type: str | None = None) -> npt.NDArray[Any]:
+        off, code = fields_[name]
+        dt = np.dtype(order + (as_type or _PC2_TYPES[code]))
+        col: npt.NDArray[Any] = buf[:, off : off + dt.itemsize].copy().view(dt).reshape(n)
+        return col
+
+    xyz = np.stack([column("x"), column("y"), column("z")], axis=1).astype(np.float32)
+    colour = next((c for c in ("rgb", "rgba") if c in fields_), None)
+    if colour is None:
+        return xyz
+    packed = column(colour, "u4")
+    rgb = np.stack([(packed >> 16) & 255, (packed >> 8) & 255, packed & 255], axis=1)
+    return np.concatenate([xyz, rgb.astype(np.float32) / 255.0], axis=1)
+
+
+def resample_points(points: npt.NDArray[np.float32], k: int) -> npt.NDArray[np.float32]:
+    """A cloud with exactly `k` points: evenly spaced points when larger, NaN rows appended
+    when smaller. Deterministic."""
+    n = points.shape[0]
+    if n >= k:
+        picked: npt.NDArray[np.float32] = points[np.linspace(0, n - 1, k).round().astype(np.intp)]
+        return picked
+    pad = np.full((k - n, points.shape[1]), np.nan, dtype=np.float32)
+    return np.concatenate([points, pad]).astype(np.float32)
+
+
 def decode_compressed_msg(msg: Any) -> npt.NDArray[np.uint8]:
     try:
         from PIL import Image
@@ -202,8 +294,10 @@ class _Plan:
     name: str
     topic: str
     kind: StreamKind
-    convert: str  # "image", "compressed", "field"
+    convert: str  # "image", "compressed", "depth", "points", "field"
     field: str | None = None
+    num_points: int | None = None  # points: resample every cloud to this many
+    unit: float | None = None  # depth: metres per step of integer depth (default by encoding)
 
 
 # -- reader ----------------------------------------------------------------------------------
@@ -256,12 +350,32 @@ class ROSReader(Reader):
         return rb.highlevel.AnyReader(paths, default_typestore=get_typestore(Stores.ROS2_HUMBLE))
 
     @staticmethod
-    def _plan_from_mapping(name: str, d: dict[str, str]) -> _Plan:
+    def _plan_from_mapping(name: str, d: dict[str, Any]) -> _Plan:
         kind = StreamKind(d.get("kind", "state"))
         convert = "field"
         if kind is StreamKind.CAMERA:
             convert = d.get("convert", "auto")
-        return _Plan(name, d["topic"], kind, convert, d.get("field"))
+        elif kind is StreamKind.DEPTH:
+            convert = "depth"
+        elif kind is StreamKind.POINTS:
+            convert = "points"
+        num = d.get("num_points")
+        unit = d.get("unit")
+        return _Plan(
+            name,
+            d["topic"],
+            kind,
+            convert,
+            d.get("field"),
+            int(num) if num is not None else None,
+            float(unit) if unit is not None else None,
+        )
+
+    @staticmethod
+    def _first_message(reader: Any, conn: Any) -> Any:
+        for c, _, raw in reader.messages(connections=[conn]):
+            return reader.deserialize(raw, c.msgtype)
+        return None
 
     def _auto_plans(self, reader: Any) -> list[_Plan]:
         plans: list[_Plan] = []
@@ -274,12 +388,25 @@ class ROSReader(Reader):
             if t in _SKIP_TYPES:
                 continue
             if t in {_norm_type(x) for x in _IMAGE_TYPES}:
+                first = self._first_message(reader, conn)
+                kind = StreamKind.CAMERA
+                if first is not None and is_depth_encoding(first.encoding):
+                    kind = StreamKind.DEPTH
                 plans.append(
                     _Plan(
-                        _stream_name(conn.topic, StreamKind.CAMERA),
+                        _stream_name(conn.topic, kind),
                         conn.topic,
-                        StreamKind.CAMERA,
-                        "image",
+                        kind,
+                        "depth" if kind is StreamKind.DEPTH else "image",
+                    )
+                )
+            elif t in {_norm_type(x) for x in _CLOUD_TYPES}:
+                plans.append(
+                    _Plan(
+                        _stream_name(conn.topic, StreamKind.POINTS),
+                        conn.topic,
+                        StreamKind.POINTS,
+                        "points",
                     )
                 )
             elif t in {_norm_type(x) for x in _COMPRESSED_TYPES}:
@@ -334,7 +461,15 @@ class ROSReader(Reader):
         values: dict[str, list[Any]] = {p.name: [] for p in plans}
         skipped: dict[str, str] = {}
         times: dict[str, list[int]] = {p.name: [] for p in plans}
+        intrinsics: dict[str, dict[str, Any]] = {}
+        units: dict[str, float] = {}
         with self._open(rec) as reader:
+            infos = {c.topic: c for c in reader.connections if _norm_type(c.msgtype) == _INFO_TYPE}
+            for p in plans:
+                if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+                    info = self._camera_info(reader, infos, p.topic)
+                    if info is not None:
+                        intrinsics[p.name] = info
             conns = [c for c in reader.connections if c.topic in by_topic]
             for conn, log_ns, raw in reader.messages(connections=conns):
                 if all(p.name in skipped for p in by_topic[conn.topic]):
@@ -347,6 +482,10 @@ class ROSReader(Reader):
                         continue
                     try:
                         v = self._convert(p, msg, conn.msgtype)
+                        if p.kind is StreamKind.DEPTH and p.name not in units:
+                            enc_unit = DEPTH_ENCODINGS[str(msg.encoding).lower()][1]
+                            if enc_unit is not None:
+                                units[p.name] = p.unit or enc_unit
                     except UnsupportedImage as e:
                         skipped[p.name] = str(e)
                         values[p.name].clear()
@@ -364,12 +503,24 @@ class ROSReader(Reader):
                 continue
             order = np.argsort(np.asarray(ts, dtype=np.int64), kind="stable")
             t = (np.asarray(ts, dtype=np.int64)[order] - t0).astype(np.float64) / 1e9
-            if p.kind is StreamKind.CAMERA:
+            if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
                 shapes = {v.shape for v in vals}
                 if len(shapes) != 1:
                     skipped[p.name] = f"image size changes: {sorted(shapes)}"
                     continue
                 data: npt.NDArray[Any] = np.stack(vals)[order]
+            elif p.kind is StreamKind.POINTS:
+                if p.num_points is not None:
+                    vals = [resample_points(v, p.num_points) for v in vals]
+                sizes = {v.shape for v in vals}
+                if len(sizes) != 1:
+                    counts = sorted({v.shape[0] for v in vals})
+                    skipped[p.name] = (
+                        f"point count varies ({counts[0]} to {counts[-1]}); set num_points "
+                        "for this topic in a mapping"
+                    )
+                    continue
+                data = np.stack(vals)[order]
             else:
                 sizes = {len(v) for v in vals}
                 if sizes == {0}:  # e.g. JointState without velocity
@@ -390,11 +541,33 @@ class ROSReader(Reader):
                 "start_time_ns": int(t0),
                 "topics": {p.name: p.topic for p in plans if p.name in streams},
                 "skipped_streams": skipped,
+                "intrinsics": {k: v for k, v in intrinsics.items() if k in streams},
+                "depth_units": {k: v for k, v in units.items() if k in streams},
             },
         )
 
+    def _camera_info(self, reader: Any, infos: dict[str, Any], topic: str) -> dict[str, Any] | None:
+        """Intrinsics from the first CameraInfo in the image topic's namespace, if any."""
+        ns = topic.rsplit("/", 1)[0]
+        for cand in (f"{ns}/camera_info", f"{ns.rsplit('/', 1)[0]}/camera_info"):
+            conn = infos.get(cand)
+            if conn is None:
+                continue
+            msg = self._first_message(reader, conn)
+            k = getattr(msg, "k", getattr(msg, "K", None))
+            if msg is None or k is None or not float(np.asarray(k)[0]):
+                continue
+            from gripstream.depth import Intrinsics
+
+            return Intrinsics.from_k(list(np.asarray(k)), int(msg.width), int(msg.height)).to_dict()
+        return None
+
     @staticmethod
     def _convert(p: _Plan, msg: Any, msgtype: str) -> Any:
+        if p.kind is StreamKind.DEPTH:
+            return decode_depth_msg(_get(msg, p.field))
+        if p.kind is StreamKind.POINTS:
+            return decode_pointcloud_msg(_get(msg, p.field))
         if p.kind is StreamKind.CAMERA:
             t = _norm_type(msgtype)
             if p.convert == "compressed" or (

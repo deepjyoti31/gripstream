@@ -84,8 +84,8 @@ class MixtureDataset:
     key_maps: per source, `{source key: target key or None}`. Keys not listed keep their name;
         None drops a key; `*` wildcards are allowed (an exact entry wins). `<key>_is_pad`
         follows its key.
-    image_size: (height, width) to resize every camera key to (nearest neighbour). Needed
-        when sources have cameras of different sizes under the same key.
+    image_size: (height, width) to resize every camera and depth key to (nearest
+        neighbour). Needed when sources have images of different sizes under the same key.
     pad: pad state, action and other low-dim keys whose last axis differs between sources to
         the widest, with zeros, and add `<key>_mask` (True on real dimensions).
 
@@ -129,7 +129,7 @@ class MixtureDataset:
     def _is_camera(self, d: int, src_key: str) -> bool:
         kinds = getattr(self.sources[d], "kinds", {})
         kind = kinds.get(_base(src_key)[0])
-        return kind is not None and str(getattr(kind, "value", kind)) == "camera"
+        return kind is not None and str(getattr(kind, "value", kind)) in ("camera", "depth")
 
     def _mapped(self, d: int, item: Mapping[str, Any]) -> dict[str, tuple[str, Any]]:
         out: dict[str, tuple[str, Any]] = {}

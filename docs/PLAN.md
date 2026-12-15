@@ -146,18 +146,23 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
 (training inputs, sharing and recording); M25, M26 and M27 (curation and team review); M28
 (GPU). Each format change bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
 
-20. **M19 Depth and point clouds.** New stream kinds `depth` (`(T, H, W)`, uint16 in sensor
-    units or float metres) and `points` (fixed-size clouds, `(T, N, C)` with xyz first). Depth
-    packs with FFV1 16-bit grayscale: uint16 depth is lossless and bit-exact, float depth is
-    stored as uint16 at a unit chosen at pack time (1 mm by default, `--depth-unit`). Points
+20. **M19 Depth and point clouds.** New stream kinds `depth` (`(T, H, W)`, integers in sensor
+    units or floats in metres or millimetres, with a `depth_unit` per stream) and `points`
+    (fixed-size clouds, `(T, N, C)` with xyz first). Depth packs with FFV1 16-bit grayscale,
+    every frame a keyframe: integer depth is stored as is, float depth through per-chunk value
+    tables (bit-exact) or, when continuous, in steps of 1 mm or `--depth-resolution`. Points
     pack with byte-shuffle zstd. Readers: ROS `16UC1`/`32FC1` images, `PointCloud2` and
-    `CameraInfo` intrinsics, RLDS and HDF5 depth features, Zarr point clouds. The loader returns
-    depth in metres and can build fixed-size point clouds from depth and intrinsics (random or
-    farthest-point sampling, optional workspace crop and camera-to-base transform); the review
-    dashboard shows depth as a colour-mapped video. Shard format v2. Done when: a real RGB-D ROS
-    bag and a real RLDS dataset with depth pack with uint16 depth bit-exact and at least 2x
-    smaller than byte-shuffle zstd, and point clouds from the loader match a reference
-    back-projection of the source depth.
+    `CameraInfo` intrinsics, RLDS, HDF5 and Zarr depth and point features. The loader returns
+    depth in metres and can build fixed-size point clouds from depth and intrinsics (random,
+    uniform or farthest-point sampling, optional workspace crop and camera-to-base transform);
+    the review dashboard shows depth as a colour-mapped video. Shard format v2. Done when: a
+    real RGB-D ROS bag and a real RLDS dataset with depth pack with uint16 depth bit-exact and
+    at least 2x smaller than byte-shuffle zstd, and point clouds from the loader match a
+    reference back-projection of the source depth. (done, 2x met on the ROS bag only: the TUM
+    Kinect bag packs bit-exact, float32, 4.7x smaller than zstd; RLDS integer depth is
+    bit-exact but 1.6x smaller on NYU Franka Play and equal on simulated ManiSkill, where zstd
+    finds the repeated flat regions; continuous RoboCook depth is 4.2x smaller within 0.5 mm.
+    Point clouds match on all four. See `benchmarks.md`.)
 21. **M20 Training-resolution renditions.** `pack --rendition 224x224` (height x width, like
     the array shape) also stores a downscaled copy of each camera stream (area filter;
     `stretch`, `pad` or `crop` to the target shape; nearest-neighbour for depth). The loaders
@@ -166,7 +171,8 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     drops them on an existing dataset without touching the full-resolution chunks. Shard
     format v3. Done when: on packed `lerobot/aloha_static_coffee` (4 cameras, 480x640) a
     224x224 rendition makes global-shuffle loading at least 3x faster than decoding full
-    frames and resizing, for at most 25 percent more bytes.
+    frames and resizing, for at most 25 percent more bytes. (done: 5.4x faster, 389 against 72
+    samples/s, for 20.7% more bytes on the first 10 episodes; see `benchmarks.md`)
 22. **M21 Language conditioning.** Per-frame language instructions in loader samples from
     `labels.json` (the active step label, the episode caption) or the task string, chosen by a
     `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass

@@ -24,6 +24,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+| [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 
 ## version
 
@@ -85,6 +86,11 @@ gripstream pack [OPTIONS] SOURCE
 | `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
 | `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
 | `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
+| `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
+| `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
+| `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
+| `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
+| `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
 
 ## check
 
@@ -312,6 +318,9 @@ gripstream bench [OPTIONS] PATH
 | `--batches` | `100` | Batches to time after warm-up. |
 | `--chunk-len` | `16` | Action chunk length (0 to disable). |
 | `--shuffle` | `block` | block, chunk, global or none. |
+| `--image-size` |  | Resize cameras and depth to height x width (uses a stored rendition). |
+| `--resize-mode` | `stretch` | stretch, pad or crop. |
+| `--no-renditions` |  | Decode full frames and resize even if a rendition fits. |
 
 ## review
 
@@ -420,3 +429,60 @@ gripstream merge [OPTIONS] PATHS...
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
 | `--overwrite` |  | Replace a non-empty output folder. |
+
+## rendition
+
+Add, drop or list stored training-resolution copies of cameras and depth.
+
+```
+gripstream rendition [OPTIONS] COMMAND [ARGS]...
+```
+
+### rendition add
+
+Encode a SIZE copy of every camera and depth stream; full-resolution data is copied
+unchanged and hashes stay the same.
+
+```
+gripstream rendition add [OPTIONS] PATH SIZE
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `SIZE` | Height x width, for example 224x224. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--mode` | `stretch` | stretch, pad or crop. |
+| `--streams` |  | Comma-separated camera or depth streams (default: all of them). |
+| `--workers` |  | Encoder threads (default: CPU count). |
+
+### rendition drop
+
+Remove a stored rendition.
+
+```
+gripstream rendition drop [OPTIONS] PATH SIZE
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `SIZE` | Height x width, for example 224x224. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--streams` |  | Comma-separated streams (default: all). |
+
+### rendition list
+
+Show the stored renditions of each stream.
+
+```
+gripstream rendition list [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |

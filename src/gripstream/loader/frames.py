@@ -6,17 +6,19 @@ samples are batched and where the arrays end up, so all of them return the same 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_to_cloud
 from gripstream.format.reader import GsxDataset
 from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
-from gripstream.schema import StreamKind
+from gripstream.renditions import MODES, parse_size, resize_frames, size_key
+from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
 
 _INV_255 = np.float32(255.0)
 
@@ -38,10 +40,26 @@ class GsxFrameDataset:
     root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
         arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
+    point_clouds: `{name: PointCloudSpec}` builds a fixed-size point cloud per sample from a
+        depth stream (and optionally a registered camera for colour): `name` holds
+        `(num_points, 3 or 6)` float32 and `<name>_valid` marks real (not repeated) points.
+        With the depth stream in `delta_timestamps`, both gain a leading time axis and
+        `<name>_is_pad` is added.
+    image_size: (height, width) or "224x224" to resize every camera and depth stream to.
+        A stored rendition of that size and `resize_mode` is read when the dataset has one
+        (see `gripstream.renditions`); otherwise full frames are decoded and resized the same
+        way (area filter for cameras, nearest-neighbour for depth). Point clouds always use
+        full-resolution depth.
+    resize_mode: "stretch", "pad" or "crop": how frames fit `image_size`.
+    use_renditions: False always resizes full frames (for comparisons).
     language: add a text instruction to every sample, from the episode task and the
         `labels.json` caption and steps: a `LanguageConfig`, one template such as "{step}",
         a list of templates (first that applies wins) or True for the default
         ("task", "caption", "step"). See `gripstream.loader.language`.
+
+    Depth streams come out as float32 metres with invalid pixels set to 0, `(1, H, W)` for the
+    "chw" layout or `(H, W, 1)` for "hwc". Point cloud streams (kind `points`) come out as
+    stored, `(N, C)` float32, with NaN replaced by 0.
     """
 
     def __init__(
@@ -56,6 +74,10 @@ class GsxFrameDataset:
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
         image_layout: str = "chw",
+        point_clouds: Mapping[str, PointCloudSpec] | None = None,
+        image_size: Any = None,
+        resize_mode: str = "stretch",
+        use_renditions: bool = True,
         language: Any = None,
         **remote: Any,
     ) -> None:
@@ -83,8 +105,53 @@ class GsxFrameDataset:
         self.normalize = normalize
         self.anchor = anchor or next(
             (s for s in ("action", "observation.state") if s in meta),
-            next(s for s in meta if StreamKind(meta[s]["kind"]) is not StreamKind.CAMERA),
+            next(
+                (s for s in meta if StreamKind(meta[s]["kind"]) in LOWDIM_KINDS),
+                next(iter(meta)),
+            ),
         )
+        self.image_size = parse_size(image_size) if image_size is not None else None
+        self.resize_mode = resize_mode
+        if resize_mode not in MODES:
+            raise ValueError(f"resize_mode must be one of {MODES}")
+        self._src: dict[str, str] = {}  # stream -> stored rendition to read instead
+        self._resize: set[str] = set()  # streams resized after decoding
+        if self.image_size is not None:
+            key = size_key(self.image_size)
+            for s in self.streams:
+                if self.kinds[s] not in IMAGE_KINDS:
+                    continue
+                r = (meta[s].get("renditions") or {}).get(key)
+                if use_renditions and r is not None and r.get("mode") == resize_mode:
+                    self._src[s] = f"{s}@{key}"
+                else:
+                    self._resize.add(s)
+        self.depth_units = {
+            s: float(meta[s]["depth_unit"]) if meta[s].get("depth_unit") is not None else None
+            for s in meta
+            if StreamKind(meta[s]["kind"]) is StreamKind.DEPTH
+        }
+        self.point_clouds: dict[str, PointCloudSpec] = {}
+        self._cloud_intr: dict[str, Intrinsics] = {}
+        for pc_name, spec in (point_clouds or {}).items():
+            if isinstance(spec, Mapping):
+                spec = PointCloudSpec(**spec)
+            if pc_name in meta:
+                raise ValueError(f"point cloud name {pc_name!r} is already a stream")
+            if spec.depth not in self.depth_units:
+                raise KeyError(f"point cloud {pc_name!r}: {spec.depth!r} is not a depth stream")
+            if spec.rgb is not None and spec.rgb not in meta:
+                raise KeyError(f"point cloud {pc_name!r}: no camera stream {spec.rgb!r}")
+            intr = spec._intr
+            if intr is None and meta[spec.depth].get("intrinsics"):
+                intr = Intrinsics.from_any(meta[spec.depth]["intrinsics"])
+            if intr is None:
+                raise ValueError(
+                    f"point cloud {pc_name!r}: {spec.depth!r} has no intrinsics in the "
+                    "manifest; pass PointCloudSpec(intrinsics=(fx, fy, cx, cy))"
+                )
+            self.point_clouds[pc_name] = spec
+            self._cloud_intr[pc_name] = intr
         lengths = [e["length"] for e in self.ds.episodes]
         self.index = FrameIndex(lengths, episodes)
         rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
@@ -119,19 +186,33 @@ class GsxFrameDataset:
         anchor_rate = float(meta[self.anchor]["rate_hz"]) or 1.0
         seg_bytes = 0
         for s in self.streams:
-            if self.kinds[s] is StreamKind.CAMERA:
+            if self.kinds[s] in IMAGE_KINDS:
                 h, w = meta[s]["shape"][:2]
+                if self.image_size is not None and s in self._src:
+                    h, w = self.image_size
                 frames = max(1, round(gop_s * (float(meta[s]["rate_hz"]) or anchor_rate)))
-                seg_bytes += int(h) * int(w) * 3 // 2 * frames
+                per = 2 if self.kinds[s] is StreamKind.DEPTH else 3 / 2  # gray16 or yuv420p
+                seg_bytes += int(int(h) * int(w) * per) * frames
         return max(1, round(gop_s * anchor_rate)), seg_bytes
 
     def convert(self, name: str, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
-        """Turn raw stream samples into model inputs: image layout and dtype, normalisation."""
-        if self.kinds[name] is StreamKind.CAMERA:
+        """Turn raw stream samples into model inputs: size, image layout and dtype,
+        normalisation."""
+        kind = self.kinds[name]
+        if name in self._resize:
+            arr = resize_frames(arr, self.image_size, self.resize_mode, kind)
+        if kind is StreamKind.CAMERA:
             if self.image_layout == "chw":
                 arr = np.moveaxis(arr, -1, -3)
             arr = np.ascontiguousarray(arr)
             return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+        if kind is StreamKind.DEPTH:
+            m = depth_in_metres(arr, self.depth_units.get(name))
+            return np.ascontiguousarray(
+                m[..., None, :, :] if self.image_layout == "chw" else m[..., None]
+            )
+        if kind is StreamKind.POINTS:
+            return np.nan_to_num(np.asarray(arr, dtype=np.float32), copy=False)
         if self.normalize and name in self._norm:
             mean, std = self._norm[name]
             arr = ((arr - mean) / std).astype(np.float32)
@@ -164,7 +245,8 @@ class GsxFrameDataset:
             ts = self.ds.timestamps(ep, name)
             if name in self.delta:
                 idx, pad = nearest_indices(ts, t0 + self.delta[name], self.tolerance)
-                item[name] = self.convert(name, self.ds.read_indices(ep, name, idx))
+                src = self._src.get(name, name)
+                item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
                 item[f"{name}_is_pad"] = pad
             else:
                 if self._is_aligned(ep, name, anchor_ts):
@@ -182,8 +264,42 @@ class GsxFrameDataset:
                     item[name] = self.convert(name, block)
                     item[f"{name}_is_pad"] = pad
                 else:
-                    item[name] = self.convert(name, self.ds.read(ep, name, j, j + 1)[0])
+                    src = self._src.get(name, name)
+                    item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1)[0])
+        for pc_name, spec in self.point_clouds.items():
+            self._add_cloud(item, int(i), ep, t0, pc_name, spec)
         return item
+
+    def _frame_at(self, ep: int, name: str, t: npt.NDArray[np.float64]) -> tuple[Any, Any]:
+        """Samples of `name` nearest to times `t`, and which of them fall outside the episode."""
+        idx, pad = nearest_indices(self.ds.timestamps(ep, name), t, self.tolerance)
+        return self.ds.read_indices(ep, name, idx), pad
+
+    def _add_cloud(
+        self, item: dict[str, Any], i: int, ep: int, t0: float, name: str, spec: PointCloudSpec
+    ) -> None:
+        offsets = self.delta.get(spec.depth)
+        times = t0 + (offsets if offsets is not None else np.zeros(1))
+        depth, pad = self._frame_at(ep, spec.depth, times)
+        rgb = self._frame_at(ep, spec.rgb, times)[0] if spec.rgb is not None else None
+        unit = self.depth_units.get(spec.depth)
+        rng = np.random.default_rng([spec.seed, i])
+        clouds, valid = [], []
+        for k in range(depth.shape[0]):
+            cloud, is_fill = depth_to_cloud(
+                depth_in_metres(depth[k], unit, np.float64),
+                spec,
+                self._cloud_intr[name],
+                None if rgb is None else rgb[k],
+                rng,
+            )
+            clouds.append(cloud)
+            valid.append(~is_fill)
+        if offsets is None:
+            item[name], item[f"{name}_valid"] = clouds[0], valid[0]
+        else:
+            item[name], item[f"{name}_valid"] = np.stack(clouds), np.stack(valid)
+            item[f"{name}_is_pad"] = pad
 
 
 def collate(items: Sequence[dict[str, Any]]) -> dict[str, Any]:
