@@ -10,7 +10,7 @@ Needs PyAV >= 19.1 (its wheels include FFmpeg's CUDA decoder) and a CUDA build o
 1. environment: GPUs, driver, PyTorch and PyAV versions, whether FFmpeg can decode on CUDA;
 2. correctness: 64 random samples decoded on the GPU match the CPU worker path (PSNR, max
    difference), every camera was decoded by NVDEC (no software fallback), images are on the
-   GPU;
+   GPU; then the same at `image_size=(224, 224)` (frames resized on the GPU);
 3. throughput: loader samples/s with cameras decoded in CPU workers vs on the GPU, for the
    same batches (`shuffle="chunk"`, the fast setting for large cameras);
 4. multi-GPU: with 2 or more GPUs, a 2-epoch DDP run under torchrun (NCCL, GPU decode,
@@ -95,8 +95,10 @@ def environment(device: str) -> dict[str, Any]:
     return env
 
 
-def correctness(root: Path, device: str, samples: int = 64) -> dict[str, Any]:
-    kw: dict[str, Any] = dict(chunk_len=8, image_dtype="uint8")
+def correctness(
+    root: Path, device: str, samples: int = 64, image_size: Any = None
+) -> dict[str, Any]:
+    kw: dict[str, Any] = dict(chunk_len=8, image_dtype="uint8", image_size=image_size)
     worker = GsxTorchDataset(root, **kw)
     on_device = GsxTorchDataset(root, video_decode="device", **kw)
     rng = np.random.default_rng(0)
@@ -284,6 +286,9 @@ def main() -> None:
         print("checking GPU decode against CPU decode...", flush=True)
         report["correctness"] = correctness(root, args.device)
         print(json.dumps(report["correctness"], indent=2), flush=True)
+        print("checking GPU decode + resize to 224x224 against the workers...", flush=True)
+        report["correctness_resized"] = correctness(root, args.device, image_size=(224, 224))
+        print(json.dumps(report["correctness_resized"], indent=2), flush=True)
 
         print("timing the loader...", flush=True)
         runs = [
@@ -305,7 +310,11 @@ def main() -> None:
         else:
             report["multi_gpu"] = {"skipped": "needs 2 or more GPUs"}
 
-    checks = [report["correctness"]["ok"], report["multi_gpu"].get("ok", True)]
+    checks = [
+        report["correctness"]["ok"],
+        report["correctness_resized"]["ok"],
+        report["multi_gpu"].get("ok", True),
+    ]
     report["ok"] = all(checks)
     args.out.write_text(json.dumps(report, indent=2))
     print(f"\n{'ALL CHECKS PASSED' if report['ok'] else 'SOME CHECKS FAILED'}; wrote {args.out}")

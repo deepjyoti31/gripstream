@@ -1,0 +1,505 @@
+{
+  "tum_fr1_xyz": {
+    "source": "/home/user/data/ros/fr1_xyz.bag",
+    "episodes": 1,
+    "read_s": 83.8,
+    "streams": {
+      "observation.depth.camera": {
+        "dtype": "float32",
+        "shape": [
+          480,
+          640
+        ],
+        "frames": 798,
+        "rate_hz": 30.74,
+        "min": 0.5368302464485168,
+        "max": 7.1748270988464355,
+        "nan_frac": 0.24308753247049916
+      }
+    },
+    "raw_bytes": 980582400,
+    "ffv1": {
+      "depth_bytes": 32854070,
+      "ratio_vs_raw": 29.85,
+      "pack_s": 5.7,
+      "random_frame_read_ms": 5.47,
+      "streams": {
+        "observation.depth.camera": {
+          "depth_unit_m": 1.0,
+          "codec": "ffv1",
+          "chunks_with_value_table": "7/7",
+          "bit_exact": true,
+          "depth_step_m": 0.001,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        }
+      }
+    },
+    "zstd": {
+      "depth_bytes": 153176359,
+      "ratio_vs_raw": 6.4,
+      "pack_s": 16.1,
+      "random_frame_read_ms": 3.24,
+      "streams": {
+        "observation.depth.camera": {
+          "depth_unit_m": 1.0,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/798",
+          "bit_exact": true,
+          "depth_step_m": 0.0,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        }
+      }
+    },
+    "ffv1_vs_zstd": 4.66,
+    "point_clouds": {
+      "observation.depth.camera": {
+        "intrinsics": {
+          "fx": 525.0,
+          "fy": 525.0,
+          "cx": 319.5,
+          "cy": 239.5,
+          "width": 640,
+          "height": 480
+        },
+        "max_abs_diff_m": 1.0603950117982208e-07,
+        "bound_m": 1e-05,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 27.6
+      }
+    }
+  },
+  "maniskill": {
+    "source": "/home/user/data/oxe/maniskill_dataset_converted_externally_to_rlds",
+    "episodes": 3,
+    "read_s": 4.5,
+    "streams": {
+      "observation.depth.depth": {
+        "dtype": "uint16",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 436,
+        "rate_hz": 10.0,
+        "min": 0.0,
+        "max": 8745.0,
+        "nan_frac": 0.0
+      },
+      "observation.depth.wrist_depth": {
+        "dtype": "uint16",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 436,
+        "rate_hz": 10.0,
+        "min": 26.0,
+        "max": 280.0,
+        "nan_frac": 0.0
+      }
+    },
+    "raw_bytes": 114294784,
+    "ffv1": {
+      "depth_bytes": 2898251,
+      "ratio_vs_raw": 39.44,
+      "pack_s": 0.6,
+      "random_frame_read_ms": 0.93,
+      "streams": {
+        "observation.depth.depth": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "12/12",
+          "bit_exact": true
+        },
+        "observation.depth.wrist_depth": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/12",
+          "bit_exact": true
+        }
+      }
+    },
+    "zstd": {
+      "depth_bytes": 2941298,
+      "ratio_vs_raw": 38.86,
+      "pack_s": 0.6,
+      "random_frame_read_ms": 2.47,
+      "streams": {
+        "observation.depth.depth": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/56",
+          "bit_exact": true
+        },
+        "observation.depth.wrist_depth": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/56",
+          "bit_exact": true
+        }
+      }
+    },
+    "ffv1_vs_zstd": 1.01,
+    "point_clouds": {
+      "observation.depth.depth": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 2.2888183615066282e-07,
+        "bound_m": 1e-05,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 45.9
+      },
+      "observation.depth.wrist_depth": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 5.817413328834675e-08,
+        "bound_m": 1e-05,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 43.3
+      }
+    }
+  },
+  "nyu_franka_play": {
+    "source": "/home/user/data/oxe/nyu_franka_play_dataset_converted_externally_to_rlds",
+    "episodes": 3,
+    "read_s": 5.1,
+    "streams": {
+      "observation.depth.depth_additional_view": {
+        "dtype": "int32",
+        "shape": [
+          128,
+          128
+        ],
+        "frames": 284,
+        "rate_hz": 10.0,
+        "min": 0.0,
+        "max": 2188.0,
+        "nan_frac": 0.0
+      },
+      "observation.depth.depth": {
+        "dtype": "int32",
+        "shape": [
+          128,
+          128
+        ],
+        "frames": 284,
+        "rate_hz": 10.0,
+        "min": 0.0,
+        "max": 2697.0,
+        "nan_frac": 0.0
+      }
+    },
+    "raw_bytes": 37224448,
+    "ffv1": {
+      "depth_bytes": 6027842,
+      "ratio_vs_raw": 6.18,
+      "pack_s": 0.2,
+      "random_frame_read_ms": 0.94,
+      "streams": {
+        "observation.depth.depth_additional_view": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/9",
+          "bit_exact": true
+        },
+        "observation.depth.depth": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/9",
+          "bit_exact": true
+        }
+      }
+    },
+    "zstd": {
+      "depth_bytes": 9898936,
+      "ratio_vs_raw": 3.76,
+      "pack_s": 0.2,
+      "random_frame_read_ms": 1.49,
+      "streams": {
+        "observation.depth.depth_additional_view": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/19",
+          "bit_exact": true
+        },
+        "observation.depth.depth": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/19",
+          "bit_exact": true
+        }
+      }
+    },
+    "ffv1_vs_zstd": 1.64,
+    "point_clouds": {
+      "observation.depth.depth_additional_view": {
+        "intrinsics": {
+          "fx": 128.0,
+          "fy": 128.0,
+          "cx": 63.5,
+          "cy": 63.5
+        },
+        "max_abs_diff_m": 1.182556150780556e-07,
+        "bound_m": 1e-05,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 55.4
+      },
+      "observation.depth.depth": {
+        "intrinsics": {
+          "fx": 128.0,
+          "fy": 128.0,
+          "cx": 63.5,
+          "cy": 63.5
+        },
+        "max_abs_diff_m": 1.182556150780556e-07,
+        "bound_m": 1e-05,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 59.7
+      }
+    }
+  },
+  "stanford_robocook": {
+    "source": "/home/user/data/oxe/stanford_robocook_converted_externally_to_rlds",
+    "episodes": 1,
+    "read_s": 1.9,
+    "streams": {
+      "observation.depth.depth_2": {
+        "dtype": "float32",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 48,
+        "rate_hz": 10.0,
+        "min": -390.9551696777344,
+        "max": 2493.64501953125,
+        "nan_frac": 0.0
+      },
+      "observation.depth.depth_1": {
+        "dtype": "float32",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 48,
+        "rate_hz": 10.0,
+        "min": -423.3748474121094,
+        "max": 2618.41357421875,
+        "nan_frac": 0.0
+      },
+      "observation.depth.depth_4": {
+        "dtype": "float32",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 48,
+        "rate_hz": 10.0,
+        "min": -480.3832092285156,
+        "max": 2551.681396484375,
+        "nan_frac": 0.0
+      },
+      "observation.depth.depth_3": {
+        "dtype": "float32",
+        "shape": [
+          256,
+          256
+        ],
+        "frames": 48,
+        "rate_hz": 10.0,
+        "min": -491.832763671875,
+        "max": 2517.36962890625,
+        "nan_frac": 0.0
+      }
+    },
+    "raw_bytes": 50331648,
+    "ffv1": {
+      "depth_bytes": 7672826,
+      "ratio_vs_raw": 6.56,
+      "pack_s": 0.5,
+      "random_frame_read_ms": 3.46,
+      "streams": {
+        "observation.depth.depth_2": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/2",
+          "bit_exact": false,
+          "depth_step_m": 0.001,
+          "max_error_m": 0.0005,
+          "tiny_px": 116987,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_1": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/2",
+          "bit_exact": false,
+          "depth_step_m": 0.001,
+          "max_error_m": 0.0005,
+          "tiny_px": 92664,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_4": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/2",
+          "bit_exact": false,
+          "depth_step_m": 0.001,
+          "max_error_m": 0.0005,
+          "tiny_px": 62664,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_3": {
+          "depth_unit_m": 0.001,
+          "codec": "ffv1",
+          "chunks_with_value_table": "0/2",
+          "bit_exact": false,
+          "depth_step_m": 0.001,
+          "max_error_m": 0.0005,
+          "tiny_px": 74791,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        }
+      }
+    },
+    "zstd": {
+      "depth_bytes": 32272727,
+      "ratio_vs_raw": 1.56,
+      "pack_s": 1.0,
+      "random_frame_read_ms": 2.01,
+      "streams": {
+        "observation.depth.depth_2": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/12",
+          "bit_exact": true,
+          "depth_step_m": 0.0,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_1": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/12",
+          "bit_exact": true,
+          "depth_step_m": 0.0,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_4": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/12",
+          "bit_exact": true,
+          "depth_step_m": 0.0,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        },
+        "observation.depth.depth_3": {
+          "depth_unit_m": 0.001,
+          "codec": "zstd-shuffle",
+          "chunks_with_value_table": "0/12",
+          "bit_exact": true,
+          "depth_step_m": 0.0,
+          "max_error_m": 0.0,
+          "tiny_px": 0,
+          "lost_valid_px": 0,
+          "new_valid_px": 0,
+          "within_half_step": true
+        }
+      }
+    },
+    "ffv1_vs_zstd": 4.21,
+    "point_clouds": {
+      "observation.depth.depth_2": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 0.0005000281333923384,
+        "bound_m": 0.0007590234375,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 45.5
+      },
+      "observation.depth.depth_1": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 0.0005000276565552131,
+        "bound_m": 0.0007590234375,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 44.7
+      },
+      "observation.depth.depth_4": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 0.0005000553131102592,
+        "bound_m": 0.0007590234375,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 43.6
+      },
+      "observation.depth.depth_3": {
+        "intrinsics": {
+          "fx": 256.0,
+          "fy": 256.0,
+          "cx": 127.5,
+          "cy": 127.5
+        },
+        "max_abs_diff_m": 0.0005000157356261914,
+        "bound_m": 0.0007590234375,
+        "matches": true,
+        "point_count_mismatches": 0,
+        "fps1024_samples_per_s": 45.1
+      }
+    }
+  }
+}

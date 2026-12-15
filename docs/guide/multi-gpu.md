@@ -84,6 +84,10 @@ for batch in loader:
   memory. With `shuffle="chunk"` it also sets how many GOPs the sampler mixes at once.
 - Images match the CPU path to within YUV to RGB rounding (PSNR above 45 dB, at most 3 levels
   apart; lossless FFV1 streams are identical). Low-dim values are unchanged.
+- `image_size=` works the same way: a stored [rendition](renditions.md) of that size is
+  decoded on the GPU when the dataset has one, else full frames are decoded and resized on the
+  GPU with the workers' filter (area average when shrinking). Depth streams and point clouds
+  are still read in the workers.
 - Needs PyAV 19.1 or newer (`pip install -U av`): its wheels include FFmpeg's CUDA decoder,
   so nothing else has to be installed, and an NVIDIA driver. H.264 decodes on every NVDEC
   GPU, AV1 only where NVIDIA's decoder supports it (recent GPUs). FFV1, frames below NVDEC's

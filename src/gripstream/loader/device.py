@@ -10,6 +10,11 @@ On a CPU device, or when the GPU cannot decode a stream, the same path decodes i
 so the samples are the same everywhere (to within rounding of the YUV to RGB conversion,
 PSNR above 45 dB against the worker path).
 
+With `image_size`, a stored rendition of that size is decoded when the dataset has one, as in
+the workers. Otherwise full frames are decoded and resized on the device with the filter the
+workers use (an area average when shrinking, linear interpolation when growing), which
+agrees with the worker path to within rounding on natural images.
+
 Decoding and the YUV to RGB conversion are enqueued on the device's default CUDA stream (the
 stream FFmpeg copies decoded frames on); batches handed to a training loop on any other
 stream are synchronised with an event.
@@ -31,6 +36,7 @@ import torch
 
 from gripstream.format.reader import _LRU, CameraChunks
 from gripstream.loader.distributed import set_epoch as _set_epoch
+from gripstream.renditions import geometry
 from gripstream.schema import StreamKind
 from gripstream.video import PacketDecoder, decode_frames
 
@@ -70,6 +76,66 @@ def yuv420_to_rgb(
     return rgb.clamp_(0, 255).to(torch.uint8)
 
 
+def _axis_weights(n_in: int, n_out: int, device: torch.device) -> torch.Tensor:
+    """(n_out, n_in) resampling matrix for one image axis: the exact area average of the
+    covered source pixels when shrinking (as swscale's AREA filter), linear interpolation
+    between pixel centres when growing."""
+    if n_out == n_in:
+        return torch.eye(n_in, device=device)
+    i = torch.arange(n_out, dtype=torch.float64)
+    j = torch.arange(n_in, dtype=torch.float64)
+    if n_out < n_in:
+        s = n_in / n_out
+        lo, hi = (i * s)[:, None], ((i + 1) * s)[:, None]
+        w = (torch.minimum(hi, j[None] + 1) - torch.maximum(lo, j[None])).clamp(min=0) / s
+    else:
+        x = ((i + 0.5) * n_in / n_out - 0.5).clamp(0, n_in - 1)
+        j0 = x.floor().to(torch.int64)
+        j1 = (j0 + 1).clamp(max=n_in - 1)
+        frac = x - j0
+        w = torch.zeros(n_out, n_in, dtype=torch.float64)
+        rows = torch.arange(n_out)
+        w.index_put_((rows, j0), 1 - frac, accumulate=True)
+        w.index_put_((rows, j1), frac, accumulate=True)
+    return w.to(device=device, dtype=torch.float32)
+
+
+def resize_images(
+    images: torch.Tensor,
+    size: Any,
+    mode: str = "stretch",
+    weights: dict[tuple[int, int], torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """Resize (N, C, H, W) uint8 images to `size` by `mode` ("stretch", "pad" or "crop") on
+    their device, the way `gripstream.renditions.resize_frames` resizes camera frames.
+
+    weights: optional cache of axis matrices, reused across calls.
+    """
+    h, w = int(images.shape[-2]), int(images.shape[-1])
+    g = geometry((h, w), size, mode)
+    top, bottom, left, right = g.crop
+    if g.size == (h, w) and (top, bottom, left, right) == (0, h, 0, w):
+        return images
+    cache = weights if weights is not None else {}
+
+    def axis(n_in: int, n_out: int) -> torch.Tensor:
+        m = cache.get((n_in, n_out))
+        if m is None or m.device != images.device:
+            m = cache[(n_in, n_out)] = _axis_weights(n_in, n_out, images.device)
+        return m
+
+    src = images[..., top:bottom, left:right].to(torch.float32)
+    sh, sw = g.scaled
+    scaled = axis(bottom - top, sh) @ src @ axis(right - left, sw).T
+    scaled = scaled.round_().clamp_(0, 255).to(torch.uint8)
+    if g.scaled == g.size:
+        return scaled
+    out = torch.zeros((*images.shape[:-2], *g.size), dtype=torch.uint8, device=images.device)
+    oy, ox = g.offset
+    out[..., oy : oy + sh, ox : ox + sw] = scaled
+    return out
+
+
 @dataclass
 class _Chunk:
     """Decoded frames of one video chunk on the device: YUV planes, or RGB."""
@@ -98,8 +164,10 @@ class DeviceFrameDecoder:
     Chunks are decoded `threads` at a time and kept in a cache of `cache_bytes` (default:
     the dataset's `device_cache_bytes`) of device memory, as YUV planes. Like the CPU
     reader, the first read of a chunk decodes only up to the frame it needs and a second
-    miss decodes the whole chunk. `hw_fallbacks` lists streams that the GPU could not decode
-    (they were decoded in software instead), `stats` counts work done.
+    miss decodes the whole chunk. The dataset's `image_size` is honoured as in the workers:
+    a matching stored rendition is decoded, else full frames are resized on the device.
+    `hw_fallbacks` lists streams that the GPU could not decode (they were decoded in
+    software instead), `stats` counts work done.
     """
 
     def __init__(
@@ -119,7 +187,23 @@ class DeviceFrameDecoder:
         self.device = device
         self.cameras = [s for s in dataset.streams if dataset.kinds[s] is StreamKind.CAMERA]
         meta = self.ds.manifest["streams"]
-        self.sizes = {s: (int(meta[s]["shape"][0]), int(meta[s]["shape"][1])) for s in self.cameras}
+        renditions: dict[str, str] = getattr(dataset, "_src", {})
+        resized: set[str] = getattr(dataset, "_resize", set())
+        self.image_size = getattr(dataset, "image_size", None)
+        self.resize_mode = getattr(dataset, "resize_mode", "stretch")
+        # the stored stream each camera is read from: itself or a rendition ("cam@224x224")
+        self.source = {s: renditions.get(s, s) for s in self.cameras}
+        self.resized = {s for s in self.cameras if s in resized}
+        self.decoded: dict[str, tuple[int, int]] = {}
+        for s in self.cameras:
+            base, _, key = self.source[s].partition("@")
+            shape = meta[base]["renditions"][key]["shape"] if key else meta[base]["shape"]
+            self.decoded[s] = (int(shape[0]), int(shape[1]))
+        self.sizes: dict[str, tuple[int, int]] = dict(self.decoded)
+        if self.image_size is not None:
+            th, tw = self.image_size
+            self.sizes.update({s: (int(th), int(tw)) for s in self.resized})
+        self._weights: dict[tuple[int, int], torch.Tensor] = {}
         self.cache = _LRU(dataset.device_cache_bytes if cache_bytes is None else cache_bytes)
         hw = f"cuda:{device.index}" if device.type == "cuda" else None
         self.decoder = PacketDecoder(threads=1, hw_device=hw)
@@ -142,7 +226,7 @@ class DeviceFrameDecoder:
         key = (ep, name)
         lay = self._layouts.get(key)
         if lay is None:
-            lay = self._layouts[key] = self.ds.camera_chunks(ep, name)
+            lay = self._layouts[key] = self.ds.camera_chunks(ep, self.source[name])
         return lay
 
     # -- decoding chunks ---------------------------------------------------------------------
@@ -154,7 +238,7 @@ class DeviceFrameDecoder:
 
     def _decode_chunk(self, name: str, ep: int, ci: int, need: int) -> _Chunk:
         lay = self._layout(ep, name)
-        raw = self.ds.read_chunk(ep, name, ci)
+        raw = self.ds.read_chunk(ep, self.source[name], ci)
         count = int(lay.counts[ci])
         h, w = int(lay.shape[0]), int(lay.shape[1])
         if lay.container != "packets":  # format v0: one small video file per chunk
@@ -251,6 +335,7 @@ class DeviceFrameDecoder:
         arr = arr.astype(np.int64, copy=False)
         lead = arr.shape[:-1]
         h, w = self.sizes[name]
+        dh, dw = self.decoded[name]
         flat = arr.reshape(-1, 2)
         if flat.shape[0] == 0:
             return self._finish(torch.zeros((0, 3, h, w), dtype=torch.uint8), lead, h, w)
@@ -269,7 +354,9 @@ class DeviceFrameDecoder:
             needs[(ep, ci)] = max(needs.get((ep, ci), 0), off + 1)
         chunks = self._chunks(name, needs)
         with self._default_stream():
-            images = self._gather(chunks, eps, chunk_of, offset, h, w)
+            images = self._gather(chunks, eps, chunk_of, offset, dh, dw)
+            if name in self.resized:
+                images = resize_images(images, self.image_size, self.resize_mode, self._weights)
             inv = torch.as_tensor(np.asarray(inverse).reshape(-1), device=self.device)
             images = images.index_select(0, inv)
             self.stats["frames_served"] += int(flat.shape[0])

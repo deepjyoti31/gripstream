@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.depth import as_depth
 from gripstream.ingest.base import Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
@@ -58,6 +59,13 @@ def _is_image_shape(shape: tuple[int, ...]) -> bool:
 
 
 def _default_kind(key: str, shape: tuple[int, ...]) -> StreamKind:
+    low = key.lower()
+    if "depth" in low:
+        hw = shape[1:-1] if len(shape) == 4 and shape[-1] == 1 else shape[1:]
+        if len(hw) == 2 and min(hw) >= 8:
+            return StreamKind.DEPTH
+    if ("point" in low or "cloud" in low) and len(shape) == 3 and 3 <= shape[-1] <= 9:
+        return StreamKind.POINTS
     if _is_image_shape(shape):
         return StreamKind.CAMERA
     if key in _ACTION_KEYS:
@@ -72,6 +80,10 @@ def _default_name(key: str, kind: StreamKind) -> str:
         return "action"
     if kind is StreamKind.CAMERA:
         return f"observation.images.{key}"
+    if kind is StreamKind.DEPTH:
+        return f"observation.depth.{key}"
+    if kind is StreamKind.POINTS:
+        return f"observation.points.{key}"
     if key == "state":
         return "observation.state"
     return f"observation.{key}"
@@ -170,6 +182,8 @@ class ZarrReader(Reader):
                 raw = np.asarray(data[key][start:end])
                 if kind is StreamKind.CAMERA:
                     arr: npt.NDArray[Any] = to_uint8_frames(raw)
+                elif kind is StreamKind.DEPTH:
+                    arr = as_depth(raw)
                 elif raw.dtype.kind == "f":
                     arr = raw.astype(np.float32, copy=False)
                 else:

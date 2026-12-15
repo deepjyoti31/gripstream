@@ -7,6 +7,7 @@ Low-dim streams are kept whole: they are small, and some checks need dataset-wid
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -60,6 +61,37 @@ class CameraSignal:
 
 
 @dataclass
+class DepthSignal:
+    """Per-frame summary of one depth stream."""
+
+    valid: npt.NDArray[np.float32]  # (T,) fraction of pixels with a valid (finite, > 0) depth
+    median: npt.NDArray[np.float32]  # (T,) median valid depth (sensor units or metres), 0 if none
+
+    @classmethod
+    def from_frames(cls, chunks: Iterable[npt.NDArray[Any]]) -> DepthSignal:
+        valid: list[npt.NDArray[np.float32]] = []
+        median: list[npt.NDArray[np.float32]] = []
+        for frames in chunks:
+            if frames.shape[0] == 0:
+                continue
+            h, w = frames.shape[1], frames.shape[2]
+            step = max(1, max(h, w) // 160)
+            small = frames[:, ::step, ::step].astype(np.float32)
+            ok = np.isfinite(small) & (small > 0)
+            valid.append(ok.mean(axis=(1, 2)).astype(np.float32))
+            masked = np.where(ok, small, np.nan)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # all-invalid frames
+                med = np.nan_to_num(np.nanmedian(masked.reshape(masked.shape[0], -1), axis=1))
+            median.append(med.astype(np.float32))
+        empty = np.zeros(0, dtype=np.float32)
+        return cls(
+            valid=np.concatenate(valid) if valid else empty,
+            median=np.concatenate(median) if median else empty,
+        )
+
+
+@dataclass
 class EpisodeSignals:
     """Everything the checks need from one episode."""
 
@@ -70,6 +102,7 @@ class EpisodeSignals:
     timestamps: dict[str, F64]
     lowdim: dict[str, F64] = field(default_factory=dict)  # float (T, D), state/action/other
     cameras: dict[str, CameraSignal] = field(default_factory=dict)
+    depth: dict[str, DepthSignal] = field(default_factory=dict)
     names: dict[str, list[str]] = field(default_factory=dict)  # per-dim names when known
 
     @property
@@ -111,6 +144,11 @@ def from_episode(
         if s.kind is StreamKind.CAMERA:
             if video:
                 sig.cameras[name] = CameraSignal.from_frames(_chunks(s.data))
+        elif s.kind is StreamKind.DEPTH:
+            if video:
+                sig.depth[name] = DepthSignal.from_frames(_chunks(s.data))
+        elif s.kind is StreamKind.POINTS:
+            continue  # large and unstructured: only timestamps are checked
         else:
             arr = _as_2d(s.data)
             if arr is not None:
@@ -137,14 +175,19 @@ def from_gsx(ds: Any, position: int, video: bool = True) -> EpisodeSignals:
         idx = ds._stream(position, name)
         sig.kinds[name] = idx.kind
         sig.timestamps[name] = np.asarray(ds.timestamps(position, name), dtype=np.float64)
-        if idx.kind is StreamKind.CAMERA:
+        if idx.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
             if video:
                 n = idx.length
                 parts = (
                     ds.read(position, name, s, min(s + CAMERA_CHUNK, n))
                     for s in range(0, n, CAMERA_CHUNK)
                 )
-                sig.cameras[name] = CameraSignal.from_frames(parts)
+                if idx.kind is StreamKind.CAMERA:
+                    sig.cameras[name] = CameraSignal.from_frames(parts)
+                else:
+                    sig.depth[name] = DepthSignal.from_frames(parts)
+        elif idx.kind is StreamKind.POINTS:
+            continue
         else:
             arr = _as_2d(ds.read(position, name))
             if arr is not None:

@@ -45,6 +45,8 @@ nav:
       - Source formats: FORMATS.md
       - Packing: guide/packing.md
       - Loading data: guide/loading.md
+      - Depth and point clouds: guide/depth.md
+      - Training-resolution renditions: guide/renditions.md
       - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
       - Quality checks: guide/quality.md
@@ -58,6 +60,8 @@ nav:
           - Ingest: reference/api/ingest.md
           - Packing and format: reference/api/format.md
           - Loaders: reference/api/loader.md
+          - Depth and point clouds: reference/api/depth.md
+          - Renditions: reference/api/renditions.md
           - Dataset tools: reference/api/tools.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md

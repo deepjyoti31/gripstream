@@ -141,6 +141,49 @@ def test_lossless_streams_decode_identically(tmp_path: Path) -> None:
     _compare(bw, DeviceFrameDecoder(device, "cpu")(bd), exact=True)
 
 
+def _batches(packed: Path, n: int = 24, **kw: object) -> tuple[dict, dict, GsxTorchDataset]:
+    worker = GsxTorchDataset(packed, image_dtype="uint8", **kw)
+    device = GsxTorchDataset(packed, image_dtype="uint8", video_decode="device", **kw)
+    idx = np.random.default_rng(3).permutation(len(worker))[:n]
+    bw = default_collate([worker[int(i)] for i in idx])
+    bd = default_collate([device[int(i)] for i in idx])
+    return bw, bd, device
+
+
+@pytest.mark.parametrize(
+    ("size", "mode"),
+    [((20, 24), "stretch"), ((20, 24), "pad"), ((20, 24), "crop"), ((64, 80), "stretch")],
+)
+def test_device_decode_resizes_like_the_workers(
+    packed: Path, size: tuple[int, int], mode: str
+) -> None:
+    kw = dict(image_size=size, resize_mode=mode, delta_timestamps={CAMS[0]: [-0.1, 0.0]})
+    bw, bd, device = _batches(packed, **kw)
+    dec = DeviceFrameDecoder(device, "cpu")
+    assert dec.resized == set(CAMS) and dec.decoded[CAMS[0]] == (47, 63)
+    out = dec(bd)
+    assert out[CAMS[0]].shape == (24, 2, 3, *size)
+    _compare(bw, out)
+
+
+def test_device_decode_reads_stored_renditions(tmp_path: Path) -> None:
+    eps = [
+        make_episode(i, num_frames=n, fps=10.0, image_size=(48, 64), num_cameras=2)
+        for i, n in enumerate([22, 31])
+    ]
+    root = tmp_path / "gsx"
+    pack(eps, root, PackOptions(profile="random_access", renditions=("24x32",)))
+    bw, bd, device = _batches(root, image_size=(24, 32))
+    dec = DeviceFrameDecoder(device, "cpu")
+    assert dec.source[CAMS[0]] == f"{CAMS[0]}@24x32" and not dec.resized
+    assert dec.ds.camera_chunks(0, dec.source[CAMS[0]]).shape[:2] == (24, 32)
+    _compare(bw, dec(bd))  # the same rendition chunks, decoded in another place
+    bw, bd, device = _batches(root, image_size=(24, 32), use_renditions=False)
+    dec = DeviceFrameDecoder(device, "cpu")
+    assert dec.resized == set(CAMS) and dec.source[CAMS[0]] == CAMS[0]
+    _compare(bw, dec(bd))
+
+
 def test_decoder_decodes_a_prefix_then_the_whole_chunk(packed: Path) -> None:
     ds = GsxFrameDataset(packed, video_decode="device")
     dec = DeviceFrameDecoder(ds, "cpu", threads=1)

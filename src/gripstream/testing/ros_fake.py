@@ -21,8 +21,13 @@ def write_fake_rosbag(
     fps: float = 10.0,
     image_size: tuple[int, int] = (24, 32),
     joint_rate_mult: int = 3,
+    depth: bool = False,
 ) -> Path:
     """Write one episode as a ROS recording and return the path to read it from.
+
+    With `depth`, also writes `/camera/depth/image_rect_raw` (Image, 16UC1 millimetres),
+    `/camera/depth/camera_info` (CameraInfo) and `/camera/depth/points` (PointCloud2,
+    organised, x y z float32 plus packed rgb), from `make_episode(..., depth_cameras=1)`.
 
     `flavor` is `"ros1"` (a `.bag` file), `"mcap"` or `"sqlite"` (a rosbag2 folder).
     Topics: `/camera/color/image_raw` (Image, rgb8), `/wrist/image/compressed`
@@ -45,6 +50,7 @@ def write_fake_rosbag(
         num_cameras=2,
         state_dim=6,
         action_dim=6,
+        depth_cameras=1 if depth else 0,
     )
     fine = make_episode(
         index,
@@ -97,6 +103,8 @@ def write_fake_rosbag(
                 ),
             )
         )
+        if depth:
+            msgs.extend(_depth_messages(T, header, ep, i, ns, ros1))
         layout = T["std_msgs/msg/MultiArrayLayout"](dim=[], data_offset=0)
         msgs.append(
             (
@@ -152,3 +160,83 @@ def write_fake_rosbag(
                 conns2[topic] = writer2.add_connection(topic, typ, typestore=store)
             writer2.write(conns2[topic], ns, store.serialize_cdr(msg, typ))
     return path
+
+
+def _depth_messages(
+    T: Any,  # noqa: N803
+    header: Any,
+    ep: Any,
+    i: int,
+    ns: int,
+    ros1: bool,
+) -> list[tuple[str, str, int, Any]]:
+    """Depth image, camera info and an organised point cloud for frame `i`."""
+    from gripstream.depth import Intrinsics, backproject
+
+    d = ep.streams["observation.depth.cam0"].data[i]
+    rgb = ep.streams["observation.images.cam0"].data[i]
+    h, w = d.shape
+    intr = Intrinsics.from_any(ep.metadata["intrinsics"]["observation.depth.cam0"])
+    k = np.array([intr.fx, 0, intr.cx, 0, intr.fy, intr.cy, 0, 0, 1], dtype=np.float64)
+    image = T["sensor_msgs/msg/Image"](
+        header=header(ns, "depth"),
+        height=h,
+        width=w,
+        encoding="16UC1",
+        is_bigendian=0,
+        step=w * 2,
+        data=np.frombuffer(d.astype("<u2").tobytes(), dtype=np.uint8),
+    )
+    roi = T["sensor_msgs/msg/RegionOfInterest"](
+        x_offset=0, y_offset=0, height=0, width=0, do_rectify=False
+    )
+    info_fields: dict[str, Any] = {
+        "header": header(ns, "depth"),
+        "height": h,
+        "width": w,
+        "distortion_model": "plumb_bob",
+        "d": np.zeros(5),
+        "k": k,
+        "r": np.eye(3).ravel(),
+        "p": np.array([intr.fx, 0, intr.cx, 0, 0, intr.fy, intr.cy, 0, 0, 0, 1, 0], float),
+        "binning_x": 0,
+        "binning_y": 0,
+        "roi": roi,
+    }
+    if ros1:  # ROS1 spells the matrices in upper case
+        for key in ("d", "k", "r", "p"):
+            info_fields[key.upper()] = info_fields.pop(key)
+    info = T["sensor_msgs/msg/CameraInfo"](**info_fields)
+    # organised cloud: every pixel, NaN where there is no depth
+    pts = np.full((h * w, 3), np.nan, dtype=np.float32)
+    valid_pts, pix = backproject(d.astype(np.float64) / 1000.0, intr)
+    pts[pix] = valid_pts.astype(np.float32)
+    packed = (
+        (rgb[..., 0].astype(np.uint32) << 16)
+        | (rgb[..., 1].astype(np.uint32) << 8)
+        | rgb[..., 2].astype(np.uint32)
+    ).reshape(-1)
+    rec = np.zeros(h * w, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("rgb", "<u4")])
+    rec["x"], rec["y"], rec["z"], rec["rgb"] = pts[:, 0], pts[:, 1], pts[:, 2], packed
+    pf = T["sensor_msgs/msg/PointField"]
+    cloud = T["sensor_msgs/msg/PointCloud2"](
+        header=header(ns, "depth"),
+        height=h,
+        width=w,
+        fields=[
+            pf(name="x", offset=0, datatype=7, count=1),
+            pf(name="y", offset=4, datatype=7, count=1),
+            pf(name="z", offset=8, datatype=7, count=1),
+            pf(name="rgb", offset=12, datatype=6, count=1),
+        ],
+        is_bigendian=False,
+        point_step=16,
+        row_step=16 * w,
+        data=np.frombuffer(rec.tobytes(), dtype=np.uint8),
+        is_dense=False,
+    )
+    return [
+        ("/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", ns, image),
+        ("/camera/depth/camera_info", "sensor_msgs/msg/CameraInfo", ns, info),
+        ("/camera/depth/points", "sensor_msgs/msg/PointCloud2", ns, cloud),
+    ]

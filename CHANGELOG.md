@@ -5,7 +5,24 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased
 
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
+as before.
+
 ### Added
+- Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
+  (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
+  lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),
+  `--depth-codec`, `--depth-unit` and `--depth-resolution`. The loader returns depth in
+  metres and builds fixed-size point clouds per sample (`PointCloudSpec`: farthest-point,
+  random or uniform sampling, colour, transform, crop). The dashboard shows depth in false
+  colour and `gripstream check` flags `depth_dropout`.
+
+- Training-resolution renditions (M20): `pack --rendition 224x224` and
+  `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;
+  loaders take `image_size=` and `resize_mode=` (stretch, pad or crop) and read a matching
+  copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
+  `bench --image-size`; `LeRobotAdapter(image_size=...)`.
+
 - Multi-GPU training (M28): under `torchrun` every loader splits its samples across ranks by
   itself (`num_replicas` and `rank` now default to `torch.distributed` or torchrun's
   environment). All ranks yield the same number of batches, so DDP cannot hang on a rank
@@ -24,8 +41,16 @@ its own version (see `docs/FORMAT.md`).
   `benchmarks/gpu_check.py` checks NVDEC decoding, throughput and a DDP run on a GPU machine.
 
 ### Changed
+- Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
+  data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 - `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count
   (it could differ before, which hangs DDP).
+
+### Fixed
+- Resized camera frames (renditions and `image_size`) keep full colour resolution: swscale
+  averaged RGB colour over pixel pairs of even-width frames before scaling, which blurred
+  colour edges (up to 50 levels off on fine colour detail). Renditions packed before this
+  read as before; repack or `rendition drop` then `add` to refresh them.
 
 ## 0.2.0
 
