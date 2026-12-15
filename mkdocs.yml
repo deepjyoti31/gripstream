@@ -48,6 +48,7 @@ nav:
       - Review dashboard: guide/review.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
+      - Hugging Face Hub: guide/hub.md
       - Auto-labelling: guide/labelling.md
       - Training examples: guide/training.md
   - Reference:
@@ -58,6 +59,7 @@ nav:
           - Packing and format: reference/api/format.md
           - Loaders: reference/api/loader.md
           - Dataset tools: reference/api/tools.md
+          - Hugging Face Hub: reference/api/hub.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
           - Auto-labelling: reference/api/labels.md

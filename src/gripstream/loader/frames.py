@@ -35,8 +35,8 @@ class GsxFrameDataset:
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
     normalize: subtract mean and divide by std from norm_stats.json for state and action.
     episodes: restrict to these episode positions (for train/val splits).
-    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
-        arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
+    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
+        keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
     language: add a text instruction to every sample, from the episode task and the
         `labels.json` caption and steps: a `LanguageConfig`, one template such as "{step}",

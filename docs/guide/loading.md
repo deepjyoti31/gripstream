@@ -63,8 +63,9 @@ loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtur
 ## Remote datasets
 
 Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
-`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
-range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets), or from the Hugging
+Face Hub as `hf://datasets/<namespace>/<name>` (see [Sharing on the Hub](hub.md)). Shards are
+read with range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
 (`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
 loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
 the remote `manifest.json` changes.
