@@ -428,7 +428,7 @@ class LanguageTable:
         else:
             ids_list = [list(tok(t)) for t in texts]
             pad = 0
-        out = {}
+        out: dict[str, tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]] = {}
         for text, ids in zip(texts, ids_list, strict=True):
             ids = ids[:n]
             arr = np.full(n, pad, dtype=np.int64)
@@ -459,7 +459,7 @@ class LanguageTable:
         shapes = {v.shape for v in vecs}
         if len(shapes) > 1:
             raise ValueError(f"embeddings have different shapes: {sorted(shapes)}")
-        out = {}
+        out: dict[str, npt.NDArray[np.float32]] = {}
         for t, v in zip(texts, vecs, strict=True):
             v = np.ascontiguousarray(v)
             v.flags.writeable = False
