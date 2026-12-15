@@ -1,0 +1,164 @@
+{
+ "datasets": {
+  "pusht_gsx": {
+   "fingerprint": "33b1164bacb13e99ee79644d214791b6751c2d2cd7d80312be7ca645d6c89a1b",
+   "browser": {
+    "trim": {
+     "pos": 1,
+     "start": 1.0,
+     "status": "1 episode \u00b7 94 frames"
+    },
+    "cut_split": {
+     "pos": 2,
+     "frames": [
+      28,
+      42,
+      84
+     ],
+     "status": "3 episodes \u00b7 126 frames"
+    }
+   },
+   "edits_json": {
+    "1": {
+     "index": 1,
+     "start": 1.0,
+     "end": 10.399999618530273,
+     "cuts": [],
+     "splits": [],
+     "updated": "2026-12-15T16:07:59+00:00",
+     "by": null
+    },
+    "2": {
+     "index": 2,
+     "start": null,
+     "end": null,
+     "cuts": [
+      [
+       2.799999952316284,
+       4.300000190734863
+      ]
+     ],
+     "splits": [
+      8.399999618530273
+     ],
+     "updated": "2026-12-15T16:08:02+00:00",
+     "by": null
+    }
+   },
+   "steps": {
+    "2": [
+     [
+      "approach",
+      0.0
+     ],
+     [
+      "push",
+      4.3
+     ],
+     [
+      "settle",
+      11.2
+     ]
+    ]
+   },
+   "edited_fingerprint": "a9b41cf3a46cd4073c667654214640ae168bc6c8364f530e51792563a5f46f67",
+   "apply_edits_s": 0.11,
+   "apply_edits_fingerprint": "22c651c3bafeb5424e69547f479055901d0211888139f0769da029ebb07b36f6",
+   "compare": {
+    "samples": 1645,
+    "pieces": 14,
+    "samples_in_removed_ranges": 0,
+    "samples_padded_at_piece_end": 28,
+    "camera_frames_exact": 1631,
+    "camera_frames_reencoded": 14,
+    "worst_psnr_db": 40.34,
+    "lowdim_bit_exact": true
+   },
+   "reverted_edits_file_exists": false,
+   "reverted_view_fingerprint": "33b1164bacb13e99ee79644d214791b6751c2d2cd7d80312be7ca645d6c89a1b",
+   "reverted_apply_fingerprint": "33b1164bacb13e99ee79644d214791b6751c2d2cd7d80312be7ca645d6c89a1b",
+   "fingerprint_restored": true
+  },
+  "so101_gsx": {
+   "fingerprint": "31e9a11f29b845ee492a90461e3ebe66a6cb110ad1ba25867e593298348e8342",
+   "browser": {
+    "trim": {
+     "pos": 1,
+     "start": 0.3333333432674408,
+     "status": "1 episode \u00b7 242 frames"
+    },
+    "cut_split": {
+     "pos": 2,
+     "frames": [
+      46,
+      69,
+      138
+     ],
+     "status": "3 episodes \u00b7 206 frames"
+    }
+   },
+   "edits_json": {
+    "1": {
+     "index": 1,
+     "start": 0.3333333432674408,
+     "end": 8.399999618530273,
+     "cuts": [],
+     "splits": [],
+     "updated": "2026-12-15T16:08:06+00:00",
+     "by": null
+    },
+    "2": {
+     "index": 2,
+     "start": null,
+     "end": null,
+     "cuts": [
+      [
+       1.5333333015441895,
+       2.3333332538604736
+      ]
+     ],
+     "splits": [
+      4.599999904632568
+     ],
+     "updated": "2026-12-15T16:08:09+00:00",
+     "by": null
+    }
+   },
+   "steps": {
+    "2": [
+     [
+      "approach",
+      0.0
+     ],
+     [
+      "push",
+      2.333
+     ],
+     [
+      "settle",
+      6.133
+     ]
+    ]
+   },
+   "edited_fingerprint": "2ef62ad8ce07f532ea3701357324a0e78da8ba88ecbaae6f5db4a94802c19286",
+   "apply_edits_s": 0.66,
+   "apply_edits_fingerprint": "93ec2d8215477588a2cc6a4b610fc96542479a3352168a81c2268ba80ecee0d3",
+   "compare": {
+    "samples": 1380,
+    "pieces": 8,
+    "samples_in_removed_ranges": 0,
+    "samples_padded_at_piece_end": 28,
+    "camera_frames_exact": 2684,
+    "camera_frames_reencoded": 76,
+    "worst_psnr_db": 41.81,
+    "lowdim_bit_exact": true
+   },
+   "reverted_edits_file_exists": false,
+   "reverted_view_fingerprint": "31e9a11f29b845ee492a90461e3ebe66a6cb110ad1ba25867e593298348e8342",
+   "reverted_apply_fingerprint": "31e9a11f29b845ee492a90461e3ebe66a6cb110ad1ba25867e593298348e8342",
+   "fingerprint_restored": true
+  }
+ },
+ "page_errors": [],
+ "ok": true
+}

@@ -20,16 +20,31 @@ class FrameIndex:
         self.lengths = np.asarray([lengths[int(e)] for e in self.episodes], dtype=np.int64)
         self.starts = np.concatenate([[0], np.cumsum(self.lengths)]).astype(np.int64)
 
+    @classmethod
+    def from_pieces(cls, episodes: Sequence[int], lengths: Sequence[int]) -> FrameIndex:
+        """An index over pieces of episodes (`gripstream.edits`): `episodes[k]` is the source
+        position of piece k (repeats allowed) and `lengths[k]` its frame count."""
+        out = cls.__new__(cls)
+        out.episodes = np.asarray(list(episodes), dtype=np.int64)
+        out.lengths = np.asarray(list(lengths), dtype=np.int64)
+        out.starts = np.concatenate([[0], np.cumsum(out.lengths)]).astype(np.int64)
+        return out
+
     def __len__(self) -> int:
         return int(self.starts[-1])
 
-    def locate(self, i: int) -> tuple[int, int]:
+    def locate_piece(self, i: int) -> tuple[int, int]:
+        """(k, frame within entry k) of global sample `i`."""
         if i < 0:
             i += len(self)
         if not 0 <= i < len(self):
             raise IndexError(i)
         k = int(np.searchsorted(self.starts, i, side="right") - 1)
-        return int(self.episodes[k]), int(i - self.starts[k])
+        return k, int(i - self.starts[k])
+
+    def locate(self, i: int) -> tuple[int, int]:
+        k, frame = self.locate_piece(i)
+        return int(self.episodes[k]), frame
 
     def episode_range(self, k: int) -> range:
         return range(int(self.starts[k]), int(self.starts[k + 1]))

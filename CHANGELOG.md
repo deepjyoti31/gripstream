@@ -3,12 +3,18 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
-## Unreleased
+## Unreleased (v0.4)
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
-as before.
+Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
 
 ### Added
+- ARM64 and Jetson support (M30): a CI job runs the CPU test suite on an ARM64 runner and
+  checks that its packs hash the same as the x86 job's; `gripstream system` (board, Jetson
+  Linux and JetPack release, CUDA, power mode, memory, extras, codecs); a JetPack 5 install
+  guide (uv-managed Python 3.10 next to the system Python 3.8); on Jetson boards the default
+  `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
+  shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
+  ALOHA episodes with an x86 reference and measures pack and load throughput.
 - Deploy-time preprocessing (M33): `gripstream.deploy.Preprocessor` applies the training
   loader's transforms to live observations (resize, layout, dtype, normalisation,
   observation history with pad masks, language tokens), un-normalises action chunks and runs
@@ -20,6 +26,27 @@ as before.
   `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
   stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
   "numpy"); without PyAV it falls back to a NumPy area filter.
+
+### Changed
+- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
+  `max(std, 1e-8)`; values differ only in the last bits.
+- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
+  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
+  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
+  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
+
+## Unreleased
+
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
+as before.
+
+### Added
+- Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
+  splits and `p` marks subtask steps (written to `labels.json`). Trims, cuts and splits are
+  time ranges in `edits.json`; the loaders and `export` apply them without re-encoding
+  (`edits=False` and `--no-edits` read the stored episodes), `subset`, `split` and `merge`
+  carry them, `gripstream edits` lists or reverts them and `gripstream apply-edits` writes a
+  clean copy that re-encodes only the video chunks a cut passes through.
 - Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
   (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
   lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),
@@ -100,8 +127,6 @@ as before.
 - `ZarrReader` and `RLDSReader` take `fps=None` (the default rate is still 10 Hz unless the
   data carries a stream map). `GsxDataset.episode()` returns `intrinsics` and `depth_units`
   in the episode metadata. The `rlds` extra adds `google-crc32c`.
-- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
-  `max(std, 1e-8)`; values differ only in the last bits.
 
 ### Fixed
 - Resized camera frames (renditions and `image_size`) keep full colour resolution: swscale

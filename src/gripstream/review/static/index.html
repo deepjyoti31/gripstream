@@ -140,6 +140,23 @@
       <ul id="marks" class="marks"></ul>
       <div id="save-state" class="small muted"></div>
     </section>
+    <section class="card" id="edit-card">
+      <h2>Edit episode <span id="edit-status" class="status"></span></h2>
+      <div class="row small">
+        <button id="edit-start" class="ghost small-btn" title="Start the episode at the frame under the cursor ([)">[ Start here</button>
+        <button id="edit-end" class="ghost small-btn" title="End the episode after the frame under the cursor (])">End here ]</button>
+        <button id="edit-cut" class="ghost small-btn" title="Drop a section: press at its first frame, then at its last (x)">Cut section</button>
+        <button id="edit-split" class="ghost small-btn" title="Start a new episode at the frame under the cursor (s)">Split here</button>
+      </div>
+      <div id="edit-pending" class="small pending" hidden></div>
+      <ul id="edit-list" class="flags edits"></ul>
+      <div class="field-label row">Subtask steps <button id="step-add" class="ghost small-btn" title="Start a new subtask step at the frame under the cursor (p)">+ Step boundary at cursor</button></div>
+      <ul id="step-list" class="marks steps-edit"></ul>
+      <div class="row small">
+        <button id="edit-revert" class="ghost small-btn" title="Remove every trim, cut and split of this episode">Revert edits</button>
+      </div>
+      <div id="edit-state" class="small muted"></div>
+    </section>
     <section class="card" id="team-card" hidden>
       <h2>Team <span id="team-status" class="status"></span></h2>
       <div id="team-votes" class="small muted"></div>
@@ -288,6 +305,10 @@
     <tr><td><kbd>j</kbd> <kbd>k</kbd></td><td>Next or previous episode in the list</td></tr>
     <tr><td><kbd>g</kbd> <kbd>b</kbd> <kbd>u</kbd></td><td>Rate good, bad, or clear</td></tr>
     <tr><td><kbd>m</kbd></td><td>Add a mark at the cursor</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Start or end the episode at the current frame</td></tr>
+    <tr><td><kbd>x</kbd></td><td>Cut a section: press at its first frame, then at its last</td></tr>
+    <tr><td><kbd>s</kbd></td><td>Split the episode at the current frame</td></tr>
+    <tr><td><kbd>p</kbd></td><td>Start a new subtask step at the current frame</td></tr>
     <tr><td><kbd>t</kbd></td><td>Add a tag</td></tr>
     <tr><td><kbd>n</kbd></td><td>Edit notes</td></tr>
     <tr><td><kbd>/</kbd></td><td>Search episodes</td></tr>

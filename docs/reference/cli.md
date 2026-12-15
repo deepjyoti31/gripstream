@@ -5,6 +5,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | Command | What it does |
 | --- | --- |
 | [`version`](#version) | Print the installed version. |
+| [`system`](#system) | Show the machine: CPU, memory, Jetson board and JetPack, extras and video codecs. |
 | [`inspect`](#inspect) | Show what a source dataset contains (reads the first episode). |
 | [`pack`](#pack) | Read a source dataset and write .gsx shards, manifest and norm stats. |
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
@@ -29,6 +30,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+| [`edits`](#edits) | Show the episode edits (trims, cut sections, splits) made in the review dashboard. |
+| [`apply-edits`](#apply-edits) | Write a clean copy with the edits applied: each kept piece becomes an episode. Only |
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
@@ -41,6 +44,18 @@ Print the installed version.
 ```
 gripstream version [OPTIONS]
 ```
+
+## system
+
+Show the machine: CPU, memory, Jetson board and JetPack, extras and video codecs.
+
+```
+gripstream system [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print the report as JSON. |
 
 ## inspect
 
@@ -92,7 +107,7 @@ gripstream pack [OPTIONS] SOURCE
 | `--append` |  | Add the episodes after those already in --out. |
 | `--resume` |  | Continue an interrupted pack of the same source into --out. |
 | `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
-| `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
+| `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM; on Jetson boards, whose GPU shares it, half of RAM or 3/4 of what is free). |
 | `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
 | `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
 | `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
@@ -333,6 +348,7 @@ gripstream export [OPTIONS] SOURCE
 | `--image-format` | `jpeg` | RLDS: camera images as jpeg or png. |
 | `--name` |  | RLDS: dataset name (default: from --out). |
 | `--max-episodes` |  | Only export the first N episodes. |
+| `--edits`, `--no-edits` |  | Apply the dataset's edits.json (trims, cuts, splits). |
 
 ## info
 
@@ -582,6 +598,41 @@ gripstream merge [OPTIONS] PATHS...
 | `--common-streams` |  | Keep only the streams that every source has. |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
+| `--overwrite` |  | Replace a non-empty output folder. |
+
+## edits
+
+Show the episode edits (trims, cut sections, splits) made in the review dashboard.
+
+```
+gripstream edits [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--clear` |  | Revert the edits of these positions (for example 0,3,5-7) or 'all'. |
+
+## apply-edits
+
+Write a clean copy with the edits applied: each kept piece becomes an episode. Only
+the video chunks a cut passes through are encoded again.
+
+```
+gripstream apply-edits [OPTIONS] PATH OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder with an edits.json. |
+| `OUT` | Output folder for the clean copy. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--name` |  | Dataset name (default: the folder name). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
 ## push

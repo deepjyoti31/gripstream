@@ -194,3 +194,26 @@ GPU.
   raw-frame size (ALOHA: 12.3 MB of .gsx becomes 2.2 GB). The RLDS export is 466 MB with JPEG.
 - The TUM bag has no action stream, so the ALOHA layout (which needs `action`) is skipped;
   robomimic fills the missing `actions` with zeros as it does for any dataset without them.
+
+## Trimming and splitting in the dashboard (M37)
+
+`benchmarks/m37_edits_browser.py` starts `gripstream review` and drives it in headless
+Chromium with the keyboard: on each dataset it trims episode 1 (`[` at frame 10, `]` 14
+frames before the end), cuts a section out of episode 2 (`x` twice), splits it (`s`) and marks
+three subtask steps (`p`, then typed names). Real data: the first 12 episodes of
+`lerobot/pusht` (96x96, 10 fps) and 6 of `lerobot/svla_so101_pickplace` (two 480x640
+cameras, 30 fps), packed with `--profile random_access`.
+
+| | pusht | SO-101 |
+| --- | --- | --- |
+| loader samples after edits (before) | 1645 (1684) | 1380 (1428) |
+| episodes in the edited view | 14 | 8 |
+| samples from a removed range | 0 | 0 |
+| `apply-edits` vs loader, low-dim | bit-exact | bit-exact |
+| camera frames bit-exact / re-encoded | 1631 / 14 | 2684 / 76 |
+| worst PSNR of a re-encoded frame | 40.3 dB | 41.8 dB |
+| `apply-edits` time | 0.1 s | 0.6 s |
+| fingerprint after reverting in the browser | original | original |
+
+Only the H.264 chunks a cut or trim passes through are decoded and encoded again; every other
+chunk is copied byte for byte. Results: `benchmarks/results/m37_edits_browser.json`.

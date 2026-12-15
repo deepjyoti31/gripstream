@@ -14,6 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_to_cloud
+from gripstream.edits import EditPlan, Edits, Piece, load_edits
 from gripstream.format.reader import GsxDataset
 from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
@@ -75,6 +76,14 @@ class GsxFrameDataset:
         `labels.json` caption and steps: a `LanguageConfig`, one template such as "{step}",
         a list of templates (first that applies wins) or True for the default
         ("task", "caption", "step"). See `gripstream.loader.language`.
+    edits: True (default) honours the dataset's `edits.json` (trims, cut sections and
+        splits made in the review dashboard, see `gripstream.edits`): every kept piece is an
+        episode of its own, no sample comes from a cut range, and windows (`delta_timestamps`,
+        `chunk_len`) pad at piece ends as they do at episode ends. `frame_index` counts from
+        the piece start and `episode_index` is the index `gripstream apply-edits` gives the
+        piece; timestamps stay those of the source. False reads the stored episodes as they
+        are; an `Edits` object applies those edits instead. `episodes` still names source
+        positions (all pieces of each).
 
     Depth streams come out as float32 metres with invalid pixels set to 0, `(1, H, W)` for the
     "chw" layout or `(H, W, 1)` for "hwc". Point cloud streams (kind `points`) come out as
@@ -101,6 +110,7 @@ class GsxFrameDataset:
         use_renditions: bool = True,
         language: Any = None,
         norm_stats: Mapping[str, Mapping[str, Any]] | None = None,
+        edits: Any = True,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -178,11 +188,22 @@ class GsxFrameDataset:
                 )
             self.point_clouds[pc_name] = spec
             self._cloud_intr[pc_name] = intr
-        lengths = [e["length"] for e in self.ds.episodes]
-        self.index = FrameIndex(lengths, episodes)
+        self.plan: EditPlan | None = None
+        if edits is not None and edits is not False:
+            ed = edits if isinstance(edits, Edits) else load_edits(self.ds)
+            if not ed.is_empty():
+                plan = EditPlan(self.ds, ed, episodes)
+                if plan.edited:
+                    self.plan = plan
+        if self.plan is None:
+            lengths = [e["length"] for e in self.ds.episodes]
+            self.index = FrameIndex(lengths, episodes)
+        else:
+            pieces = self.plan.pieces
+            self.index = FrameIndex.from_pieces([p.pos for p in pieces], [p.length for p in pieces])
         rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
         self.tolerance = 0.5 / max(rates) if rates else 1e-4
-        self._aligned: dict[tuple[int, str], bool] = {}
+        self._aligned: dict[tuple[Any, ...], bool] = {}
         self.language: LanguageTable | None = None
         if language is not None and language is not False:
             self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
@@ -265,23 +286,36 @@ class GsxFrameDataset:
             arr = self._norm[name](arr)
         return np.ascontiguousarray(arr)
 
-    def _is_aligned(self, ep: int, name: str, anchor_ts: npt.NDArray[np.float64]) -> bool:
+    def _ts(self, piece: Piece | None, ep: int, name: str) -> tuple[npt.NDArray[np.float64], int]:
+        """Timestamps of a stream inside the episode or piece, and the piece's first sample."""
+        ts = self.ds.timestamps(ep, name)
+        if piece is None or piece.ranges is None:
+            return ts, 0
+        lo, hi = piece.ranges[name]
+        return ts[lo:hi], lo
+
+    def _is_aligned(
+        self,
+        key: tuple[Any, ...],
+        ts: npt.NDArray[np.float64],
+        anchor_ts: npt.NDArray[np.float64],
+    ) -> bool:
         """True when a stream shares the anchor's timestamps, so sample j is frame j."""
-        key = (ep, name)
         hit = self._aligned.get(key)
         if hit is None:
-            ts = self.ds.timestamps(ep, name)
             hit = ts.shape == anchor_ts.shape and bool(np.array_equal(ts, anchor_ts))
             self._aligned[key] = hit
         return hit
 
     def __getitem__(self, i: int) -> dict[str, Any]:
-        ep, frame = self.index.locate(int(i))
-        anchor_ts = self.ds.timestamps(ep, self.anchor)
+        k, frame = self.index.locate_piece(int(i))
+        ep = int(self.index.episodes[k])
+        piece = self.plan.pieces[k] if self.plan is not None else None
+        anchor_ts, _ = self._ts(piece, ep, self.anchor)
         t0 = float(anchor_ts[min(frame, anchor_ts.shape[0] - 1)])
         info = self.ds.episodes[ep]
         item: dict[str, Any] = {
-            "episode_index": np.int64(info["index"]),
+            "episode_index": np.int64(piece.index if piece is not None else info["index"]),
             "frame_index": np.int64(frame),
             "timestamp": np.float32(t0),
             "task": info.get("task") or "",
@@ -289,10 +323,11 @@ class GsxFrameDataset:
         if self.language is not None:
             item.update(self.language.sample(ep, frame, t0))
         for name in self.streams:
-            ts = self.ds.timestamps(ep, name)
+            ts, lo = self._ts(piece, ep, name)
             refs = self.video_decode == "device" and self.kinds[name] is StreamKind.CAMERA
             if name in self.delta:
                 idx, pad = nearest_indices(ts, t0 + self.delta[name], self.tolerance)
+                idx = idx + lo
                 if refs:
                     item[name] = np.stack([np.full_like(idx, ep), idx], axis=-1)
                 else:
@@ -300,16 +335,19 @@ class GsxFrameDataset:
                     item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
                 item[f"{name}_is_pad"] = pad
             else:
-                if self._is_aligned(ep, name, anchor_ts):
+                key = (ep, -1 if piece is None else piece.part, name)
+                if self._is_aligned(key, ts, anchor_ts):
                     j = frame
                 else:
                     (j,), _ = nearest_indices(ts, np.array([t0]), self.tolerance)
                     j = int(j)
+                n = ts.shape[0]
+                j += lo
                 if refs:
                     item[name] = np.array([ep, j], dtype=np.int64)
                 elif name == "action" and self.chunk_len is not None:
-                    n = ts.shape[0]
-                    block = self.ds.read(ep, name, j, j + self.chunk_len)
+                    block = self.ds.read(ep, name, j, min(j + self.chunk_len, lo + n))
+                    j -= lo
                     pad = np.arange(j, j + self.chunk_len) >= n
                     if block.shape[0] < self.chunk_len:  # repeat the last action past the end
                         fill = np.repeat(block[-1:], self.chunk_len - block.shape[0], axis=0)
@@ -320,21 +358,31 @@ class GsxFrameDataset:
                     src = self._src.get(name, name)
                     item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1)[0])
         for pc_name, spec in self.point_clouds.items():
-            self._add_cloud(item, int(i), ep, t0, pc_name, spec)
+            self._add_cloud(item, int(i), ep, piece, t0, pc_name, spec)
         return item
 
-    def _frame_at(self, ep: int, name: str, t: npt.NDArray[np.float64]) -> tuple[Any, Any]:
+    def _frame_at(
+        self, ep: int, piece: Piece | None, name: str, t: npt.NDArray[np.float64]
+    ) -> tuple[Any, Any]:
         """Samples of `name` nearest to times `t`, and which of them fall outside the episode."""
-        idx, pad = nearest_indices(self.ds.timestamps(ep, name), t, self.tolerance)
-        return self.ds.read_indices(ep, name, idx), pad
+        ts, lo = self._ts(piece, ep, name)
+        idx, pad = nearest_indices(ts, t, self.tolerance)
+        return self.ds.read_indices(ep, name, idx + lo), pad
 
     def _add_cloud(
-        self, item: dict[str, Any], i: int, ep: int, t0: float, name: str, spec: PointCloudSpec
+        self,
+        item: dict[str, Any],
+        i: int,
+        ep: int,
+        piece: Piece | None,
+        t0: float,
+        name: str,
+        spec: PointCloudSpec,
     ) -> None:
         offsets = self.delta.get(spec.depth)
         times = t0 + (offsets if offsets is not None else np.zeros(1))
-        depth, pad = self._frame_at(ep, spec.depth, times)
-        rgb = self._frame_at(ep, spec.rgb, times)[0] if spec.rgb is not None else None
+        depth, pad = self._frame_at(ep, piece, spec.depth, times)
+        rgb = self._frame_at(ep, piece, spec.rgb, times)[0] if spec.rgb is not None else None
         unit = self.depth_units.get(spec.depth)
         rng = np.random.default_rng([spec.seed, i])
         clouds, valid = [], []

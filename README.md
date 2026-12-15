@@ -193,6 +193,11 @@ streams are remuxed for the browser without re-encoding; FFV1 is transcoded once
 Keys: Space play, Left and Right step a frame, j and k next and previous episode, g good,
 b bad, m mark, t tag, n notes, / search, ? all shortcuts.
 
+The dashboard also trims (`[` and `]`), cuts sections out of (`x`) and splits (`s`) episodes,
+and marks subtask steps (`p`). Edits are time ranges in `edits.json` that the loaders and
+`export` apply without re-encoding; `gripstream apply-edits SRC OUT` writes a clean copy (see
+`docs/guide/editing.md`).
+
 ```python
 from gripstream.annotations import Annotations
 
@@ -394,6 +399,15 @@ and quality-checked in the background while the next records, and a crash loses 
 open episode. From Python, `Recorder` takes samples from any teleop loop and `record_lerobot`
 runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
 [docs/guide/recording.md](docs/guide/recording.md).
+
+## ARM64 and NVIDIA Jetson
+
+gripstream installs and passes its tests on aarch64, so it runs on the robot's own Jetson
+board. On JetPack 5 (Python 3.8) it runs on a uv-managed Python 3.10 and leaves the system
+Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and extras, the
+default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
+hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
+reference. See [docs/guide/jetson.md](docs/guide/jetson.md).
 
 ## Packing large datasets
 

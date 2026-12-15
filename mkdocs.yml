@@ -49,10 +49,12 @@ nav:
       - Training-resolution renditions: guide/renditions.md
       - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
+      - Trimming and splitting episodes: guide/editing.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
       - Hugging Face Hub: guide/hub.md
       - Live recording: guide/recording.md
+      - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
@@ -69,8 +71,10 @@ nav:
           - Depth and point clouds: reference/api/depth.md
           - Renditions: reference/api/renditions.md
           - Dataset tools: reference/api/tools.md
+          - Episode edits: reference/api/edits.md
           - Hugging Face Hub: reference/api/hub.md
           - Live recording: reference/api/record.md
+          - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
           - Auto-labelling: reference/api/labels.md
