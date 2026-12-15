@@ -35,6 +35,20 @@ HW_DECODERS: dict[str, tuple[str, ...]] = {
     "av1": ("av1",),
 }
 
+# swscale flags for colour conversion that gives the same pixels on every CPU: bilinear
+# chroma with SWS_ACCURATE_RND | SWS_BITEXACT. The default flags let swscale pick SIMD code
+# paths that round differently on x86 and ARM (YUV to RGB differed by 1 in some pixels on
+# aarch64), which made packs of the same source video hash differently across machines.
+BITEXACT_SWS = 0x2 | 0x40000 | 0x80000
+
+
+def to_rgb(frame: Any) -> npt.NDArray[np.uint8]:
+    """A decoded frame as (H, W, 3) uint8 RGB, bit-identical on x86 and ARM."""
+    if frame.format.name == "rgb24":
+        return frame.to_ndarray()  # type: ignore[no-any-return]
+    return frame.reformat(format="rgb24", interpolation=BITEXACT_SWS).to_ndarray()  # type: ignore[no-any-return]
+
+
 # The first PyAV release whose decoders can keep frames on a CUDA device (HWAccel
 # is_hw_owned) and hand their planes to PyTorch through DLPack.
 MIN_AV_FOR_CUDA = (19, 1)
@@ -153,7 +167,7 @@ def decode_frames(
                 continue
             if count is not None and len(out) >= count:
                 break
-            out.append(frame.to_ndarray(format="rgb24"))
+            out.append(to_rgb(frame))
     return out.result()
 
 
@@ -189,7 +203,7 @@ def decode_time_range(
                 continue
             if end_s is not None and ts >= end_s - eps:
                 break
-            frames.append(frame.to_ndarray(format="rgb24"))
+            frames.append(to_rgb(frame))
             times.append(ts)
     if not len(frames):
         return np.zeros((0, 0, 0, 3), dtype=np.uint8), np.zeros(0)
@@ -257,7 +271,7 @@ def _clean_frame(av: Any, rgb: npt.NDArray[np.uint8], pix_fmt: str) -> Any:
     content hashes reproducible across re-packs.
     """
     vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(rgb), format="rgb24")
-    vf = vf.reformat(format=pix_fmt)
+    vf = vf.reformat(format=pix_fmt, interpolation=BITEXACT_SWS)
     for plane in vf.planes:
         line = int(plane.line_size)
         rows = plane.buffer_size // line
@@ -300,6 +314,7 @@ def encode_packets(
     packets: list[bytes] = []
     for i in range(t):
         vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frames[i]), format="rgb24")
+        vf = vf.reformat(format=pix_fmt, interpolation=BITEXACT_SWS)
         vf.pts = i
         packets.extend(bytes(p) for p in ctx.encode(vf))
     packets.extend(bytes(p) for p in ctx.encode(None))

@@ -3,6 +3,25 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased (v0.4)
+
+Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
+
+### Added
+- ARM64 and Jetson support (M30): a CI job runs the CPU test suite on an ARM64 runner and
+  checks that its packs hash the same as the x86 job's; `gripstream system` (board, Jetson
+  Linux and JetPack release, CUDA, power mode, memory, extras, codecs); a JetPack 5 install
+  guide (uv-managed Python 3.10 next to the system Python 3.8); on Jetson boards the default
+  `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
+  shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
+  ALOHA episodes with an x86 reference and measures pack and load throughput.
+
+### Changed
+- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
+  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
+  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
+  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
+
 ## Unreleased
 
 Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
