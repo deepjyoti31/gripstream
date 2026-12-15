@@ -243,3 +243,14 @@ table.grid td select { padding: 2px 6px; }
 .chip { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; font-size: 12px; }
 input.num { width: 70px; }
 dialog .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Episode edits */
+.pending { color: var(--warning); margin-top: 6px; }
+.flags.edits { margin-top: 8px; }
+.flags.edits li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; cursor: pointer; }
+.flags.edits li.cut { border-left-color: var(--critical); }
+.flags.edits li.trim { border-left-color: var(--text-secondary); }
+.flags.edits li.split { border-left-color: var(--warning); }
+.flags.edits li.dropped { border-left-color: var(--warning); cursor: default; }
+.flags.edits .x, .steps-edit .x { border: none; background: none; color: var(--text-secondary); padding: 0 4px; }
+.episodes .badge.edited { color: var(--warning); border-color: var(--warning); }

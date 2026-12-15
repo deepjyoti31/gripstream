@@ -448,6 +448,9 @@ def export(
     image_format: str = typer.Option("jpeg", help="RLDS: camera images as jpeg or png."),
     name: str | None = typer.Option(None, help="RLDS: dataset name (default: from --out)."),
     max_episodes: int | None = typer.Option(None, help="Only export the first N episodes."),
+    use_edits: bool = typer.Option(
+        True, "--edits/--no-edits", help="Apply the dataset's edits.json (trims, cuts, splits)."
+    ),
 ) -> None:
     """Export a packed .gsx dataset or any readable source to another format."""
     from itertools import islice
@@ -459,11 +462,18 @@ def export(
         raise typer.BadParameter(f"unknown target {to!r}; expected one of {EXPORT_TARGETS}")
     src_path = Path(source)
     if (src_path / "manifest.json").exists():
+        from gripstream.edits import EditedView
         from gripstream.format import GsxDataset
 
         ds = GsxDataset(src_path, cache_bytes=0)
-        n = ds.num_episodes
-        episodes: Any = (ds.episode(i) for i in range(n))
+        view: Any = EditedView(ds) if use_edits else ds
+        if use_edits and view.plan.edited:
+            console.print(
+                f"applying edits.json: {view.num_episodes} episodes "
+                "(pass --no-edits to export the stored episodes)"
+            )
+        n = view.num_episodes
+        episodes: Any = (view.episode(i) for i in range(n))
     else:
         reader = _open(source, fmt, layout, mapping, fps)
         n = reader.num_episodes
@@ -1203,6 +1213,82 @@ def merge(
     console.print(
         f"[green]merged[/green] {len(paths)} datasets: {m['num_episodes']} episodes, "
         f"{m['num_frames']} frames, {human_bytes(m['total_bytes'])} to {out}"
+    )
+
+
+@app.command("edits")
+def edits_cmd(
+    path: Path = typer.Argument(..., help="Packed dataset folder."),
+    clear: str | None = typer.Option(
+        None, help="Revert the edits of these positions (for example 0,3,5-7) or 'all'."
+    ),
+) -> None:
+    """Show the episode edits (trims, cut sections, splits) made in the review dashboard."""
+    from gripstream.edits import EditPlan, Edits, EpisodeEdits
+    from gripstream.format import GsxDataset
+    from gripstream.tools import parse_episode_list
+
+    ed = Edits.load(path)
+    if clear:
+        todo = list(ed.episodes) if clear == "all" else parse_episode_list(clear)
+        for pos in todo:
+            ed.set(pos, EpisodeEdits(), save=False)
+        ed.save()
+        console.print(f"reverted {len(todo)} episodes")
+    plan = EditPlan(GsxDataset(path, cache_bytes=0), ed)
+    summ = plan.summary()
+
+    def t(v: float | None) -> str:
+        return "-" if v is None else f"{v:.3f}"
+
+    for pos, e in sorted(ed.episodes.items()):
+        bits = [f"keep {t(e.start)} to {t(e.end)} s"] if e.start or e.end else []
+        bits += [f"cut {a:.3f}-{b:.3f}" for a, b in e.cuts]
+        bits += [f"split at {s:.3f}" for s in e.splits]
+        n = sum(1 for p in plan.pieces if p.pos == pos)
+        console.print(f"position {pos}: {', '.join(bits)} -> {n} episodes")
+    for d in summ["dropped"]:
+        console.print(
+            f"[yellow]dropped[/yellow] position {d['pos']} {t(d['t_start'])} to "
+            f"{t(d['t_end'])} s: no samples of {', '.join(d['missing'])}"
+        )
+    console.print(
+        f"{summ['edited_episodes']} edited of {summ['episodes']} episodes; edited view: "
+        f"{summ['pieces']} episodes, {summ['frames']} frames, fingerprint "
+        f"{(summ['fingerprint'] or '-')[:12]}"
+    )
+
+
+@app.command("apply-edits")
+def apply_edits_cmd(
+    path: Path = typer.Argument(..., help="Packed dataset folder with an edits.json."),
+    out: Path = typer.Argument(..., help="Output folder for the clean copy."),
+    name: str | None = typer.Option(None, help="Dataset name (default: the folder name)."),
+    overwrite: bool = OverwriteOpt,
+) -> None:
+    """Write a clean copy with the edits applied: each kept piece becomes an episode. Only
+    the video chunks a cut passes through are encoded again."""
+    from gripstream.edits import EditPlan
+    from gripstream.format import GsxDataset
+    from gripstream.format.writer import human_bytes
+    from gripstream.tools import apply_edits
+
+    try:
+        total = len(EditPlan(GsxDataset(path, cache_bytes=0)).pieces)
+        with _progress() as prog:
+            t = prog.add_task("writing", total=total)
+            m = apply_edits(
+                path,
+                out,
+                name=name,
+                overwrite=overwrite,
+                progress=lambda i: prog.update(t, completed=i),
+            )
+    except (ValueError, FileExistsError, FileNotFoundError) as e:
+        raise _tool_error(e) from e
+    console.print(
+        f"[green]wrote[/green] {m['num_episodes']} episodes, {m['num_frames']} frames, "
+        f"{human_bytes(m['total_bytes'])} to {out} (fingerprint {m['fingerprint'][:12]})"
     )
 
 

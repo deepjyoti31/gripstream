@@ -9,6 +9,12 @@ Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 dataset
 as before.
 
 ### Added
+- Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
+  splits and `p` marks subtask steps (written to `labels.json`). Trims, cuts and splits are
+  time ranges in `edits.json`; the loaders and `export` apply them without re-encoding
+  (`edits=False` and `--no-edits` read the stored episodes), `subset`, `split` and `merge`
+  carry them, `gripstream edits` lists or reverts them and `gripstream apply-edits` writes a
+  clean copy that re-encodes only the video chunks a cut passes through.
 - Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
   (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
   lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),

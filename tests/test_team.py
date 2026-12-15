@@ -532,3 +532,18 @@ def test_team_concurrent_reviewers_lose_no_writes(team: tuple[str, Path], datase
     assert pair["episodes"] == 6 and pair["agreement"] == pytest.approx(
         1 - len(disagree) / 6, abs=1e-4
     )
+
+
+def test_team_edits_need_admin(team: tuple[str, Path], dataset: Path) -> None:
+    base, _ = team
+    anon, ann, boss = Client(base), Client(base), Client(base)
+    assert ann.login("ann") == 200 and boss.login("boss") == 200
+    url = "/api/datasets/synth/episodes/0"
+    try:
+        assert anon.call("PUT", url + "/edits", {"start": 0.1})[0] == 401
+        assert ann.call("PUT", url + "/edits", {"start": 0.1})[0] == 403
+        assert ann.call("PUT", url + "/steps", {"segments": []})[0] == 403
+        status, body = boss.call("PUT", url + "/edits", {"start": 0.1})
+        assert status == 200 and body["by"] == "boss"
+    finally:
+        (dataset / "edits.json").unlink(missing_ok=True)
