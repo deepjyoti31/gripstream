@@ -90,6 +90,7 @@ function humanBytes(n) {
 async function api(path, opts) {
   const r = await fetch(path, opts);
   const body = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/api/login") Team.expired(); // team mode: session ended
   if (!r.ok) throw new Error(body.error || `${r.status} ${r.statusText}`);
   return body;
 }
@@ -114,6 +115,7 @@ function writeHash() {
 
 async function init() {
   bindUI();
+  await Team.start(); // team mode: waits for a login
   try {
     const res = await api("/api/datasets");
     S.datasets = res.datasets;
@@ -159,6 +161,7 @@ async function openDataset(id, pos, t) {
   S.hits = null;
   showHitsBar();
   S.episodes = await api(`/api/datasets/${encodeURIComponent(id)}/episodes`);
+  await Team.datasetOpened();
   refreshTagFilter();
   applyFilters();
   const target = pos !== null && pos >= 0 && pos < S.episodes.length ? pos : (S.filtered[0] ?? 0);
@@ -191,6 +194,7 @@ function refreshTagFilter() {
 }
 
 function matches(e) {
+  if (!Team.matches(e)) return false;
   const a = e.annotation;
   const rating = $("f-rating").value;
   if (rating === "none" ? a.rating : rating && a.rating !== rating) return false;
@@ -269,7 +273,8 @@ function countsText() {
   const shown = S.hits ? `${S.filtered.length} matching episodes` :
     S.filtered.length === S.episodes.length ? `${S.episodes.length} episodes` :
     `${S.filtered.length} of ${S.episodes.length} episodes`;
-  return `${shown} · ${good} good · ${bad} bad · ${none} not reviewed`;
+  const who = Team.on ? " by you" : "";
+  return `${shown} · ${good} good · ${bad} bad · ${none} not reviewed${who}`;
 }
 
 function thumbURL(pos, camera, t, w = 128) {
@@ -327,6 +332,7 @@ function listItem(e) {
     b.title = `Learned score: P(good) = ${v.toFixed(2)}`;
     badges.append(b);
   }
+  Team.badges(e, badges);
   li.append(badges);
   li.addEventListener("click", () => openEpisode(e.pos, hit ? hit.t : undefined));
   return li;
@@ -413,6 +419,7 @@ async function openEpisode(pos, t) {
   renderLabels();
   renderDuplicates();
   renderScore();
+  Team.renderEpisode();
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
 }
@@ -985,6 +992,7 @@ async function doSave(pos, payload) {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: payload,
     });
     S.episodes[pos].annotation = saved;
+    Team.afterSave(pos, saved);
     if (S.pos === pos && S.ann) {
       S.ann.updated = saved.updated;
       $("save-state").textContent = `Saved ${new Date(saved.updated).toLocaleTimeString()}`;
@@ -1363,6 +1371,7 @@ function bindUI() {
     else if (k === "/") $("search").focus();
     else if (k === "v" && S.ds && S.ds.has_embeddings) { setVisual(!S.visual); $("search").focus(); }
     else if (k === "f" && S.ds && S.ds.has_embeddings) findMoments();
+    else if (k === "q" && Team.queue) Team.next(false);
     else if (k === "Escape" && S.hits) clearHits();
     else if (k === "?") $("help").showModal();
     else handled = false;

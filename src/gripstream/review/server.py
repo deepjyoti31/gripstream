@@ -13,6 +13,15 @@ With `embeddings.npz` (gripstream embed):
     GET  /api/datasets/<ds>/search?q=&k=&camera=               text search (loads the model)
     GET  /api/datasets/<ds>/episodes/<pos>/similar?k=           most similar episodes
     GET  /api/datasets/<ds>/episodes/<pos>/moments?t=&camera=&k=   moments that look alike
+
+Team mode (`--team STATE_DIR`, see team.py) requires a login for every /api route except
+/api/me and /api/login, keeps one review per reviewer, and adds:
+    POST /api/login {name, password}, POST /api/logout, PUT /api/me/password {old, new}
+    GET  /api/users, POST /api/users, PUT /api/users/<name>     (admins)
+    PUT  /api/datasets/<ds>/episodes/<pos>/final {rating, note} (admins)
+    GET  /api/datasets/<ds>/queues, POST /api/datasets/<ds>/queues (admins create)
+    POST /api/datasets/<ds>/queues/<id>/next, POST /api/datasets/<ds>/queues/<id>/close
+    GET  /api/datasets/<ds>/agreement                           (admins)
 """
 
 from __future__ import annotations
@@ -27,6 +36,7 @@ import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -49,8 +59,38 @@ STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
+    "team.js": "text/javascript; charset=utf-8",
 }
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
+COOKIE = "gs_session"
+
+
+@dataclass
+class TeamConfig:
+    """Settings of team mode (`gripstream review --team STATE_DIR`).
+
+    blind: reviewers see other reviewers' ratings and notes of an episode only after rating
+    it themselves (admins always see them). min_votes: ratings an episode needs before the
+    majority becomes its consensus rating in annotations.json.
+    """
+
+    state_dir: Path
+    blind: bool = True
+    min_votes: int = 1
+    session_hours: float = 12.0
+    secure_cookie: bool = False
+
+
+class Unauthorized(Exception):
+    """No valid login, or a wrong password (HTTP 401)."""
+
+
+class Forbidden(Exception):
+    """The logged-in user may not do this (HTTP 403)."""
+
+
+class RateLimited(Exception):
+    """Too many failed logins (HTTP 429)."""
 
 
 class TooLarge(Exception):
@@ -161,7 +201,11 @@ class _Dataset:
         self.scores = _Sidecar(root / SCORES_FILE)
         self.embeddings = _EmbeddingSidecar(root)
         self.features: tuple[tuple[float | None, ...], Any] | None = None  # (mtimes, table)
+        self.reviews: Any = None  # team mode: gripstream.review.team.Reviews
+        self.queues: Any = None  # team mode: gripstream.review.team.Queues
+        self.blind = True
         self.score_lock = threading.Lock()  # retraining reads the data; keep video reads free
+        self.review_lock = threading.Lock()  # one review write and its consensus at a time
         self.lock = threading.Lock()
 
     @property
@@ -253,7 +297,49 @@ class _Dataset:
         val = eps.get(str(pos)) if isinstance(eps, dict) else None
         return val if isinstance(val, dict) else None
 
-    def episodes(self) -> list[dict[str, Any]]:
+    def annotation_for(self, pos: int, user: Any = None) -> dict[str, Any]:
+        """The annotation the dashboard edits: the user's own review in team mode."""
+        if self.reviews is not None and user is not None:
+            return dict(self.reviews.mine(pos, user.name).to_json())
+        return dict(self.annotations.get(pos).to_json())
+
+    def can_see_others(self, pos: int, user: Any) -> bool:
+        if self.reviews is None or user is None:
+            return False
+        return bool(user.is_admin or not self.blind or self.reviews.mine(pos, user.name).rating)
+
+    def team_summary(self, pos: int, user: Any) -> dict[str, Any] | None:
+        if self.reviews is None or user is None:
+            return None
+        c = self.reviews.consensus(pos)
+        n = c["votes"]["good"] + c["votes"]["bad"]
+        if not self.can_see_others(pos, user):
+            return {"hidden": True, "n": n}
+        return {
+            "hidden": False,
+            "n": n,
+            "votes": c["votes"],
+            "rating": c["rating"],
+            "source": c["source"],
+            "disputed": c["disputed"],
+            "final": (c["final"] or {}).get("rating"),
+        }
+
+    def team_detail(self, pos: int, user: Any) -> dict[str, Any] | None:
+        if self.reviews is None or user is None:
+            return None
+        out = self.team_summary(pos, user) or {}
+        if out.get("hidden"):
+            return out
+        out["final"] = self.reviews.consensus(pos)["final"]
+        out["reviews"] = [
+            {"reviewer": u, **a.to_json()}
+            for u, a in sorted(self.reviews.of(pos).items())
+            if u != user.name
+        ]
+        return out
+
+    def episodes(self, user: Any = None) -> list[dict[str, Any]]:
         self.annotations.refresh_if_changed()
         out = []
         for pos, e in enumerate(self.manifest["episodes"]):
@@ -267,7 +353,8 @@ class _Dataset:
                     "length": e["length"],
                     "duration_s": e.get("duration_s"),
                     "task": e.get("task"),
-                    "annotation": self.annotations.get(pos).to_json(),
+                    "annotation": self.annotation_for(pos, user),
+                    "team": self.team_summary(pos, user),
                     "quality": None
                     if q is None
                     else {
@@ -293,7 +380,7 @@ class _Dataset:
             )
         return out
 
-    def episode(self, pos: int) -> dict[str, Any]:
+    def episode(self, pos: int, user: Any = None) -> dict[str, Any]:
         info = self.manifest["episodes"][pos]
         footer = self.gsx._episode_footer(pos)
         lowdim: dict[str, Any] = {}
@@ -337,7 +424,8 @@ class _Dataset:
             "task": info.get("task"),
             "lowdim": lowdim,
             "cameras": cameras,
-            "annotation": self.annotations.get(pos).to_json(),
+            "annotation": self.annotation_for(pos, user),
+            "team": self.team_detail(pos, user),
             "quality": self.quality_for(pos),
             "labels": self.labels_for(pos),
             "duplicates": self.duplicate_detail(pos),
@@ -353,6 +441,7 @@ class ReviewApp:
         paths: list[Path],
         cache_dir: Path | None = None,
         embedder: Any = None,
+        team: TeamConfig | None = None,
     ) -> None:
         roots = find_datasets(paths)
         if not roots:
@@ -374,6 +463,193 @@ class ReviewApp:
         self._embedder_arg = embedder
         self._embedder_lock = threading.Lock()
         self._thumbs: dict[tuple[str, int, str, int, int], bytes] = {}
+        self.team = team
+        self.users: Any = None
+        self.sessions: Any = None
+        self.limiter: Any = None
+        if team is not None:
+            self._start_team(team)
+
+    # -- team mode ---------------------------------------------------------------------------------
+
+    def _start_team(self, team: TeamConfig) -> None:
+        from gripstream.review.team import LoginLimiter, Queues, Reviews, Sessions, UserStore
+
+        self.users = UserStore(team.state_dir)
+        if not any(u.is_admin for u in self.users.users.values()):
+            raise ValueError(
+                f"no admin account in {team.state_dir}; add one with "
+                f"`gripstream review-users add {team.state_dir} NAME --admin`"
+            )
+        self.sessions = Sessions(team.state_dir, team.session_hours * 3600)
+        self.limiter = LoginLimiter()
+        for ds in self.datasets.values():
+            ds.blind = team.blind
+            ds.reviews = Reviews(ds.root, ds.annotations.name, team.min_votes)
+            ds.queues = Queues(ds.root)
+            self._import_single_user_edits(ds)
+            ds.reviews.write_consensus(ds.annotations)
+
+    @staticmethod
+    def _import_single_user_edits(ds: _Dataset) -> None:
+        """Keep annotations.json edits made outside team mode as an "imported" reviewer."""
+        ann_path, rev_path = ds.annotations.path, ds.reviews.path
+        if not ann_path.exists() or not ds.annotations.episodes:
+            return
+        if rev_path.exists() and ann_path.stat().st_mtime <= rev_path.stat().st_mtime:
+            return
+        from gripstream.annotations import Annotations
+
+        changed = Annotations(ds.root, ds.annotations.name)
+        for p, a in ds.annotations.episodes.items():
+            m = ds.reviews.merged(p)
+            mine = (a.rating, a.tags, a.notes, [(x.t, x.label) for x in a.marks])
+            theirs = (m.rating, m.tags, m.notes, [(x.t, x.label) for x in m.marks])
+            if mine != theirs:
+                changed.episodes[p] = a
+        if changed.episodes:
+            ds.reviews.import_annotations(changed)
+
+    def login(self, name: str, password: str, addr: str) -> tuple[Any, str]:
+        """(user, cookie value); Unauthorized on a wrong password."""
+        key = name.strip().lower()[:64]
+        if self.limiter.blocked(addr, key):
+            raise RateLimited("too many failed logins; wait a few minutes")
+        user = self.users.authenticate(key, password[:1024])
+        if user is None:
+            self.limiter.failed(addr, key)
+            raise Unauthorized("wrong user name or password")
+        self.limiter.clear(addr, key)
+        return user, self.sessions.issue(user)
+
+    def me(self, user: Any) -> dict[str, Any]:
+        if self.team is None:
+            return {"team": False}
+        return {
+            "team": True,
+            "user": None if user is None else user.public(),
+            "blind": self.team.blind,
+            "min_votes": self.team.min_votes,
+        }
+
+    def users_list(self) -> list[dict[str, Any]]:
+        counts: dict[str, int] = {}
+        for ds in self.datasets.values():
+            for votes in ds.reviews.all_votes().values():
+                for u in votes:
+                    counts[u] = counts.get(u, 0) + 1
+        return [
+            {**u.public(), "reviews": counts.get(n, 0)} for n, u in sorted(self.users.users.items())
+        ]
+
+    def add_user(self, body: dict[str, Any]) -> dict[str, Any]:
+        name, password = body.get("name"), body.get("password")
+        if not isinstance(name, str) or not isinstance(password, str):
+            raise ValueError("send name and password")
+        u = self.users.add(
+            name, password, str(body.get("role") or "reviewer"), str(body.get("display") or "")
+        )
+        return dict(u.public())
+
+    def update_user(self, name: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Admin edit of one account: role, display, disabled, or a password reset."""
+        password = body.get("password")
+        if password is not None and not isinstance(password, str):
+            raise ValueError("password must be a string")
+        disabled = body.get("disabled")
+        u = self.users.update(
+            name,
+            password=password,
+            role=None if body.get("role") is None else str(body["role"]),
+            display=None if body.get("display") is None else str(body["display"]),
+            disabled=None if disabled is None else bool(disabled),
+        )
+        return dict(u.public())
+
+    def change_password(self, user: Any, body: dict[str, Any]) -> str:
+        """Change your own password; returns a fresh cookie (older sessions stop working)."""
+        old, new = body.get("old"), body.get("new")
+        if not isinstance(old, str) or not isinstance(new, str):
+            raise ValueError("send old and new")
+        if self.users.authenticate(user.name, old) is None:
+            raise Forbidden("the current password is wrong")
+        u = self.users.update(user.name, password=new)
+        return str(self.sessions.issue(u))
+
+    def save_final(self, ds_id: str, pos: int, body: dict[str, Any], user: Any) -> dict[str, Any]:
+        ds = self.dataset(ds_id)
+        note = body.get("note") or ""
+        if not isinstance(note, str):
+            raise ValueError("note must be a string")
+        with ds.review_lock:
+            ds.reviews.set_final(pos, body.get("rating"), user.name, note)
+            ds.annotations.set(pos, ds.reviews.merged(pos))
+        return ds.team_detail(pos, user) or {}
+
+    def queues(self, ds_id: str, user: Any) -> list[dict[str, Any]]:
+        ds = self.dataset(ds_id)
+        out = []
+        for q in ds.queues.queues.values():
+            if not (user.is_admin or ds.queues.allowed(q, user.name)):
+                continue
+            out.append({**q.to_json(), "progress": ds.queues.progress(q, ds.reviews, user.name)})
+        return sorted(out, key=lambda q: (q["closed"], q["created"]))
+
+    def create_queue(self, ds_id: str, body: dict[str, Any], user: Any) -> dict[str, Any]:
+        ds = self.dataset(ds_id)
+        eps = body.get("episodes")
+        n = ds.manifest["num_episodes"]
+        if not isinstance(eps, list) or not all(isinstance(p, int) and 0 <= p < n for p in eps):
+            raise ValueError(f"episodes must be a list of positions 0..{n - 1}")
+        assignees = body.get("assignees") or None
+        if assignees is not None and (
+            not isinstance(assignees, list)
+            or any(not isinstance(a, str) or self.users.get(a) is None for a in assignees)
+        ):
+            raise ValueError("assignees must be a list of user names")
+        q = ds.queues.create(
+            str(body.get("name") or ""),
+            eps,
+            user.name,
+            int(body.get("reviews_per_episode") or 1),
+            assignees,
+        )
+        return {**q.to_json(), "progress": ds.queues.progress(q, ds.reviews, user.name)}
+
+    def _queue(self, ds: _Dataset, qid: str, user: Any) -> Any:
+        q = ds.queues.get(qid)
+        if not (user.is_admin or ds.queues.allowed(q, user.name)):
+            raise Forbidden("this queue is assigned to other reviewers")
+        return q
+
+    def next_in_queue(self, ds_id: str, qid: str, user: Any, skip: Any = None) -> dict[str, Any]:
+        """The next episode of a queue for this reviewer (null when none is left)."""
+        ds = self.dataset(ds_id)
+        q = self._queue(ds, qid, user)
+        if skip is not None and (
+            not isinstance(skip, list) or not all(isinstance(p, int) for p in skip)
+        ):
+            raise ValueError("skip must be a list of episode positions")
+        pos = ds.queues.next_for(qid, user.name, ds.reviews, skip or ())
+        return {
+            "pos": pos,
+            "closed": q.closed,
+            "progress": ds.queues.progress(q, ds.reviews, user.name),
+        }
+
+    def close_queue(self, ds_id: str, qid: str, closed: bool, user: Any) -> dict[str, Any]:
+        ds = self.dataset(ds_id)
+        q = ds.queues.set_closed(qid, closed)
+        return {**q.to_json(), "progress": ds.queues.progress(q, ds.reviews, user.name)}
+
+    def agreement(self, ds_id: str) -> dict[str, Any]:
+        from gripstream.review.agreement import agreement
+
+        ds = self.dataset(ds_id)
+        out = agreement(ds.reviews.all_votes())
+        out["final"] = sorted(ds.reviews.final)
+        out["names"] = {n: (u.display or n) for n, u in self.users.users.items()}
+        return out
 
     def dataset(self, ds_id: str) -> _Dataset:
         ds = self.datasets.get(ds_id)
@@ -521,10 +797,21 @@ class ReviewApp:
         write_scores(report, ds.root)
         return {"training": report["training"], "weights": report["weights"][:8]}
 
-    def save_annotation(self, ds_id: str, pos: int, body: dict[str, Any]) -> dict[str, Any]:
+    def save_annotation(
+        self, ds_id: str, pos: int, body: dict[str, Any], user: Any = None
+    ) -> dict[str, Any]:
         ds = self.dataset(ds_id)
+        if ds.reviews is not None and user is None:
+            raise Unauthorized("log in first")
         ann = EpisodeAnnotation.from_json(body)
         ann.index = int(ds.manifest["episodes"][pos]["index"])
+        if ds.reviews is not None:
+            with ds.review_lock:  # else a slower thread could write an older consensus
+                saved = ds.reviews.set(pos, user.name, ann, ann.index)
+                ds.annotations.set(pos, ds.reviews.merged(pos))
+            out = dict(saved.to_json())
+            out["team"] = ds.team_detail(pos, user)
+            return out
         return dict(ds.annotations.set(pos, ann).to_json())
 
     def close(self) -> None:
@@ -607,6 +894,12 @@ class _Handler(BaseHTTPRequestHandler):
         """Run one request handler and turn its exceptions into JSON errors."""
         try:
             handler()
+        except Unauthorized as e:
+            self._error(HTTPStatus.UNAUTHORIZED, str(e) or "log in first")
+        except Forbidden as e:
+            self._error(HTTPStatus.FORBIDDEN, str(e) or "not allowed")
+        except RateLimited as e:
+            self._error(HTTPStatus.TOO_MANY_REQUESTS, str(e))
         except TooLarge as e:
             self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, str(e))
         except (KeyError, IndexError) as e:
@@ -645,6 +938,48 @@ class _Handler(BaseHTTPRequestHandler):
             raise ValueError("body must be a JSON object")
         return body
 
+    # -- team mode ---------------------------------------------------------------------------
+
+    def _user(self) -> Any:
+        """The logged-in user in team mode; None without a valid session or outside team mode."""
+        app = self.app
+        if app.team is None:
+            return None
+        cookie: SimpleCookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie") or "")
+        except CookieError:
+            return None
+        morsel = cookie.get(COOKIE)
+        return None if morsel is None else app.sessions.verify(morsel.value, app.users)
+
+    def _need_user(self) -> Any:
+        user = self._user()
+        if self.app.team is not None and user is None:
+            raise Unauthorized("log in first")
+        return user
+
+    def _need_admin(self) -> Any:
+        """The logged-in admin; team-only routes are 404 outside team mode."""
+        if self.app.team is None:
+            raise KeyError("not found")
+        user = self._need_user()
+        if not user.is_admin:
+            raise Forbidden("admins only")
+        return user
+
+    def _cookie(self, value: str, max_age: int) -> dict[str, str]:
+        attrs = [f"{COOKIE}={value}", "Path=/", "HttpOnly", "SameSite=Strict", f"Max-Age={max_age}"]
+        if self.app.team is not None and self.app.team.secure_cookie:
+            attrs.append("Secure")
+        return {"Set-Cookie": "; ".join(attrs)}
+
+    def _session_reply(self, user: Any, value: str) -> None:
+        assert self.app.team is not None
+        max_age = int(self.app.team.session_hours * 3600)
+        body = json.dumps(self.app.me(user)).encode()
+        self._send(200, body, "application/json", self._cookie(value, max_age))
+
     # -- routes ------------------------------------------------------------------------------
 
     def _get(self) -> None:
@@ -655,22 +990,58 @@ class _Handler(BaseHTTPRequestHandler):
             return self._static(parts[1])
         if parts[0] != "api":
             raise KeyError("not found")
-        return self._api_get(parts[1:])
+        if parts == ["api", "me"]:
+            return self._json(self.app.me(self._user()))
+        return self._api_get(parts[1:], self._need_user())
 
     def _post(self) -> None:
-        parts, app = self._route(), self.app
-        self._body()  # read and size-check the request body
-        if len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "score":
-            return self._json(app.retrain(parts[2]))
+        parts, body, app = self._route(), self._body(), self.app
+        if parts == ["api", "login"] and app.team is not None:
+            name, password = body.get("name"), body.get("password")
+            if not isinstance(name, str) or not isinstance(password, str):
+                raise ValueError("send name and password")
+            user, value = app.login(name, password, self.client_address[0])
+            return self._session_reply(user, value)
+        if parts == ["api", "logout"] and app.team is not None:
+            return self._send(200, b'{"ok": true}', "application/json", self._cookie("", 0))
+        user = self._need_user()
+        if parts == ["api", "users"]:
+            self._need_admin()
+            return self._json(app.add_user(body), HTTPStatus.CREATED)
+        if len(parts) >= 4 and parts[:2] == ["api", "datasets"]:
+            ds_id, rest = parts[2], parts[3:]
+            if rest == ["score"]:
+                if user is not None and not user.is_admin:
+                    raise Forbidden("only admins retrain the score in team mode")
+                return self._json(app.retrain(ds_id))
+            if rest == ["queues"]:
+                admin = self._need_admin()
+                return self._json(app.create_queue(ds_id, body, admin), HTTPStatus.CREATED)
+            if len(rest) == 3 and rest[0] == "queues" and rest[2] == "next" and user is not None:
+                return self._json(app.next_in_queue(ds_id, rest[1], user, body.get("skip")))
+            if len(rest) == 3 and rest[0] == "queues" and rest[2] == "close":
+                admin = self._need_admin()
+                closed = bool(body.get("closed", True))
+                return self._json(app.close_queue(ds_id, rest[1], closed, admin))
         raise KeyError("not found")
 
     def _put(self) -> None:
         parts, body, app = self._route(), self._body(), self.app
+        if parts == ["api", "me", "password"] and app.team is not None:
+            user = self._need_user()
+            return self._session_reply(user, app.change_password(user, body))
+        user = self._need_user()
+        if len(parts) == 3 and parts[:2] == ["api", "users"]:
+            self._need_admin()
+            return self._json(app.update_user(parts[2], body))
         if len(parts) == 6 and parts[:2] == ["api", "datasets"] and parts[3] == "episodes":
             ds = app.dataset(parts[2])
             pos = self._pos(ds, parts[4])
             if parts[5] == "annotation":
-                return self._json(app.save_annotation(ds.id, pos, body))
+                return self._json(app.save_annotation(ds.id, pos, body, user))
+            if parts[5] == "final":
+                admin = self._need_admin()
+                return self._json(app.save_final(ds.id, pos, body, admin))
         raise KeyError("not found")
 
     # -- handlers ----------------------------------------------------------------------------
@@ -693,8 +1064,11 @@ class _Handler(BaseHTTPRequestHandler):
             raise KeyError(f"no episode {raw!r}")
         return int(raw)
 
-    def _api_get(self, parts: list[str]) -> None:
+    def _api_get(self, parts: list[str], user: Any) -> None:
         app = self.app
+        if parts == ["users"]:
+            self._need_admin()
+            return self._json(app.users_list())
         if parts == ["datasets"]:
             return self._json(
                 {"version": __version__, "datasets": [d.summary() for d in app.datasets.values()]}
@@ -704,7 +1078,12 @@ class _Handler(BaseHTTPRequestHandler):
             if len(parts) == 2:
                 return self._json(ds.summary())
             if len(parts) == 3 and parts[2] == "episodes":
-                return self._json(ds.episodes())
+                return self._json(ds.episodes(user))
+            if len(parts) == 3 and parts[2] == "queues" and user is not None:
+                return self._json(app.queues(ds.id, user))
+            if len(parts) == 3 and parts[2] == "agreement":
+                self._need_admin()
+                return self._json(app.agreement(ds.id))
             q = self._query()
             if len(parts) == 3 and parts[2] == "search":
                 k = int(q.get("k") or 50)
@@ -712,7 +1091,7 @@ class _Handler(BaseHTTPRequestHandler):
             if len(parts) >= 4 and parts[2] == "episodes":
                 pos = self._pos(ds, parts[3])
                 if len(parts) == 4:
-                    return self._json(ds.episode(pos))
+                    return self._json(ds.episode(pos, user))
                 if len(parts) == 6 and parts[4] == "video" and parts[5].endswith(".mp4"):
                     path = app.video_path(ds.id, pos, parts[5][: -len(".mp4")])
                     return self._file(path, "video/mp4")
@@ -781,7 +1160,9 @@ def make_server(
     app: ReviewApp, host: str = "127.0.0.1", port: int = 8765, quiet: bool = True
 ) -> ThreadingHTTPServer:
     allowed = set(LOCAL_HOSTS)
-    if host in ("0.0.0.0", "::", ""):
+    # Team mode needs a session cookie for every API call, and a DNS-rebinding page never has
+    # one (cookies follow the host name), so any Host is fine there, e.g. behind a proxy.
+    if host in ("0.0.0.0", "::", "") or app.team is not None:
         allowed = {"*"}
     else:
         allowed.add(host.lower())
@@ -799,9 +1180,10 @@ def serve(
     cache_dir: Path | None = None,
     quiet: bool = True,
     on_ready: Any = None,
+    team: TeamConfig | None = None,
 ) -> None:
-    """Run the dashboard until interrupted."""
-    app = ReviewApp(paths, cache_dir)
+    """Run the dashboard until interrupted (`team` turns on logins and per-reviewer reviews)."""
+    app = ReviewApp(paths, cache_dir, team=team)
     server = make_server(app, host, port, quiet)
     url_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
     if ":" in url_host:

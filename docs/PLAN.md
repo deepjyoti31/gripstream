@@ -228,7 +228,9 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     review queues (unreviewed, flagged, disputed) and reviewer agreement stats, with an
     explicit flag to bind beyond 127.0.0.1. Done when: two reviewers annotate one dataset at
     the same time with no lost writes, and the agreement report counts their disagreements
-    exactly.
+    exactly. (done: `tests/test_team.py` runs reviewers in parallel threads with no lost
+    writes and checks the report against a hand count; three reviewers in a real browser on
+    LIBERO-10 kept all 24 ratings and the report matched an independent computation)
 29. **M28 Multi-GPU training and GPU decode.** Verify DDP across GPUs with `torchrun` (sampler
     sharding with no repeated samples per epoch) and add NVDEC decode of camera chunks. Needs a
     rented GPU machine, which is Deep's call. Done when: a 2-GPU DDP run sees every sample

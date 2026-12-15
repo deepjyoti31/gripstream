@@ -197,3 +197,49 @@ button.mode[aria-pressed="true"] { background: var(--accent); border-color: var(
 #score-meta { margin-top: 8px; }
 #score-meta.error { color: var(--critical); }
 
+/* team mode */
+.status:empty { display: none; }
+#ds-meta { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; white-space: nowrap; }
+.team-bar select { max-width: 180px; }
+.team-bar label { display: flex; align-items: center; gap: 4px; }
+.team-bar .me { color: var(--text-secondary); }
+.badge.team { color: var(--text-secondary); }
+.badge.team.pass { color: var(--good); }
+.badge.team.fail { color: var(--critical); }
+.badge.team.warn { color: var(--warning); }
+.flags li.pass { border-left-color: var(--good); }
+.mark-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.team-final { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.team-final input { width: 100%; }
+.error-text { color: var(--critical); }
+.login {
+  position: fixed; inset: 0; background: rgba(10, 10, 10, 0.92); display: flex;
+  align-items: center; justify-content: center; z-index: 50;
+}
+.login-box {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
+  padding: 24px; width: 320px; display: flex; flex-direction: column; gap: 6px;
+}
+.login-box .brand { margin-bottom: 10px; }
+.login-box button { margin-top: 10px; }
+.stack { display: flex; flex-direction: column; gap: 6px; min-width: 320px; }
+dialog.wide { width: min(980px, 94vw); max-height: 86vh; }
+dialog h3 { font-size: 13px; margin: 16px 0 6px; color: var(--text-secondary); font-weight: 600; }
+.dialog-head { display: flex; align-items: center; gap: 16px; }
+.dialog-head h2 { margin: 0; }
+.tabs { display: flex; gap: 4px; }
+.tab { background: transparent; }
+.tab.on { background: var(--surface-3); border-color: var(--accent); }
+table.grid { border-collapse: collapse; width: 100%; font-size: 12px; }
+table.grid th { text-align: left; color: var(--text-secondary); font-weight: 600; }
+table.grid th, table.grid td { padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.grid td input { width: 130px; padding: 2px 6px; }
+table.grid td select { padding: 2px 6px; }
+.agr-summary { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.stat { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 14px; min-width: 120px; }
+.stat .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 2px 10px; font-size: 12px; }
+input.num { width: 70px; }
+dialog .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

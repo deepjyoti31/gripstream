@@ -25,3 +25,9 @@ from gripstream.annotations import Annotations
 keep = Annotations.load("data/pusht_gsx").select(exclude_bad=True, num_episodes=206)
 ds = GsxTorchDataset("data/pusht_gsx", episodes=keep, chunk_len=16)
 ```
+
+The dashboard also shows what other commands wrote next to the manifest: model labels
+(`gripstream label`, [Auto-labelling](labelling.md)), visual search, similar episodes and
+duplicate badges (`gripstream embed` and `dedupe`, [Visual search](search.md)), and the
+learned score with its reasons ([Learned quality score](scoring.md)). For several reviewers
+with logins, queues and agreement statistics, run it in [team mode](team-review.md).

@@ -55,6 +55,7 @@ nav:
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
+      - Team review: guide/team-review.md
       - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md

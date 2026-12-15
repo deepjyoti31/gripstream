@@ -26,6 +26,10 @@ as before.
   ratings over motion features, rule checks, the VLM success guess and embedding components,
   writes `scores.json` with each episode's reasons and picks the most uncertain episodes to
   rate next; `subset --min-score`; the dashboard sorts by score and retrains in one click.
+- Team review (M27): `gripstream review --team` with accounts (`gripstream review-users`),
+  signed session cookies, blind mode, one review per reviewer in `reviews.json` merged into
+  `annotations.json`, review queues, an admin final rating and an agreement report
+  (Krippendorff's alpha, Cohen's kappa per pair, disputed episodes).
 
 - Training-resolution renditions (M20): `pack --rendition 224x224` and
   `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;
