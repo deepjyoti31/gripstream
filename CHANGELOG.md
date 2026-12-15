@@ -22,6 +22,10 @@ as before.
   visual similarity, `duplicates.json`); `subset` and `split --drop-duplicates`. The
   dashboard gets visual search with thumbnails, similar episodes, "find moments like this
   frame" and duplicate badges.
+- Learned quality score (M26): `gripstream score` trains a logistic model on the user's
+  ratings over motion features, rule checks, the VLM success guess and embedding components,
+  writes `scores.json` with each episode's reasons and picks the most uncertain episodes to
+  rate next; `subset --min-score`; the dashboard sorts by score and retrains in one click.
 
 - Training-resolution renditions (M20): `pack --rendition 224x224` and
   `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;

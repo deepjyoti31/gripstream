@@ -1,0 +1,110 @@
+{
+ "dataset": "robomimic can mh low_dim",
+ "episodes": 300,
+ "features": [
+  "log_duration",
+  "speed_mean",
+  "speed_p95",
+  "path_length",
+  "idle_frac",
+  "pauses",
+  "roughness",
+  "reversals_per_s",
+  "start_dev",
+  "end_dev",
+  "gripper_switches",
+  "action_roughness",
+  "tracking_error",
+  "quality_score",
+  "quality_fails",
+  "quality_warns",
+  "quality_idle_frac",
+  "quality_max_step",
+  "flag.action_spike",
+  "flag.velocity_spike"
+ ],
+ "sources": [
+  "motion of observation.robot0_joint_pos",
+  "quality.json"
+ ],
+ "feature_seconds": 0.35,
+ "learned_auc_random_ratings": {
+  "10": {
+   "mean": 0.9094,
+   "std": 0.0431
+  },
+  "20": {
+   "mean": 0.9524,
+   "std": 0.0194
+  },
+  "40": {
+   "mean": 0.9561,
+   "std": 0.0131
+  },
+  "80": {
+   "mean": 0.9719,
+   "std": 0.0099
+  }
+ },
+ "rule_based_auc": 0.455,
+ "best_single_feature": {
+  "feature": "log_duration",
+  "auc": 0.9569
+ },
+ "active_learning_auc": {
+  "uncertain": {
+   "8": 0.8821,
+   "12": 0.9277,
+   "16": 0.9412,
+   "20": 0.9542,
+   "24": 0.96,
+   "28": 0.97,
+   "32": 0.9717,
+   "36": 0.9738,
+   "40": 0.9767
+  },
+  "random": {
+   "8": 0.8821,
+   "12": 0.9232,
+   "16": 0.9236,
+   "20": 0.9537,
+   "24": 0.9513,
+   "28": 0.9561,
+   "32": 0.9559,
+   "36": 0.9573,
+   "40": 0.9593
+  }
+ },
+ "mean_p_good_by_tier": {
+  "better": 0.8033,
+  "okay": 0.5737,
+  "worse": 0.209
+ },
+ "top_weights_40_ratings": [
+  {
+   "feature": "path_length",
+   "weight": -0.6746,
+   "description": "distance travelled by the robot stream (standard deviations)"
+  },
+  {
+   "feature": "log_duration",
+   "weight": -0.648,
+   "description": "episode length vs the dataset median (log ratio)"
+  },
+  {
+   "feature": "end_dev",
+   "weight": 0.4391,
+   "description": "distance of the last state from the dataset's median last state"
+  },
+  {
+   "feature": "speed_p95",
+   "weight": 0.4365,
+   "description": "95th percentile speed"
+  },
+  {
+   "feature": "speed_mean",
+   "weight": 0.3943,
+   "description": "mean speed of the robot stream (standard deviations per second)"
+  }
+ ]
+}

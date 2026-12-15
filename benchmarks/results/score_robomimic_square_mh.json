@@ -1,0 +1,110 @@
+{
+ "dataset": "robomimic square mh low_dim",
+ "episodes": 300,
+ "features": [
+  "log_duration",
+  "speed_mean",
+  "speed_p95",
+  "path_length",
+  "idle_frac",
+  "pauses",
+  "roughness",
+  "reversals_per_s",
+  "start_dev",
+  "end_dev",
+  "gripper_switches",
+  "action_roughness",
+  "tracking_error",
+  "quality_score",
+  "quality_fails",
+  "quality_warns",
+  "quality_idle_frac",
+  "quality_max_step",
+  "flag.action_spike",
+  "flag.velocity_spike"
+ ],
+ "sources": [
+  "motion of observation.robot0_joint_pos",
+  "quality.json"
+ ],
+ "feature_seconds": 0.31,
+ "learned_auc_random_ratings": {
+  "10": {
+   "mean": 0.8993,
+   "std": 0.0393
+  },
+  "20": {
+   "mean": 0.9288,
+   "std": 0.0175
+  },
+  "40": {
+   "mean": 0.9354,
+   "std": 0.0164
+  },
+  "80": {
+   "mean": 0.9465,
+   "std": 0.012
+  }
+ },
+ "rule_based_auc": 0.5,
+ "best_single_feature": {
+  "feature": "log_duration",
+  "auc": 0.9363
+ },
+ "active_learning_auc": {
+  "uncertain": {
+   "8": 0.8984,
+   "12": 0.9197,
+   "16": 0.938,
+   "20": 0.9344,
+   "24": 0.9426,
+   "28": 0.949,
+   "32": 0.9547,
+   "36": 0.9615,
+   "40": 0.9654
+  },
+  "random": {
+   "8": 0.8984,
+   "12": 0.9081,
+   "16": 0.9202,
+   "20": 0.9198,
+   "24": 0.9203,
+   "28": 0.9328,
+   "32": 0.9332,
+   "36": 0.9349,
+   "40": 0.9308
+  }
+ },
+ "mean_p_good_by_tier": {
+  "better": 0.809,
+  "okay": 0.3928,
+  "worse": 0.1606
+ },
+ "top_weights_40_ratings": [
+  {
+   "feature": "log_duration",
+   "weight": -1.299,
+   "description": "episode length vs the dataset median (log ratio)"
+  },
+  {
+   "feature": "path_length",
+   "weight": -1.234,
+   "description": "distance travelled by the robot stream (standard deviations)"
+  },
+  {
+   "feature": "idle_frac",
+   "weight": -0.8052,
+   "description": "share of time the robot is nearly still"
+  },
+  {
+   "feature": "start_dev",
+   "weight": 0.5635,
+   "description": "distance of the first state from the dataset's median first state"
+  },
+  {
+   "feature": "end_dev",
+   "weight": 0.508,
+   "description": "distance of the last state from the dataset's median last state"
+  }
+ ]
+}

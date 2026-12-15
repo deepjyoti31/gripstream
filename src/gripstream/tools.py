@@ -95,6 +95,7 @@ def select_episodes(
     min_length: int | None = None,
     max_length: int | None = None,
     drop_duplicates: bool = False,
+    min_score: float | None = None,
 ) -> list[int]:
     """Episode positions of a packed dataset that pass every given filter, sorted.
 
@@ -104,6 +105,7 @@ def select_episodes(
     quality:     worst `quality.json` status to keep: "pass" keeps clean episodes, "warn"
                  keeps clean and warned ones (drops failures)
     drop_duplicates: drop every member of a `duplicates.json` group except its first
+    min_score:   keep episodes whose learned P(good) in `scores.json` is at least this
     """
     root = Path(root)
     manifest = json.loads((root / "manifest.json").read_text())
@@ -147,6 +149,15 @@ def select_episodes(
             )
         gone = set(redundant_positions(load_duplicates(root)))
         keep = [p for p in keep if p not in gone]
+    if min_score is not None:
+        from gripstream.scoring import SCORES_FILE, load_scores
+
+        if not (root / SCORES_FILE).exists():
+            raise FileNotFoundError(
+                f"{root / SCORES_FILE} not found: run `gripstream score {root}` first"
+            )
+        sc = load_scores(root)["episodes"]
+        keep = [p for p in keep if float(sc.get(str(p), {}).get("p_good", 0.0)) >= min_score]
     return keep
 
 

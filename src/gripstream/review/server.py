@@ -7,6 +7,7 @@ API (all JSON unless noted):
     GET  /api/datasets/<ds>/episodes/<pos>/video/<camera>.mp4   (supports Range)
     GET  /api/datasets/<ds>/episodes/<pos>/frame/<camera>.jpg?t=&w=   one frame as a thumbnail
     PUT  /api/datasets/<ds>/episodes/<pos>/annotation           save one annotation
+    POST /api/datasets/<ds>/score                               retrain the learned score
 
 With `embeddings.npz` (gripstream embed):
     GET  /api/datasets/<ds>/search?q=&k=&camera=               text search (loads the model)
@@ -42,6 +43,7 @@ from gripstream.schema import StreamKind
 QUALITY_FILE = "quality.json"
 LABELS_FILE = "labels.json"
 DUPLICATES_FILE = "duplicates.json"
+SCORES_FILE = "scores.json"
 EMBEDDINGS_FILE = "embeddings.npz"
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -156,7 +158,10 @@ class _Dataset:
         self.quality = _Sidecar(root / QUALITY_FILE)
         self.labels = _Sidecar(root / LABELS_FILE)
         self.duplicates = _Sidecar(root / DUPLICATES_FILE)
+        self.scores = _Sidecar(root / SCORES_FILE)
         self.embeddings = _EmbeddingSidecar(root)
+        self.features: tuple[tuple[float | None, ...], Any] | None = None  # (mtimes, table)
+        self.score_lock = threading.Lock()  # retraining reads the data; keep video reads free
         self.lock = threading.Lock()
 
     @property
@@ -186,7 +191,25 @@ class _Dataset:
             **self._embedding_summary(),
             "has_duplicates": bool(self.duplicates.get().get("format")),
             "duplicates_summary": self.duplicates.get().get("summary"),
+            "has_scores": bool(self.scores.get().get("episodes")),
+            "scores_training": self.scores.get().get("training"),
         }
+
+    def score_for(self, pos: int, detail: bool = False) -> dict[str, Any] | None:
+        d = self.scores.get()
+        eps = d.get("episodes") or {}
+        val = eps.get(str(pos)) if isinstance(eps, dict) else None
+        if not isinstance(val, dict) or not isinstance(val.get("p_good"), (int, float)):
+            return None
+        if not detail:
+            return {"p_good": val["p_good"]}
+        desc = d.get("features") or {}
+        top = [
+            {**t, "description": desc.get(t.get("feature"), t.get("feature"))}
+            for t in val.get("top") or []
+            if isinstance(t, dict)
+        ]
+        return {"p_good": val["p_good"], "rating": val.get("rating"), "top": top}
 
     def _embedding_summary(self) -> dict[str, Any]:
         idx = self.embeddings.get() if self.embeddings.exists else None
@@ -253,6 +276,7 @@ class _Dataset:
                         "checks": sorted({str(f.get("check")) for f in flags}),
                     },
                     "duplicates": self.duplicates_for(pos),
+                    "score": self.score_for(pos),
                     "labels": None
                     if lab is None
                     else {
@@ -317,6 +341,7 @@ class _Dataset:
             "quality": self.quality_for(pos),
             "labels": self.labels_for(pos),
             "duplicates": self.duplicate_detail(pos),
+            "score": self.score_for(pos, detail=True),
         }
 
 
@@ -474,6 +499,28 @@ class ReviewApp:
         self._thumbs[key] = data
         return data
 
+    # -- learned score ---------------------------------------------------------------------------
+
+    def retrain(self, ds_id: str) -> dict[str, Any]:
+        """Train the learned score on the current ratings and write scores.json."""
+        from gripstream.scoring import episode_features, train_scores, write_scores
+
+        ds = self.dataset(ds_id)
+        names = ("manifest.json", "quality.json", "labels.json", EMBEDDINGS_FILE)
+        mtimes = tuple(
+            (ds.root / n).stat().st_mtime if (ds.root / n).exists() else None for n in names
+        )
+        with ds.score_lock:
+            if ds.features is None or ds.features[0] != mtimes:
+                ds.features = (mtimes, episode_features(ds.root))
+            table = ds.features[1]
+        ds.annotations.refresh_if_changed()
+        eps = ds.annotations.episodes
+        ratings = {p: 1 if a.rating == "good" else 0 for p, a in eps.items() if a.rating}
+        report = train_scores(ds.root, table=table, ratings=ratings)
+        write_scores(report, ds.root)
+        return {"training": report["training"], "weights": report["weights"][:8]}
+
     def save_annotation(self, ds_id: str, pos: int, body: dict[str, Any]) -> dict[str, Any]:
         ds = self.dataset(ds_id)
         ann = EpisodeAnnotation.from_json(body)
@@ -548,6 +595,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(HTTPStatus.FORBIDDEN, "unexpected Host header")
         return self._guard(self._get)
 
+    def do_POST(self) -> None:
+        if self._write_ok():
+            self._guard(self._post)
+
     def do_PUT(self) -> None:
         if self._write_ok():
             self._guard(self._put)
@@ -605,6 +656,13 @@ class _Handler(BaseHTTPRequestHandler):
         if parts[0] != "api":
             raise KeyError("not found")
         return self._api_get(parts[1:])
+
+    def _post(self) -> None:
+        parts, app = self._route(), self.app
+        self._body()  # read and size-check the request body
+        if len(parts) == 4 and parts[:2] == ["api", "datasets"] and parts[3] == "score":
+            return self._json(app.retrain(parts[2]))
+        raise KeyError("not found")
 
     def _put(self) -> None:
         parts, body, app = self._route(), self._body(), self.app

@@ -464,6 +464,29 @@ trimmed copies with no false pairs among the originals, where image similarity a
 not tell copies from other takes of the same task. Details in
 [docs/guide/search.md](docs/guide/search.md) (`benchmarks/embed_real_data.py`).
 
+## Learned quality score
+
+```bash
+gripstream score data/can_gsx                        # learn from your good/bad ratings
+gripstream score data/can_gsx --select uncertain:20  # what to rate next
+gripstream subset data/can_gsx -o data/can_best --min-score 0.5
+```
+
+Rule checks find broken data; they cannot tell a clean but clumsy demonstration from a good
+one. `gripstream score` learns that from your own ratings: rate a few episodes good or bad in
+the dashboard, and a small logistic model over motion features (duration, speed, idle time,
+pauses, jerkiness, hesitations, gripper re-grasps, tracking error), the rule checks, the VLM
+success guess and the embeddings writes every episode's probability of being rated good to
+`scores.json`, with the features that moved it. The dashboard sorts by it (worst, best, or
+most uncertain first, which are the ones worth rating next) and retrains with one click.
+
+On robomimic's multi-human datasets, whose 300 demonstrations per task are labelled by
+operator skill, the score ranks held-out "better" against "worse" demonstrations with ROC AUC
+0.91 / 0.90 / 0.99 (can / square / lift) after 10 ratings and 0.97 / 0.95 / 1.00 after 80, where
+the rule-based score sits at chance (0.46 / 0.50 / 0.52); rating the most uncertain episodes
+first beats random picks at 40 ratings on all three. Details in
+[docs/guide/scoring.md](docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
+
 ## Benchmarks vs LeRobot
 
 Reproduce with one script (it downloads, packs, checks quality and parity, and times both

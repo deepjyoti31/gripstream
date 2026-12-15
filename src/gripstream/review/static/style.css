@@ -185,3 +185,15 @@ button.mode[aria-pressed="true"] { background: var(--accent); border-color: var(
 .similar .score { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
 #dup-list li.seekable .msg { font-variant-numeric: tabular-nums; }
 
+/* Learned score (scores.json) */
+.sort-row { padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--text-secondary); }
+.sort-row label { display: flex; gap: 8px; align-items: center; }
+.sort-row select { flex: 1; }
+.badge.score { border-color: transparent; background: var(--surface-3); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.badge.score.low { background: #4a2020; }
+.badge.score.high { background: #173d22; }
+#score-reasons li.up { border-left-color: var(--good); }
+#score-reasons li.down { border-left-color: var(--critical); }
+#score-meta { margin-top: 8px; }
+#score-meta.error { color: var(--critical); }
+

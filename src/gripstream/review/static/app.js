@@ -154,6 +154,8 @@ async function openDataset(id, pos, t) {
   if (!d.has_embeddings && S.visual) setVisual(false);
   $("f-dup").hidden = !d.has_duplicates;
   if (!d.has_duplicates) $("f-dup").value = "";
+  $("sort-row").hidden = !d.has_scores;
+  if (!d.has_scores) $("sort").value = "";
   S.hits = null;
   showHitsBar();
   S.episodes = await api(`/api/datasets/${encodeURIComponent(id)}/episodes`);
@@ -224,9 +226,27 @@ function applyFilters() {
       S.filtered.push(h.position);
     }
   } else {
-    S.filtered = S.episodes.filter(matches).map((e) => e.pos);
+    S.filtered = sortEpisodes(S.episodes.filter(matches)).map((e) => e.pos);
   }
   renderList();
+}
+
+// Order by the learned score (scores.json); episodes without one keep dataset order, last.
+function sortEpisodes(list) {
+  const how = $("sort").value;
+  if (!how) return list;
+  const p = (e) => (e.score ? e.score.p_good : null);
+  const key = {
+    "score-asc": (e) => p(e),
+    "score-desc": (e) => (p(e) === null ? null : -p(e)),
+    // Unrated first: those are the ones worth rating next.
+    "score-uncertain": (e) => (p(e) === null ? null : Math.abs(p(e) - 0.5) + (e.annotation.rating ? 1 : 0)),
+  }[how];
+  return [...list].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka === null || kb === null) return (ka === null) - (kb === null) || a.pos - b.pos;
+    return ka - kb || a.pos - b.pos;
+  });
 }
 
 function renderList() {
@@ -299,6 +319,12 @@ function listItem(e) {
   if (e.quality && e.quality.status && e.quality.status !== "pass") {
     const b = el("span", `badge ${e.quality.status}`, e.quality.status === "fail" ? "✗ fail" : "! warn");
     b.title = e.quality.checks.join(", ");
+    badges.append(b);
+  }
+  if (e.score) {
+    const v = e.score.p_good;
+    const b = el("span", `badge score ${v < 0.3 ? "low" : v >= 0.7 ? "high" : ""}`, `${Math.round(v * 100)}`);
+    b.title = `Learned score: P(good) = ${v.toFixed(2)}`;
     badges.append(b);
   }
   li.append(badges);
@@ -386,6 +412,7 @@ async function openEpisode(pos, t) {
   renderQuality();
   renderLabels();
   renderDuplicates();
+  renderScore();
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
 }
@@ -1213,6 +1240,69 @@ function renderDuplicates() {
   }
 }
 
+// -- learned score ---------------------------------------------------------------------------
+
+function renderScore(message, isError) {
+  const sc = S.ep ? S.ep.score : null;
+  const st = $("score-status");
+  const ul = $("score-reasons");
+  ul.replaceChildren();
+  if (!sc) {
+    st.textContent = "";
+    st.className = "status";
+    ul.append(el("li", "muted small", S.ds.has_scores ? "No score for this episode." :
+      "No learned score yet. Rate at least 4 good and 4 bad episodes, then train."));
+  } else {
+    const v = sc.p_good;
+    st.textContent = `${Math.round(v * 100)}% good`;
+    st.className = `status ${v >= 0.7 ? "pass" : v < 0.3 ? "fail" : "warn"}`;
+    st.title = "The model's probability that you would rate this episode good";
+    for (const r of sc.top || []) {
+      const li = el("li", r.contribution > 0 ? "up" : "down");
+      const dir = r.z > 0 ? "high" : "low";
+      li.append(el("div", "check", `${r.feature} ${dir} (${r.z > 0 ? "+" : ""}${r.z.toFixed(1)} sd)`));
+      li.append(el("div", "msg", `${r.contribution > 0 ? "raises" : "lowers"} the score`));
+      li.title = r.description || r.feature;
+      ul.append(li);
+    }
+    if (!(sc.top || []).length) ul.append(el("li", "muted small", "Close to the typical episode on every feature."));
+  }
+  const tr = S.ds.scores_training;
+  const meta = $("score-meta");
+  meta.classList.toggle("error", !!isError);
+  if (message) meta.textContent = message;
+  else if (tr && tr.cv_auc != null) meta.textContent = `Trained on ${tr.good} good and ${tr.bad} bad ratings · cross-validated AUC ${tr.cv_auc.toFixed(2)}`;
+  else if (tr) meta.textContent = tr.labels || "";
+  else meta.textContent = "";
+}
+
+async function trainScore() {
+  if (!S.ds) return;
+  const btn = $("score-train");
+  btn.disabled = true;
+  renderScore("Training...");
+  try {
+    await flushSave();
+    await api(`/api/datasets/${encodeURIComponent(S.ds.id)}/score`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    const fresh = await api(`/api/datasets/${encodeURIComponent(S.ds.id)}`);
+    Object.assign(S.ds, fresh);
+    S.episodes = await api(`/api/datasets/${encodeURIComponent(S.ds.id)}/episodes`);
+    $("sort-row").hidden = !S.ds.has_scores;
+    applyFilters();
+    if (S.pos !== null) {
+      const ep = await api(epURL(S.pos));
+      if (S.ep && ep.pos === S.ep.pos) S.ep.score = ep.score;
+    }
+    renderScore();
+  } catch (e) {
+    renderScore(`Not trained: ${e.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // -- wiring ----------------------------------------------------------------------------------
 
 function typing(target) {
@@ -1228,6 +1318,8 @@ function bindUI() {
   });
   $("hits-clear").addEventListener("click", () => { clearHits(); showHitsBar(); });
   $("find-moments").addEventListener("click", findMoments);
+  $("sort").addEventListener("change", applyFilters);
+  $("score-train").addEventListener("click", trainScore);
   $("labels-to-notes").addEventListener("click", labelsToNotes);
   $("labels-to-marks").addEventListener("click", labelsToMarks);
   $("search").addEventListener("input", () => { if (!S.visual) applyFilters(); });

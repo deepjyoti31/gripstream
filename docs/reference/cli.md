@@ -14,6 +14,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`embed`](#embed) | Embed sampled frames of every episode with SigLIP for visual search and dedupe. |
 | [`search`](#search) | Search episodes by a text description, by an example moment, or for similar episodes. |
 | [`dedupe`](#dedupe) | Find exact and near-duplicate episodes; writes duplicates.json for review and subset. |
+| [`score`](#score) | Learn a quality score from your good and bad ratings and score every episode. |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
 | [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub). |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
@@ -277,6 +278,32 @@ gripstream dedupe [OPTIONS] PATH
 | `--write`, `--no-write` |  | Write duplicates.json. |
 | `--drop-list` |  | Only print the positions to drop, comma separated. |
 
+## score
+
+Learn a quality score from your good and bad ratings and score every episode.
+
+Features come from the robot motion plus quality.json, labels.json and embeddings.npz
+when present. Writes scores.json, which the review dashboard sorts and filters by.
+
+```
+gripstream score [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Score with a model trained on another dataset (its scores.json) instead of training on this dataset's ratings. |
+| `--min-ratings` | `4` | Fewest good and fewest bad ratings to train. |
+| `--quality`, `--no-quality` |  | Use quality.json. |
+| `--labels`, `--no-labels` |  | Use labels.json. |
+| `--embeddings`, `--no-embeddings` |  | Use embeddings.npz. |
+| `--select` |  | Only print positions, comma separated: below:P or above:P (all episodes), worst:N, best:N or uncertain:N (unrated episodes; uncertain ones are the most useful to rate next). |
+| `--top` | `10` | Rows in the lowest-scoring table. |
+| `--write`, `--no-write` |  | Write scores.json. |
+
 ## export
 
 Export a packed .gsx dataset or any readable source to another format.
@@ -470,6 +497,7 @@ gripstream subset [OPTIONS] PATH
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
+| `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -497,6 +525,7 @@ gripstream split [OPTIONS] PATH
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
+| `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 

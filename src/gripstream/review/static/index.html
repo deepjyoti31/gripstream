@@ -54,6 +54,16 @@
         </select>
       </div>
     </div>
+    <div class="sort-row small" id="sort-row" hidden>
+      <label>Order
+        <select id="sort" title="Order of the episode list">
+          <option value="">Dataset order</option>
+          <option value="score-asc">Learned score, worst first</option>
+          <option value="score-uncertain">Most uncertain first (rate these next)</option>
+          <option value="score-desc">Learned score, best first</option>
+        </select>
+      </label>
+    </div>
     <div id="hits-bar" class="hits-bar small" hidden>
       <span id="hits-label"></span>
       <button id="hits-clear" class="ghost small-btn" title="Back to the full list (Esc)">Clear</button>
@@ -109,6 +119,14 @@
       <div class="field-label row">Marks <button id="add-mark" class="ghost small-btn" title="Mark the current moment (m)">+ Mark at cursor</button></div>
       <ul id="marks" class="marks"></ul>
       <div id="save-state" class="small muted"></div>
+    </section>
+    <section class="card" id="score-card">
+      <h2>Learned score <span id="score-status" class="status"></span></h2>
+      <ul id="score-reasons" class="flags"></ul>
+      <div class="row small">
+        <button id="score-train" class="ghost small-btn" title="Learn the score again from the current good and bad ratings">Train from ratings</button>
+      </div>
+      <div id="score-meta" class="small muted"></div>
     </section>
     <section class="card" id="labels-card" hidden>
       <h2>Model labels <span id="labels-status" class="status"></span></h2>

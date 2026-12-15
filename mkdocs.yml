@@ -54,6 +54,7 @@ nav:
       - Live recording: guide/recording.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
+      - Learned quality score: guide/scoring.md
       - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md
@@ -71,6 +72,7 @@ nav:
           - Review: reference/api/review.md
           - Auto-labelling: reference/api/labels.md
           - Embeddings and duplicates: reference/api/embed.md
+          - Learned score: reference/api/scoring.md
           - LeRobot integration: reference/api/integrations.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md

@@ -15,6 +15,7 @@ dataset/
   labels.json        optional: model captions, steps and success guesses (gripstream label)
   embeddings.npz     optional: frame embeddings for visual search (gripstream embed)
   duplicates.json    optional: exact and near-duplicate episodes (gripstream dedupe)
+  scores.json        optional: learned quality score per episode (gripstream score)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -273,6 +274,29 @@ content hash at embedding time, so a later run re-embeds an episode whose hash c
  "groups": [[position, ...]],               (sorted; the first member is the one to keep)
  "episodes": {"<position>": {"group": int, "size": int, "duplicate_of": position | null}}}
 ```
+
+`scores.json` is written by `gripstream score` (and the dashboard's **Train from ratings**)
+and read with `gripstream.scoring.load_scores`:
+
+```
+{"format": "gsx-scores", "version": 1, "created": ISO-8601 UTC, "dataset": str,
+ "model": {"kind": "logistic", "features": [name], "center": [float], "scale": [float],
+           "weights": [float], "bias": float, "l2": float},
+ "training": {"labels": str, "good": int, "bad": int, "cv_auc": float | null,
+              "cv_accuracy": float, "cv_folds": int, "l2": float, "l2_grid": {str: float},
+              "sources": ["motion of <stream>", "quality.json", "labels.json",
+                          "embeddings.npz"] (the inputs that were present)},
+ "features": {name: description},
+ "weights": [{"feature": name, "weight": float, "description": str}],   (largest first)
+ "episodes": {"<position>": {"index": int, "p_good": float, "rating": "good" | "bad" | null,
+                             "top": [{"feature": name, "contribution": float, "z": float}]}}}
+```
+
+`p_good` is `sigmoid(bias + sum(weights * clip((x - center) / scale, -6, 6)))` over the
+episode's features `x` (missing features count as `center`); `top` lists the three largest
+terms of that sum. `model` is everything needed to score another dataset
+(`gripstream score --model`); there `training` holds `auc_on_this_dataset` and
+`missing_features` instead of the cross-validation fields.
 
 ### quality.json (report version 1)
 
