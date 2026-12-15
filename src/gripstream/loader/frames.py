@@ -14,6 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.format.reader import GsxDataset
+from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
 from gripstream.schema import StreamKind
 
@@ -37,6 +38,10 @@ class GsxFrameDataset:
     root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
         arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
+    language: add a text instruction to every sample, from the episode task and the
+        `labels.json` caption and steps: a `LanguageConfig`, one template such as "{step}",
+        a list of templates (first that applies wins) or True for the default
+        ("task", "caption", "step"). See `gripstream.loader.language`.
     """
 
     def __init__(
@@ -51,6 +56,7 @@ class GsxFrameDataset:
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
         image_layout: str = "chw",
+        language: Any = None,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -84,6 +90,9 @@ class GsxFrameDataset:
         rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
         self.tolerance = 0.5 / max(rates) if rates else 1e-4
         self._aligned: dict[tuple[int, str], bool] = {}
+        self.language: LanguageTable | None = None
+        if language is not None and language is not False:
+            self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
         self._norm = {
             k: (
                 np.asarray(v["mean"], dtype=np.float32),
@@ -149,6 +158,8 @@ class GsxFrameDataset:
             "timestamp": np.float32(t0),
             "task": info.get("task") or "",
         }
+        if self.language is not None:
+            item.update(self.language.sample(ep, frame, t0))
         for name in self.streams:
             ts = self.ds.timestamps(ep, name)
             if name in self.delta:

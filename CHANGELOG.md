@@ -3,6 +3,18 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased
+
+Roadmap v0.3 (M19 to M28, `docs/PLAN.md`).
+
+### Added
+- Language conditioning: `language=` on every loader (and `LanguageConfig`) gives each sample
+  a text instruction from the episode task or the `labels.json` caption and timed steps, with
+  fallback order or weighted mixing, paraphrases, optional imperative rewriting, tokens and
+  text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
+  through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
+  as `task`; `gripstream instructions` previews it (M21).
+
 ## 0.2.0
 
 Roadmap M9 to M18 (`docs/PLAN.md`). The shard format is still v1: everything new in the

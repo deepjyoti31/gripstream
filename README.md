@@ -194,6 +194,38 @@ reach, grasp and place phases in all 10, though 2 merge reaching into "pick up".
 guess is a weak signal: all 10 episodes succeed, the model said yes for 8 (38 of 50 overall).
 Output: `benchmarks/results/m15_labels_svla_so101_pickplace.json`.
 
+### Language instructions for VLA training
+
+The loaders turn tasks and labels into one text instruction per sample (`language=`), for
+vision-language-action policies such as SmolVLA and pi0:
+
+```python
+from gripstream.loader import GsxTorchDataset, LanguageConfig
+
+lang = LanguageConfig(["{task}", "{step}"], weights=[0.5, 0.5], imperative=True)
+ds = GsxTorchDataset("data/so101_gsx", chunk_len=50, language=lang)
+ds[0]["language"], ds[0]["subtask"]  # the task or the current step, as a command
+```
+
+Templates use `task`, `caption`, `step` (the `labels.json` step that holds the sample's time),
+`prev_step`, `next_step` and `steps`; without `weights` the first template whose fields are all
+present wins (`["step", "task"]` falls back to the task where there are no labels). Draws are
+seeded per frame, so they repeat across epochs and workers. Optional `paraphrases`, a
+`tokenizer` (adds `language_tokens` and `language_mask`) and `embed` (adds
+`language_embedding`) are computed once for every possible instruction. `imperative=True`
+turns the labeller's "grasps the brick" into "grasp the brick". `LeRobotAdapter(...).dataloader(
+cfg, language=lang)` hands the instruction to LeRobot policies as `task`;
+`gripstream instructions data/so101_gsx -i step -i task` shows what the loader will produce.
+
+On `lerobot/svla_so101_pickplace` (12 episodes labelled by Qwen3-VL-4B on CPU, 8 minutes):
+the step instruction of every one of the 2702 frames matches the `labels.json` segment that
+holds its timestamp (25 step boundaries crossed), a 50/50 task and step mix gives 49.1 percent
+task instructions, and the pretrained `lerobot/smolvla_base` trains on the batches through
+`LeRobotAdapter` (80 steps of 8 on 4 CPU cores, 5.2 s per step, loss 1.43 to 0.38 between the
+first and last 5 steps) with all 640 instructions decoding back unchanged from the tokens that
+reach the model. Script: `benchmarks/language_real.py`; output:
+`benchmarks/results/m21_language_svla_so101_pickplace.json`.
+
 ## Training examples
 
 Runnable scripts in [`examples/`](examples/) train policies straight from a packed dataset:

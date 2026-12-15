@@ -1,0 +1,56 @@
+{
+ "coverage": {
+  "episodes": 12,
+  "with_task": 12,
+  "with_caption": 12,
+  "with_steps": 12,
+  "possible_instructions": 10,
+  "frames": 2702,
+  "frames_with_default": 0,
+  "instructions": {
+   "place brick in box": 1309,
+   "grasp the pink brick": 602,
+   "move toward the pink brick": 232,
+   "move towards the pink brick": 221,
+   "place pink brick in box": 129,
+   "release the brick into the box": 78,
+   "move toward the brick": 45,
+   "move arm toward LEGO brick": 43,
+   "grasp pink LEGO brick": 43
+  }
+ },
+ "step_timing": {
+  "frames_checked": 2702,
+  "wrong": 0,
+  "step_boundaries_crossed": 25
+ },
+ "mixing": {
+  "frames": 2702,
+  "task_share": 0.4911,
+  "repeatable": true,
+  "examples": [
+   "pink lego brick into the transparent box",
+   "place brick in box",
+   "grasp the pink brick",
+   "move toward the pink brick",
+   "move towards the pink brick",
+   "place pink brick in box"
+  ]
+ },
+ "smolvla": {
+  "load_s": 3.7,
+  "steps": 80,
+  "batch_size": 8,
+  "s_per_step": 5.16,
+  "loss_first5": 1.4269,
+  "loss_last5": 0.3838,
+  "instructions_decoded_exactly": "640 of 640",
+  "distinct_instructions_seen": 10,
+  "most_common": [
+   "pink lego brick into the transparent box",
+   "place brick in box",
+   "grasp the pink brick",
+   "move toward the pink brick"
+  ]
+ }
+}
