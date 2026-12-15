@@ -16,6 +16,16 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.torch.ChunkShuffleBatchSampler
 
+::: gripstream.loader.language
+    options:
+      members: false
+
+::: gripstream.loader.language.LanguageConfig
+
+::: gripstream.loader.language.LanguageTable
+
+::: gripstream.loader.language.to_imperative
+
 ::: gripstream.loader.mixture.MixtureDataset
 
 ::: gripstream.loader.mixture.MixtureSampler

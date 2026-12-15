@@ -23,6 +23,27 @@ as before.
   copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
   `bench --image-size`; `LeRobotAdapter(image_size=...)`.
 
+- Language conditioning: `language=` on every loader (and `LanguageConfig`) gives each sample
+  a text instruction from the episode task or the `labels.json` caption and timed steps, with
+  fallback order or weighted mixing, paraphrases, optional imperative rewriting, tokens and
+  text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
+  through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
+  as `task`; `gripstream instructions` previews it (M21).
+- Hugging Face Hub (`gripstream[hub]`): `gripstream push` uploads a packed dataset as one
+  commit (unchanged files skipped, stale shards deleted, generated dataset card, branches,
+  folders and pull requests), `gripstream pull` downloads it with resume and a content hash
+  check that re-fetches damaged shards, `gripstream info hf://...` shows one without
+  downloading, and loaders stream `hf://datasets/...` URLs through the remote block cache,
+  pinned to one commit per run (M22).
+- Live recording (M24): `gripstream record` writes ROS 2 topics straight into a packed dataset
+  (topics, stream names, depth, point clouds and intrinsics as `pack` reads a bag; header
+  stamps or node-clock times, `--use-sim-time` for bag replays), with episodes started and
+  stopped by keys, `~/start`, `~/stop` and `~/discard` services, `--auto-start`,
+  `--idle-stop` and `--max-duration`. The `Recorder` API does the same from Python, and
+  `record_lerobot` runs LeRobot's teleop or policy loop into it
+  (`examples/record_lerobot.py`). Samples spill to raw files while recording, each episode is
+  packed, hashed and quality-checked in the background when it closes, and a crash loses at
+  most the open episode (`--salvage` keeps that too).
 - Multi-GPU training (M28): under `torchrun` every loader splits its samples across ranks by
   itself (`num_replicas` and `rank` now default to `torch.distributed` or torchrun's
   environment). All ranks yield the same number of batches, so DDP cannot hang on a rank

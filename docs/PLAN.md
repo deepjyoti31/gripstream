@@ -178,7 +178,10 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass
     them through as `task`. Done when: every sample of a labelled real dataset carries the step
     label active at its timestamp (checked against the `labels.json` segment times), and the
-    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run.
+    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run. (done:
+    `benchmarks/language_real.py` on 12 `lerobot/svla_so101_pickplace` episodes labelled by
+    Qwen3-VL-4B: 2702 of 2702 frames carry their active step; `lerobot/smolvla_base` trained
+    80 CPU steps on adapter batches, all 640 instructions reach the model intact)
 23. **M22 Hugging Face Hub.** `gripstream push <dataset> <repo>` uploads a packed dataset
     (shards, manifest, sidecars) to a Hub dataset repo, `gripstream pull` downloads it with
     resume and hash checks, and `hf://datasets/<repo>` URLs stream through the M14 remote
@@ -196,7 +199,12 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     a ROS service or a Python call, encoding runs while recording, quality checks run as each
     episode closes, and a crash loses at most the open episode. Done when: replaying a real ROS 2
     bag in real time through `gripstream record` gives the same episodes as packing the bag
-    offline, with no dropped frames on 4 cores.
+    offline, with no dropped frames on 4 cores. (done: `benchmarks/record_ros2_replay.py` on
+    two TUM RGB-D bags converted to ROS 2 MCAP, played in real time by `ros2 bag play` on
+    Jazzy: all 29,228 IMU, RGB and depth messages recorded, every stream sample-for-sample and
+    timestamp-for-timestamp equal and the same fingerprint as `gripstream pack` of the bags,
+    with the player's default QoS too; the machine was about 15% busy; LeRobot's PushT sim
+    robot records through `examples/record_lerobot.py`)
 26. **M25 Embedding search and dedupe.** `gripstream embed` computes image embeddings per
     episode and per segment with a small local model (SigLIP class) into a sidecar;
     `gripstream dedupe` reports near-duplicate episodes; the dashboard gets "similar episodes"

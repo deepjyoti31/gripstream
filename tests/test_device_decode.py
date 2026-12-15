@@ -238,10 +238,11 @@ def test_device_loader_reports_worker_errors(packed: Path) -> None:
 
 
 def test_device_loader_takes_numpy_batches(packed: Path) -> None:
-    ds = GsxFrameDataset(packed, image_dtype="uint8", video_decode="device")
+    ds = GsxFrameDataset(packed, image_dtype="uint8", video_decode="device", language=True)
     loader = DeviceLoader(NumpyLoader(ds, batch_size=4, num_workers=0), device="cpu", prefetch=0)
     batch = next(iter(loader))
     assert isinstance(batch["observation.state"], torch.Tensor)
+    assert len(batch["language"]) == 4 and all(isinstance(t, str) for t in batch["language"])
     assert batch[CAMS[1]].shape == (4, 3, 47, 63)
 
 

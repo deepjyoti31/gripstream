@@ -90,8 +90,9 @@ class MixtureDataset:
         the widest, with zeros, and add `<key>_mask` (True on real dimensions).
 
     A key that a source lacks is filled with zeros (and `<key>_is_pad` with True) and
-    `<key>_present` is False for its samples. Global index `offsets[d] + i` is sample `i` of
-    source `d`. `__len__` is the total over sources; a `MixtureSampler` decides the mix.
+    `<key>_present` is False for its samples. Text keys (such as `language` instructions) pass
+    through unchanged, as "" for sources without them. Global index `offsets[d] + i` is sample
+    `i` of source `d`. `__len__` is the total over sources; a `MixtureSampler` decides the mix.
     """
 
     def __init__(
@@ -146,9 +147,13 @@ class MixtureDataset:
     def _build_specs(self) -> dict[str, _Spec]:
         probes = [self._mapped(d, s[0]) for d, s in enumerate(self.sources)]
         specs: dict[str, _Spec] = {}
+        # text keys (language instructions, subtasks) pass through; "" where a source lacks one
+        self.text_keys = sorted(
+            {k for p in probes for k, (_, v) in p.items() if isinstance(v, str)} - set(_META)
+        )
         for keys in probes:
             for k in keys:
-                if k not in specs and k not in _META:
+                if k not in specs and k not in _META and k not in self.text_keys:
                     specs[k] = _Spec(k)
         for k, spec in specs.items():
             shapes: list[tuple[int, ...]] = []
@@ -213,6 +218,8 @@ class MixtureDataset:
         for k in _META:
             if k in mapped:
                 item[k] = mapped[k][1]
+        for k in self.text_keys:
+            item[k] = mapped[k][1] if k in mapped else ""
         for k, spec in self.specs.items():
             if spec.present[d]:
                 src_key, v = mapped[k]

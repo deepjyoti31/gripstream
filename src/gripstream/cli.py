@@ -403,11 +403,13 @@ def check(
         raise typer.Exit(code=1)
 
 
+from gripstream.labels.cli import instructions as _instructions_cmd  # noqa: E402
 from gripstream.labels.cli import label as _label_cmd  # noqa: E402
 from gripstream.labels.cli import labels_show as _labels_cmd  # noqa: E402
 
 app.command("label")(_label_cmd)
 app.command("labels")(_labels_cmd)
+app.command("instructions")(_instructions_cmd)
 
 
 @app.command()
@@ -471,11 +473,24 @@ def export(
 
 
 @app.command()
-def info(path: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
-    """Show episodes, streams, rates and sizes of a packed dataset."""
+def info(
+    path: str = typer.Argument(
+        ..., help="Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name."
+    ),
+    token: str | None = typer.Option(
+        None, "--token", envvar="HF_TOKEN", show_envvar=False, help="Hub token for hf:// URLs."
+    ),
+    endpoint: str | None = typer.Option(None, "--endpoint", help="Hub URL for hf:// URLs."),
+) -> None:
+    """Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub)."""
     from gripstream.format.writer import human_bytes
 
-    m = json.loads((path / "manifest.json").read_text())
+    if path.startswith("hf://"):
+        from gripstream.hub.cli import hub_info
+
+        hub_info(path, token=token, endpoint=endpoint)
+        return
+    m = json.loads((Path(path) / "manifest.json").read_text())
     table = Table(title=f"{m['name']}: {m['num_episodes']} episodes, {m['num_frames']} frames")
     for col in ("stream", "kind", "shape", "dtype", "rate Hz"):
         table.add_column(col)
@@ -1029,6 +1044,16 @@ def merge(
         f"[green]merged[/green] {len(paths)} datasets: {m['num_episodes']} episodes, "
         f"{m['num_frames']} frames, {human_bytes(m['total_bytes'])} to {out}"
     )
+
+
+from gripstream.hub.cli import pull_cmd, push_cmd  # noqa: E402
+
+app.command("push")(push_cmd)
+app.command("pull")(pull_cmd)
+
+from gripstream.record.cli import record_cmd  # noqa: E402
+
+app.command("record")(record_cmd)
 
 
 if __name__ == "__main__":

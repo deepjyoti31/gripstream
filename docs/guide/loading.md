@@ -69,8 +69,9 @@ loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtur
 ## Remote datasets
 
 Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
-`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
-range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets), or from the Hugging
+Face Hub as `hf://datasets/<namespace>/<name>` (see [Sharing on the Hub](hub.md)). Shards are
+read with range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
 (`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
 loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
 the remote `manifest.json` changes.
@@ -83,4 +84,47 @@ ds = GsxTorchDataset(
     storage_options={"anon": False},
 )
 ds.ds.store.warm()  # optional: fetch every shard up front
+```
+
+## Language instructions
+
+Vision-language-action policies (SmolVLA, pi0, OpenVLA, Octo) condition every sample on a text
+instruction. `language=` builds one per sample from the episode's task and the caption and
+timed steps that `gripstream label` writes to `labels.json`:
+
+```python
+from gripstream.loader import GsxTorchDataset, LanguageConfig
+
+ds = GsxTorchDataset(
+    "data/so101_gsx",
+    chunk_len=50,
+    language=LanguageConfig(
+        instruction=[
+            "{task}",
+            "{step}",
+        ],  # templates: task, caption, step, prev_step, next_step, steps
+        weights=[0.5, 0.5],  # draw per sample; without weights the first that applies wins
+        imperative=True,  # "grasps the brick" -> "grasp the brick"
+    ),
+)
+item = ds[0]
+item["language"], item["subtask"], item["subtask_index"], item["subtask_progress"]
+```
+
+A template applies to a sample when all of its fields are non-empty there, so
+`["step", "task"]` gives the current step where the episode has labels and the task elsewhere.
+`step` is the label of the step whose time span holds the sample's timestamp. Draws are a hash
+of the seed, episode and frame: the same in every epoch and worker. `paraphrases=` maps an
+instruction to other wordings drawn with it. With `tokenizer=` (a Hugging Face tokenizer or any
+callable) each sample also gets `language_tokens` and `language_mask`, and with `embed=` (a
+callable or a dict) `language_embedding`; both are computed once, for every instruction the
+dataset can produce, when the dataset is built.
+
+For LeRobot policies, `LeRobotAdapter.dataloader(cfg, language=...)` puts the instruction in
+`task` (what SmolVLA and pi0 read) and keeps the original in `dataset_task`. Mixtures pass the
+text through (`""` for sources without it). Check what the loader will produce before
+training:
+
+```bash
+gripstream instructions data/so101_gsx -i step -i task --imperative -e 0
 ```

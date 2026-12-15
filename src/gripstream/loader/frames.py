@@ -15,6 +15,7 @@ import numpy.typing as npt
 
 from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_to_cloud
 from gripstream.format.reader import GsxDataset
+from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
@@ -36,8 +37,8 @@ class GsxFrameDataset:
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
     normalize: subtract mean and divide by std from norm_stats.json for state and action.
     episodes: restrict to these episode positions (for train/val splits).
-    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
-        arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
+    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
+        keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
     video_decode: "worker" (default) decodes camera frames in the loader workers.
         "device" leaves them encoded: each camera key holds frame references, int64
@@ -61,6 +62,10 @@ class GsxFrameDataset:
         full-resolution depth.
     resize_mode: "stretch", "pad" or "crop": how frames fit `image_size`.
     use_renditions: False always resizes full frames (for comparisons).
+    language: add a text instruction to every sample, from the episode task and the
+        `labels.json` caption and steps: a `LanguageConfig`, one template such as "{step}",
+        a list of templates (first that applies wins) or True for the default
+        ("task", "caption", "step"). See `gripstream.loader.language`.
 
     Depth streams come out as float32 metres with invalid pixels set to 0, `(1, H, W)` for the
     "chw" layout or `(H, W, 1)` for "hwc". Point cloud streams (kind `points`) come out as
@@ -85,6 +90,7 @@ class GsxFrameDataset:
         image_size: Any = None,
         resize_mode: str = "stretch",
         use_renditions: bool = True,
+        language: Any = None,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -167,6 +173,9 @@ class GsxFrameDataset:
         rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
         self.tolerance = 0.5 / max(rates) if rates else 1e-4
         self._aligned: dict[tuple[int, str], bool] = {}
+        self.language: LanguageTable | None = None
+        if language is not None and language is not False:
+            self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
         self._norm = {
             k: (
                 np.asarray(v["mean"], dtype=np.float32),
@@ -246,6 +255,8 @@ class GsxFrameDataset:
             "timestamp": np.float32(t0),
             "task": info.get("task") or "",
         }
+        if self.language is not None:
+            item.update(self.language.sample(ep, frame, t0))
         for name in self.streams:
             ts = self.ds.timestamps(ep, name)
             refs = self.video_decode == "device" and self.kinds[name] is StreamKind.CAMERA
