@@ -20,7 +20,10 @@
 <div class="layout">
   <aside class="sidebar">
     <div class="filters">
-      <input id="search" type="search" placeholder="Search task, caption, tag, note, index  ( / )" autocomplete="off">
+      <div class="search-row">
+        <input id="search" type="search" placeholder="Search task, caption, tag, note, index  ( / )" autocomplete="off">
+        <button id="search-mode" class="ghost mode" title="Visual search: describe a moment in words and press Enter (uses embeddings.npz)" aria-pressed="false" hidden>Visual</button>
+      </div>
       <div class="filter-row">
         <select id="f-rating" title="Filter by review rating">
           <option value="">Any rating</option>
@@ -41,7 +44,29 @@
           <option value="unlabelled">Not labelled</option>
         </select>
       </div>
-      <select id="f-tag" title="Filter by tag"><option value="">Any tag</option></select>
+      <div class="filter-row">
+        <select id="f-tag" title="Filter by tag"><option value="">Any tag</option></select>
+        <select id="f-dup" title="Filter by near-duplicates (gripstream dedupe)" hidden>
+          <option value="">Any duplicates</option>
+          <option value="dup">In a duplicate group</option>
+          <option value="redundant">Redundant copies</option>
+          <option value="unique">Hide redundant copies</option>
+        </select>
+      </div>
+    </div>
+    <div class="sort-row small" id="sort-row" hidden>
+      <label>Order
+        <select id="sort" title="Order of the episode list">
+          <option value="">Dataset order</option>
+          <option value="score-asc">Learned score, worst first</option>
+          <option value="score-uncertain">Most uncertain first (rate these next)</option>
+          <option value="score-desc">Learned score, best first</option>
+        </select>
+      </label>
+    </div>
+    <div id="hits-bar" class="hits-bar small" hidden>
+      <span id="hits-label"></span>
+      <button id="hits-clear" class="ghost small-btn" title="Back to the full list (Esc)">Clear</button>
     </div>
     <div id="counts" class="counts small"></div>
     <ol id="episodes" class="episodes" tabindex="0" aria-label="Episodes"></ol>
@@ -95,6 +120,14 @@
       <ul id="marks" class="marks"></ul>
       <div id="save-state" class="small muted"></div>
     </section>
+    <section class="card" id="score-card">
+      <h2>Learned score <span id="score-status" class="status"></span></h2>
+      <ul id="score-reasons" class="flags"></ul>
+      <div class="row small">
+        <button id="score-train" class="ghost small-btn" title="Learn the score again from the current good and bad ratings">Train from ratings</button>
+      </div>
+      <div id="score-meta" class="small muted"></div>
+    </section>
     <section class="card" id="labels-card" hidden>
       <h2>Model labels <span id="labels-status" class="status"></span></h2>
       <p id="labels-caption" class="caption"></p>
@@ -105,6 +138,17 @@
       </div>
       <div id="labels-meta" class="small muted"></div>
     </section>
+    <section class="card" id="similar-card" hidden>
+      <h2>Similar episodes</h2>
+      <ul id="similar-list" class="flags similar"></ul>
+      <div class="row small">
+        <button id="find-moments" class="ghost small-btn" title="Find moments in other episodes that look like the current frame (f)">Find moments like this frame</button>
+      </div>
+    </section>
+    <section class="card" id="dup-card" hidden>
+      <h2>Duplicates <span id="dup-status" class="status"></span></h2>
+      <ul id="dup-list" class="flags"></ul>
+    </section>
     <section class="card" id="quality-card" hidden>
       <h2>Quality checks <span id="quality-status" class="status"></span></h2>
       <ul id="quality-flags" class="flags"></ul>
@@ -113,6 +157,7 @@
 </div>
 
 <div id="tooltip" class="tooltip" hidden></div>
+
 
 <dialog id="help">
   <h2>Keyboard shortcuts</h2>
@@ -126,6 +171,8 @@
     <tr><td><kbd>t</kbd></td><td>Add a tag</td></tr>
     <tr><td><kbd>n</kbd></td><td>Edit notes</td></tr>
     <tr><td><kbd>/</kbd></td><td>Search episodes</td></tr>
+    <tr><td><kbd>v</kbd></td><td>Switch between text filter and visual search</td></tr>
+    <tr><td><kbd>f</kbd></td><td>Find moments like the current frame</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Leave a text field</td></tr>
   </table>
   <form method="dialog"><button class="primary">Close</button></form>

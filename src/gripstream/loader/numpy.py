@@ -14,8 +14,14 @@ import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
+from gripstream.loader.distributed import resolve_replicas
 from gripstream.loader.frames import collate
-from gripstream.loader.sampling import BlockSampler, ChunkBatchSampler, RandomSampler
+from gripstream.loader.sampling import (
+    BlockSampler,
+    ChunkBatchSampler,
+    RandomSampler,
+    SequentialSampler,
+)
 
 Batch = dict[str, Any]
 _POLL_S = 1.0
@@ -99,6 +105,10 @@ class NumpyLoader:
         deadlock workers started with "fork".
     sampler / batch_sampler: override the sampler made from `shuffle`. Anything with
         `set_epoch` gets it called by `set_epoch`.
+    num_replicas / rank: split samples across processes (multi-GPU or multi-host training).
+        Left unset, they come from `torch.distributed` or torchrun's environment variables
+        (see `gripstream.loader.distributed`); with JAX pass `jax.process_count()` and
+        `jax.process_index()`.
 
     Workers start on the first iteration and persist across epochs; call `close()` (or use
     the loader as a context manager) to stop them early.
@@ -114,8 +124,8 @@ class NumpyLoader:
         drop_last: bool = True,
         seed: int = 0,
         block_episodes: int = 8,
-        num_replicas: int = 1,
-        rank: int = 0,
+        num_replicas: int | None = None,
+        rank: int | None = None,
         mp_context: str = "spawn",
         collate_fn: Callable[[Sequence[Any]], Any] = collate,
         sampler: Iterable[int] | None = None,
@@ -130,6 +140,7 @@ class NumpyLoader:
         self.collate_fn = collate_fn
         self.sampler: Iterable[int] | None = None
         self.batch_sampler: Iterable[list[int]] | None = batch_sampler
+        num_replicas, rank = resolve_replicas(num_replicas, rank)
         if batch_sampler is None:
             if sampler is not None:
                 self.sampler = sampler
@@ -148,11 +159,15 @@ class NumpyLoader:
                     rank=rank,
                 )
             elif shuffle == "block":
-                self.sampler = BlockSampler(dataset, block_episodes, seed, num_replicas, rank)
+                self.sampler = BlockSampler(
+                    dataset, block_episodes, seed, num_replicas, rank, batch_size, drop_last
+                )
             elif shuffle == "global":
-                self.sampler = RandomSampler(dataset, seed)
+                self.sampler = RandomSampler(
+                    dataset, seed, num_replicas, rank, batch_size, drop_last
+                )
             elif shuffle is None:
-                self.sampler = range(len(dataset))
+                self.sampler = SequentialSampler(dataset, num_replicas, rank, batch_size, drop_last)
             else:
                 raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
         self._pool: _Pool | None = None

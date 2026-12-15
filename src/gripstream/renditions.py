@@ -14,8 +14,9 @@ frame to a size of another aspect ratio:
 - `pad`: resize to fit inside, then pad the rest with black (invalid for depth);
 - `crop`: resize to cover, then cut the centre.
 
-Cameras are resized with an area filter (swscale `AREA`, the average of the covered source
-pixels); depth with nearest-neighbour, so invalid pixels never blend into valid ones.
+Cameras are resized with an area filter (swscale `AREA` at full colour resolution, the
+average of the covered source pixels); depth with nearest-neighbour, so invalid pixels never
+blend into valid ones.
 
 A rendition keeps the full stream's chunk boundaries (one chunk per GOP) and codec, so it is
 read exactly like a full-resolution stream. It lives in the same shard as its stream, under
@@ -128,6 +129,12 @@ def rendition_shape(shape: Sequence[int], size: Any) -> list[int]:
     return [h, w, *[int(d) for d in shape[2:]]]
 
 
+# swscale's AREA filter with SWS_FULL_CHR_H_INP: without that flag, swscale converts RGB input
+# to YUV with chroma averaged over pixel pairs before scaling (for even widths), which blurs
+# colour edges.
+_AREA_FULL_CHROMA = 0x20 | 0x4000
+
+
 def _resize_rgb(frame: npt.NDArray[np.uint8], h: int, w: int) -> npt.NDArray[np.uint8]:
     import av
 
@@ -135,7 +142,7 @@ def _resize_rgb(frame: npt.NDArray[np.uint8], h: int, w: int) -> npt.NDArray[np.
         return frame
     fmt = "rgb24" if frame.shape[2] == 3 else "rgba"
     vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frame), format=fmt)
-    out = vf.reformat(width=w, height=h, interpolation="AREA").to_ndarray()
+    out = vf.reformat(width=w, height=h, interpolation=_AREA_FULL_CHROMA).to_ndarray()
     return np.asarray(out, dtype=np.uint8)
 
 

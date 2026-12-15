@@ -178,7 +178,10 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass
     them through as `task`. Done when: every sample of a labelled real dataset carries the step
     label active at its timestamp (checked against the `labels.json` segment times), and the
-    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run.
+    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run. (done:
+    `benchmarks/language_real.py` on 12 `lerobot/svla_so101_pickplace` episodes labelled by
+    Qwen3-VL-4B: 2702 of 2702 frames carry their active step; `lerobot/smolvla_base` trained
+    80 CPU steps on adapter batches, all 640 instructions reach the model intact)
 23. **M22 Hugging Face Hub.** `gripstream push <dataset> <repo>` uploads a packed dataset
     (shards, manifest, sidecars) to a Hub dataset repo, `gripstream pull` downloads it with
     resume and hash checks, and `hf://datasets/<repo>` URLs stream through the M14 remote
@@ -199,18 +202,30 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     a ROS service or a Python call, encoding runs while recording, quality checks run as each
     episode closes, and a crash loses at most the open episode. Done when: replaying a real ROS 2
     bag in real time through `gripstream record` gives the same episodes as packing the bag
-    offline, with no dropped frames on 4 cores.
+    offline, with no dropped frames on 4 cores. (done: `benchmarks/record_ros2_replay.py` on
+    two TUM RGB-D bags converted to ROS 2 MCAP, played in real time by `ros2 bag play` on
+    Jazzy: all 29,228 IMU, RGB and depth messages recorded, every stream sample-for-sample and
+    timestamp-for-timestamp equal and the same fingerprint as `gripstream pack` of the bags,
+    with the player's default QoS too; the machine was about 15% busy; LeRobot's PushT sim
+    robot records through `examples/record_lerobot.py`)
 26. **M25 Embedding search and dedupe.** `gripstream embed` computes image embeddings per
     episode and per segment with a small local model (SigLIP class) into a sidecar;
     `gripstream dedupe` reports near-duplicate episodes; the dashboard gets "similar episodes"
     and text search. Done when: re-encoded copies injected into a real dataset are all found
     as duplicates with no false pairs among the originals, and a text query for an object
-    ranks episodes showing it first.
+    ranks episodes showing it first. (done: `benchmarks/embed_real_data.py`: 20 of 20 planted
+    copies found with 0 false pairs on LIBERO-10 (379 episodes, 2 cameras) and on robomimic
+    can, square and lift (300 each); on LIBERO "moka pot", "microwave", "basket" and "stove"
+    fill the top 10 with episodes showing them and "plate" 9 of 10, while "book in a caddy"
+    gets 3 of 10)
 27. **M26 Learned quality score.** Train a small model on the user's `annotations.json`
     ratings plus rule-check metrics, VLM success guesses and embeddings, then score unrated
     episodes into `quality.json` and the dashboard. Done when: on a real dataset with held-out
     ratings or injected faults, the learned score ranks bad episodes above good ones better
-    (higher ROC AUC) than the rule-based score alone.
+    (higher ROC AUC) than the rule-based score alone. (done: `benchmarks/score_real_data.py` on
+    robomimic can, square and lift multi-human, 300 demonstrations each labelled by operator
+    skill: held-out AUC 0.91 / 0.90 / 0.99 after 10 ratings and 0.97 / 0.95 / 1.00 after 80,
+    against 0.46 / 0.50 / 0.52 for the rule-based score)
 28. **M27 Multi-user review server.** `gripstream review` for a team on a shared machine:
     reviewer accounts with tokens, per-reviewer annotations merged into `annotations.json`,
     review queues (unreviewed, flagged, disputed) and reviewer agreement stats, with an
@@ -221,7 +236,11 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     sharding with no repeated samples per epoch) and add NVDEC decode of camera chunks. Needs a
     rented GPU machine, which is Deep's call. Done when: a 2-GPU DDP run sees every sample
     exactly once per epoch, and NVDEC decode matches CPU decode within the PSNR floor at higher
-    throughput.
+    throughput. (code done and checked on CPU: a 2-process `torchrun` run on gloo sees every
+    sample exactly once per epoch with equal step counts and weights in sync, and the GPU
+    decode path with a CPU stand-in for NVDEC matches worker decoding at 52 dB, FFV1
+    identical; Deep chose to run the GPU part later with `benchmarks/gpu_check.py`, which
+    checks both bars on real GPUs)
 
 ## Risks
 

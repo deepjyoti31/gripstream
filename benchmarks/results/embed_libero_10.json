@@ -1,0 +1,128 @@
+{
+ "dataset": "lerobot/libero_10",
+ "model": "google/siglip2-base-patch16-224",
+ "text_search": {
+  "tasks": [
+   {
+    "task": "pick up the book and place it in the back compartment of the caddy",
+    "episodes": 41,
+    "p@10": 0.8,
+    "p@n": 0.4878048780487805
+   },
+   {
+    "task": "put both moka pots on the stove",
+    "episodes": 29,
+    "p@10": 1.0,
+    "p@n": 0.9655172413793104
+   },
+   {
+    "task": "put both the alphabet soup and the cream cheese box in the basket",
+    "episodes": 43,
+    "p@10": 0.5,
+    "p@n": 0.3023255813953488
+   },
+   {
+    "task": "put both the alphabet soup and the tomato sauce in the basket",
+    "episodes": 33,
+    "p@10": 0.1,
+    "p@n": 0.09090909090909091
+   },
+   {
+    "task": "put both the cream cheese box and the butter in the basket",
+    "episodes": 49,
+    "p@10": 0.4,
+    "p@n": 0.5306122448979592
+   },
+   {
+    "task": "put the black bowl in the bottom drawer of the cabinet and close it",
+    "episodes": 35,
+    "p@10": 0.3,
+    "p@n": 0.3142857142857143
+   },
+   {
+    "task": "put the white mug on the left plate and put the yellow and white mug on the right plate",
+    "episodes": 38,
+    "p@10": 1.0,
+    "p@n": 0.8157894736842105
+   },
+   {
+    "task": "put the white mug on the plate and put the chocolate pudding to the right of the plate",
+    "episodes": 36,
+    "p@10": 0.8,
+    "p@n": 0.6666666666666666
+   },
+   {
+    "task": "put the yellow and white mug in the microwave and close it",
+    "episodes": 34,
+    "p@10": 0.5,
+    "p@n": 0.4411764705882353
+   },
+   {
+    "task": "turn on the stove and put the moka pot on it",
+    "episodes": 41,
+    "p@10": 0.1,
+    "p@n": 0.2926829268292683
+   }
+  ],
+  "mean_p@10": 0.55,
+  "mean_p@n": 0.4907770288684585,
+  "chance": 0.09999999999999999,
+  "short_queries": [
+   {
+    "query": "moka pot",
+    "relevant": 70,
+    "p@10": 1.0
+   },
+   {
+    "query": "microwave",
+    "relevant": 34,
+    "p@10": 1.0
+   },
+   {
+    "query": "basket",
+    "relevant": 125,
+    "p@10": 1.0
+   },
+   {
+    "query": "book in a caddy",
+    "relevant": 41,
+    "p@10": 0.3
+   },
+   {
+    "query": "stove",
+    "relevant": 70,
+    "p@10": 1.0
+   },
+   {
+    "query": "plate",
+    "relevant": 74,
+    "p@10": 0.9
+   }
+  ],
+  "seconds_per_query": 1.66
+ },
+ "dedupe": {
+  "planted": 20,
+  "found_planted": 20,
+  "missed": [],
+  "false_pairs": [],
+  "num_false_pairs": 0,
+  "planted_trajectory_max": 0.0498,
+  "planted_trajectory_median": 0.0015,
+  "distinct_trajectory_min": 0.1597,
+  "distinct_trajectory_p1_of_nearest": 0.1633,
+  "distinct_trajectory_median_of_nearest": 0.2581,
+  "distinct_pairs_passing_trajectory": 0,
+  "trajectory_step_s": 0.202,
+  "planted_visual_min": 0.9455,
+  "planted_visual_median": 0.9619,
+  "distinct_visual_max": 0.9701,
+  "distinct_visual_median_of_nearest": 0.9529,
+  "distinct_pairs_passing_visual_only": 0,
+  "distinct_pairs_passing_both": 0,
+  "pack_and_merge_s": 4.8,
+  "embed_copies_s": 59.3,
+  "find_s": 0.24,
+  "method": "google/siglip2-base-patch16-224"
+ }
+}

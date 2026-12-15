@@ -5,6 +5,10 @@ runs, from LeRobot's own `LeRobotDataset`.
     lerobot:PATH    a local LeRobot v3 dataset folder (needs lerobot)
 
 Both give the same keys and layout, so the policies cannot tell them apart.
+
+Under `torchrun` every helper here works per process: `load` gives each rank its own share of
+the samples, `ddp` wraps a model for DistributedDataParallel and `rank_mean` averages a number
+over ranks for logging.
 """
 
 from __future__ import annotations
@@ -19,11 +23,11 @@ import torch
 
 def _loop(dl: Any) -> Iterator[dict[str, Any]]:
     """Endless batches; reshuffles every epoch."""
+    from gripstream.loader.distributed import set_epoch
+
     epoch = 0
     while True:
-        sampler = getattr(dl, "sampler", None)
-        if hasattr(sampler, "set_epoch"):
-            sampler.set_epoch(epoch)
+        set_epoch(dl, epoch)
         yield from dl
         epoch += 1
 
@@ -35,20 +39,35 @@ def load(
     num_workers: int = 2,
     seed: int = 0,
     episodes: list[int] | None = None,
+    device: str | None = None,
+    video_decode: str = "worker",
 ) -> tuple[Iterator[dict[str, Any]], dict[str, tuple[list[float], list[float]]], float]:
     """(endless batch iterator, {stream: (min, max)}, fps) for `source`.
 
     delta: LeRobot-style `{stream: [seconds offsets]}`; offsets are in frames / fps, and the
         caller builds them from `fps` (use `probe_fps` first).
+    device, video_decode: for `gsx:` sources, batches arrive on `device`, prefetched by a
+        background thread; `video_decode="device"` also decodes the cameras there (NVDEC).
+    Under torchrun each rank gets its own share of the samples.
     """
     kind, _, path = source.partition(":")
     if kind == "gsx":
         from gripstream.loader.torch import GsxTorchDataset, make_dataloader
 
-        ds = GsxTorchDataset(path, delta_timestamps=delta, streams=list(delta), episodes=episodes)
-        dl = make_dataloader(
+        ds = GsxTorchDataset(
+            path,
+            delta_timestamps=delta,
+            streams=list(delta),
+            episodes=episodes,
+            video_decode=video_decode,
+        )
+        dl: Any = make_dataloader(
             ds, batch_size=batch_size, shuffle="global", num_workers=num_workers, seed=seed
         )
+        if device is not None:
+            from gripstream.loader.device import DeviceLoader
+
+            dl = DeviceLoader(dl, ds, device)
         stats = json.loads((Path(path) / "norm_stats.json").read_text())
         mm = {k: (v["min"], v["max"]) for k, v in stats.items()}
         return _loop(dl), mm, probe_fps(source)
@@ -59,10 +78,14 @@ def load(
         repo = f"local/{Path(path).name}"
         lds = LeRobotDataset(repo, root=path, delta_timestamps=delta, episodes=episodes)
         gen = torch.Generator().manual_seed(seed)
+        sampler = None
+        if torch.distributed.is_available() and torch.distributed.is_initialized():
+            sampler = torch.utils.data.DistributedSampler(lds, seed=seed, drop_last=True)
         dl = torch.utils.data.DataLoader(
             lds,
             batch_size=batch_size,
-            shuffle=True,
+            shuffle=sampler is None,
+            sampler=sampler,
             generator=gen,
             num_workers=num_workers,
             drop_last=True,
@@ -109,3 +132,32 @@ def camera_key(source: str, wanted: str | None = None) -> str:
     if not cams:
         raise ValueError("dataset has no camera")
     return cams[0]
+
+
+def ddp(model: torch.nn.Module, device: str) -> torch.nn.Module:
+    """`model` wrapped in DistributedDataParallel when a process group is running, else as is."""
+    if not (torch.distributed.is_available() and torch.distributed.is_initialized()):
+        return model
+    ids = [torch.device(device).index] if device.startswith("cuda") else None
+    return torch.nn.parallel.DistributedDataParallel(model, device_ids=ids)
+
+
+def rank_mean(value: float, device: str) -> float:
+    """Mean of `value` over all ranks (the value itself in a single process)."""
+    if not (torch.distributed.is_available() and torch.distributed.is_initialized()):
+        return value
+    t = torch.tensor([value], dtype=torch.float64, device=device)
+    torch.distributed.all_reduce(t)
+    return float(t.item()) / torch.distributed.get_world_size()
+
+
+class LossOf(torch.nn.Module):
+    """Makes `policy.loss(batch)` the module's forward, so DistributedDataParallel (which hooks
+    `forward`) synchronises its gradients."""
+
+    def __init__(self, policy: torch.nn.Module) -> None:
+        super().__init__()
+        self.policy = policy
+
+    def forward(self, batch: dict[str, Any]) -> Any:
+        return self.policy.loss(batch)  # type: ignore[operator]

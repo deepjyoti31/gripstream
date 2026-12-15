@@ -38,3 +38,29 @@ def test_lerobot_reader(tmp_path: Path, version: str) -> None:
         assert psnr(cam.data, src.streams["observation.images.cam0"].data) > 30
         assert ep.streams["action"].rate_hz == pytest.approx(10.0)
         assert ep.streams["action"].timestamps[0] == 0.0
+
+
+def test_lerobot_v3_task_from_task_index(tmp_path: Path) -> None:
+    """Some v3 datasets (e.g. LIBERO ports) leave "tasks" out of meta/episodes."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from gripstream.testing.lerobot_fake import write_fake_lerobot
+
+    root = write_fake_lerobot(tmp_path / "ds", version="v3.0", num_episodes=2, num_frames=12)
+    ep_meta = root / "meta" / "episodes" / "chunk-000" / "file-000.parquet"
+    pq.write_table(pq.read_table(ep_meta).drop_columns(["tasks"]), ep_meta)
+    data = next((root / "data").rglob("*.parquet"))
+    table = pq.read_table(data)
+    second = np.asarray(table.column("episode_index").to_pylist()) == 1
+    idx = table.column_names.index("task_index")
+    table = table.set_column(idx, "task_index", pa.array(second.astype(np.int64)))
+    pq.write_table(table, data)
+    pq.write_table(
+        pa.table({"task_index": [0, 1], "__index_level_0__": ["open the drawer", "close it"]}),
+        root / "meta" / "tasks.parquet",
+    )
+    r = LeRobotReader(root)
+    assert r.read_episode(0).task == "open the drawer"
+    assert r.read_episode(1).task == "close it"
+    assert r.read_episode(1).metadata["tasks"] == ["close it"]

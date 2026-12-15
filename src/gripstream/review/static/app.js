@@ -39,6 +39,9 @@ const S = {
   saveTimer: null,
   saving: Promise.resolve(),
   loadToken: 0,
+  visual: false, // the search box runs a visual (embedding) search instead of filtering text
+  hits: null, // {label, list: [{position, t, camera, score, probability}], byPos: Map}
+  searchSeq: 0,
 };
 
 // -- helpers -------------------------------------------------------------------------------
@@ -147,6 +150,14 @@ async function openDataset(id, pos, t) {
   $("f-quality").hidden = !d.has_quality;
   $("f-success").hidden = !d.has_labels;
   if (!d.has_labels) $("f-success").value = "";
+  $("search-mode").hidden = !d.has_embeddings;
+  if (!d.has_embeddings && S.visual) setVisual(false);
+  $("f-dup").hidden = !d.has_duplicates;
+  if (!d.has_duplicates) $("f-dup").value = "";
+  $("sort-row").hidden = !d.has_scores;
+  if (!d.has_scores) $("sort").value = "";
+  S.hits = null;
+  showHitsBar();
   S.episodes = await api(`/api/datasets/${encodeURIComponent(id)}/episodes`);
   refreshTagFilter();
   applyFilters();
@@ -189,7 +200,12 @@ function matches(e) {
   if (tag && !a.tags.includes(tag)) return false;
   const sv = $("f-success").value;
   if (sv === "unlabelled" ? e.labels : sv && (!e.labels || e.labels.success !== (sv === "yes"))) return false;
-  const text = $("search").value.trim().toLowerCase();
+  const dv = $("f-dup").value;
+  const copy = !!(e.duplicates && e.duplicates.duplicate_of != null);
+  if (dv === "dup" && !e.duplicates) return false;
+  if (dv === "redundant" && !copy) return false;
+  if (dv === "unique" && copy) return false;
+  const text = S.visual ? "" : $("search").value.trim().toLowerCase();
   if (text) {
     const hay = [e.task || "", a.notes, ...a.tags, `#${e.index}`, `ep ${e.pos}`, String(e.index),
       ...(e.quality ? e.quality.checks : []), ...a.marks.map((m) => m.label),
@@ -200,8 +216,37 @@ function matches(e) {
 }
 
 function applyFilters() {
-  S.filtered = S.episodes.filter(matches).map((e) => e.pos);
+  if (S.hits) {
+    const seen = new Set();
+    S.filtered = [];
+    for (const h of S.hits.list) {
+      const e = S.episodes[h.position];
+      if (!e || seen.has(h.position) || !matches(e)) continue;
+      seen.add(h.position);
+      S.filtered.push(h.position);
+    }
+  } else {
+    S.filtered = sortEpisodes(S.episodes.filter(matches)).map((e) => e.pos);
+  }
   renderList();
+}
+
+// Order by the learned score (scores.json); episodes without one keep dataset order, last.
+function sortEpisodes(list) {
+  const how = $("sort").value;
+  if (!how) return list;
+  const p = (e) => (e.score ? e.score.p_good : null);
+  const key = {
+    "score-asc": (e) => p(e),
+    "score-desc": (e) => (p(e) === null ? null : -p(e)),
+    // Unrated first: those are the ones worth rating next.
+    "score-uncertain": (e) => (p(e) === null ? null : Math.abs(p(e) - 0.5) + (e.annotation.rating ? 1 : 0)),
+  }[how];
+  return [...list].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka === null || kb === null) return (ka === null) - (kb === null) || a.pos - b.pos;
+    return ka - kb || a.pos - b.pos;
+  });
 }
 
 function renderList() {
@@ -210,16 +255,29 @@ function renderList() {
   const frag = document.createDocumentFragment();
   for (const pos of S.filtered) frag.append(listItem(S.episodes[pos]));
   ol.append(frag);
+  $("counts").textContent = countsText();
+  markActive();
+}
+
+function countsText() {
   let good = 0, bad = 0, none = 0;
   for (const e of S.episodes) {
     if (e.annotation.rating === "good") good++;
     else if (e.annotation.rating === "bad") bad++;
     else none++;
   }
-  const shown = S.filtered.length === S.episodes.length ? `${S.episodes.length} episodes` :
+  const shown = S.hits ? `${S.filtered.length} matching episodes` :
+    S.filtered.length === S.episodes.length ? `${S.episodes.length} episodes` :
     `${S.filtered.length} of ${S.episodes.length} episodes`;
-  $("counts").textContent = `${shown} · ${good} good · ${bad} bad · ${none} not reviewed`;
-  markActive();
+  return `${shown} · ${good} good · ${bad} bad · ${none} not reviewed`;
+}
+
+function thumbURL(pos, camera, t, w = 128) {
+  return `${epURL(pos)}/frame/${encodeURIComponent(camera)}.jpg?t=${t.toFixed(3)}&w=${w}`;
+}
+
+function shortCam(name) {
+  return name.replace(/^observation\.images?\./, "");
 }
 
 function listItem(e) {
@@ -237,15 +295,40 @@ function listItem(e) {
   const guess = e.labels && e.labels.success === false ? " · model: failure" : "";
   mid.append(el("div", "sub", sub + tags + guess));
   mid.title = `${e.task || ""}${e.labels && e.labels.caption ? `\n\nModel: ${e.labels.caption}` : ""}${a.notes ? `\n\n${a.notes}` : ""}`;
-  li.append(dot, mid);
+  const hit = S.hits && S.hits.byPos.get(e.pos);
+  if (hit) {
+    li.classList.add("thumb");
+    const img = el("img", "th");
+    img.loading = "lazy";
+    img.alt = "";
+    img.src = thumbURL(e.pos, hit.camera, hit.t);
+    img.addEventListener("error", () => { img.style.visibility = "hidden"; });
+    const p = hit.probability != null ? ` · ${(hit.probability * 100).toFixed(0)}%` : "";
+    mid.lastChild.textContent = `at ${fmtTime(hit.t)} · ${shortCam(hit.camera)} · ${hit.score.toFixed(3)}${p}`;
+    li.append(dot, img, mid);
+  } else {
+    li.append(dot, mid);
+  }
+  const badges = el("span", "badges");
+  if (e.duplicates && e.duplicates.duplicate_of != null) {
+    const ref = S.episodes[e.duplicates.duplicate_of];
+    const b = el("span", "badge dup", "copy");
+    b.title = `Near-duplicate of episode ${ref ? ref.index : e.duplicates.duplicate_of} (gripstream dedupe)`;
+    badges.append(b);
+  }
   if (e.quality && e.quality.status && e.quality.status !== "pass") {
     const b = el("span", `badge ${e.quality.status}`, e.quality.status === "fail" ? "✗ fail" : "! warn");
     b.title = e.quality.checks.join(", ");
-    li.append(b);
-  } else {
-    li.append(el("span"));
+    badges.append(b);
   }
-  li.addEventListener("click", () => openEpisode(e.pos));
+  if (e.score) {
+    const v = e.score.p_good;
+    const b = el("span", `badge score ${v < 0.3 ? "low" : v >= 0.7 ? "high" : ""}`, `${Math.round(v * 100)}`);
+    b.title = `Learned score: P(good) = ${v.toFixed(2)}`;
+    badges.append(b);
+  }
+  li.append(badges);
+  li.addEventListener("click", () => openEpisode(e.pos, hit ? hit.t : undefined));
   return li;
 }
 
@@ -264,15 +347,7 @@ function updateListItem(pos) {
     if (li.classList.contains("active")) fresh.classList.add("active");
     li.replaceWith(fresh);
   }
-  let good = 0, bad = 0, none = 0;
-  for (const e of S.episodes) {
-    if (e.annotation.rating === "good") good++;
-    else if (e.annotation.rating === "bad") bad++;
-    else none++;
-  }
-  const shown = S.filtered.length === S.episodes.length ? `${S.episodes.length} episodes` :
-    `${S.filtered.length} of ${S.episodes.length} episodes`;
-  $("counts").textContent = `${shown} · ${good} good · ${bad} bad · ${none} not reviewed`;
+  $("counts").textContent = countsText();
 }
 
 function stepEpisode(delta) {
@@ -290,6 +365,7 @@ async function openEpisode(pos, t) {
   const token = ++S.loadToken;
   setPlaying(false);
   S.pos = pos;
+  S.ann = null; // no edits until this episode's annotation is loaded (they would go to it)
   markActive();
   writeHash();
   let ep;
@@ -335,6 +411,9 @@ async function openEpisode(pos, t) {
   renderAnnotation();
   renderQuality();
   renderLabels();
+  renderDuplicates();
+  renderScore();
+  renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
 }
 
@@ -842,7 +921,7 @@ function renderMarks() {
     input.addEventListener("input", () => { m.label = input.value; save(600); });
     const x = el("button", "x", "×");
     x.title = "Delete mark";
-    x.addEventListener("click", () => { S.ann.marks.splice(k, 1); afterMarksChange(); });
+    x.addEventListener("click", () => { if (S.ann) { S.ann.marks.splice(k, 1); afterMarksChange(); } });
     li.append(tb, input, x);
     ul.append(li);
   });
@@ -883,6 +962,7 @@ function addTag(raw) {
 
 // Save now (delay 0) or after a pause in typing. Each save sends the whole annotation.
 function save(delay = 0) {
+  if (!S.ann) return; // an episode is loading
   clearTimeout(S.saveTimer);
   const pos = S.pos;
   const body = () => JSON.stringify({ rating: S.ann.rating, tags: S.ann.tags, notes: S.ann.notes, marks: S.ann.marks });
@@ -890,6 +970,7 @@ function save(delay = 0) {
   $("save-state").classList.remove("error");
   const run = () => {
     S.saveTimer = null;
+    if (!S.ann || S.pos !== pos) return; // flushSave already sent it when the episode changed
     const payload = body();
     const prev = S.saving;
     S.saving = prev.then(() => doSave(pos, payload)); // keep writes in order
@@ -1030,6 +1111,198 @@ function renderQuality() {
   }
 }
 
+// -- visual search, similar episodes, duplicates -------------------------------------------
+
+function setVisual(on) {
+  S.visual = on;
+  const b = $("search-mode");
+  b.setAttribute("aria-pressed", String(on));
+  $("search").placeholder = on ? "Describe a moment, e.g. gripper drops the cube  (Enter)" :
+    "Search task, caption, tag, note, index  ( / )";
+  if (!on && S.hits) S.hits = null;
+  showHitsBar();
+  applyFilters();
+}
+
+function showHitsBar(message, isError) {
+  const bar = $("hits-bar");
+  const text = message || (S.hits ? S.hits.label : "");
+  bar.hidden = !text;
+  bar.classList.toggle("error", !!isError);
+  $("hits-label").textContent = text;
+  $("hits-clear").hidden = !S.hits && !isError;
+}
+
+function setHits(label, list) {
+  const byPos = new Map();
+  for (const h of list) if (!byPos.has(h.position)) byPos.set(h.position, h);
+  S.hits = { label, list, byPos };
+  showHitsBar();
+  applyFilters();
+  $("episodes").scrollTop = 0;
+}
+
+function clearHits() {
+  S.hits = null;
+  S.searchSeq++;
+  showHitsBar();
+  applyFilters();
+}
+
+async function runVisualSearch() {
+  const q = $("search").value.trim();
+  if (!q) { clearHits(); return; }
+  const seq = ++S.searchSeq;
+  showHitsBar(S.ds._searched ? `Searching for "${q}"...` : `Loading the search model (first search only), then searching for "${q}"...`);
+  try {
+    const res = await api(`/api/datasets/${encodeURIComponent(S.ds.id)}/search?q=${encodeURIComponent(q)}&k=100`);
+    if (seq !== S.searchSeq) return;
+    S.ds._searched = true;
+    setHits(`Best matches for "${res.query}" (${res.hits.length})`, res.hits);
+  } catch (e) {
+    if (seq !== S.searchSeq) return;
+    S.hits = null;
+    applyFilters();
+    showHitsBar(`Visual search failed: ${e.message}`, true);
+  }
+}
+
+async function findMoments() {
+  if (!S.ep || !S.ds.has_embeddings) return;
+  const cam = S.videos[0] ? S.videos[0].name : "";
+  const seq = ++S.searchSeq;
+  const pos = S.pos, t = S.t, index = S.ep.index;
+  showHitsBar("Looking for similar moments...");
+  try {
+    const hits = await api(`${epURL(pos)}/moments?t=${t.toFixed(3)}&camera=${encodeURIComponent(cam)}&k=100`);
+    if (seq !== S.searchSeq) return;
+    setHits(`Moments like episode ${index} at ${fmtTime(t - S.t0)} (${shortCam(cam)})`, hits);
+  } catch (e) {
+    if (seq === S.searchSeq) showHitsBar(`Could not find similar moments: ${e.message}`, true);
+  }
+}
+
+async function renderSimilar(token) {
+  const card = $("similar-card");
+  card.hidden = !S.ds.has_embeddings;
+  const ul = $("similar-list");
+  ul.replaceChildren();
+  if (!S.ds.has_embeddings) return;
+  let list;
+  try {
+    list = await api(`${epURL(S.pos)}/similar?k=6`);
+  } catch (e) {
+    if (token === S.loadToken) ul.append(el("li", "muted small", e.message));
+    return;
+  }
+  if (token !== S.loadToken) return;
+  if (!list.length) ul.append(el("li", "muted small", "No similar episodes."));
+  for (const s of list) {
+    const e = S.episodes[s.position];
+    const li = el("li");
+    li.append(el("span", null, e ? `Episode ${e.index}${e.task ? ` · ${e.task}` : ""}` : `Position ${s.position}`), el("span", "score", s.score.toFixed(3)));
+    li.title = "Cosine of the mean frame embeddings. Click to open.";
+    li.addEventListener("click", () => openEpisode(s.position));
+    ul.append(li);
+  }
+}
+
+function renderDuplicates() {
+  const d = S.ep.duplicates;
+  const card = $("dup-card");
+  card.hidden = !S.ds.has_duplicates;
+  const ul = $("dup-list");
+  ul.replaceChildren();
+  const st = $("dup-status");
+  if (!d) {
+    st.textContent = "";
+    st.className = "status";
+    ul.append(el("li", "muted small", "No duplicates of this episode."));
+    return;
+  }
+  const keeper = d.duplicate_of == null;
+  st.textContent = keeper ? `kept · ${d.size} copies` : "redundant copy";
+  st.className = `status ${keeper ? "pass" : "warn"}`;
+  st.title = keeper ? "First of its group: subset --drop-duplicates keeps it" : "subset --drop-duplicates drops it";
+  for (const p of d.pairs || []) {
+    const other = p.a === S.pos ? p.b : p.a;
+    const e = S.episodes[other];
+    const li = el("li", "seekable");
+    li.append(el("div", "check", `Episode ${e ? e.index : other}${other === d.duplicate_of ? " (kept)" : ""}`));
+    const bits = [p.exact ? "exact copy" : "near copy"];
+    if (p.visual != null && !p.exact) bits.push(`visual ${p.visual.toFixed(3)}`);
+    if (p.trajectory != null && !p.exact) bits.push(`trajectory ${p.trajectory.toFixed(3)} sd`);
+    if (p.duration_ratio && p.duration_ratio !== 1) bits.push(`length x${p.duration_ratio.toFixed(2)}`);
+    li.append(el("div", "msg", bits.join(" · ")));
+    li.title = "Open this episode";
+    li.addEventListener("click", () => openEpisode(other));
+    ul.append(li);
+  }
+}
+
+// -- learned score ---------------------------------------------------------------------------
+
+function renderScore(message, isError) {
+  const sc = S.ep ? S.ep.score : null;
+  const st = $("score-status");
+  const ul = $("score-reasons");
+  ul.replaceChildren();
+  if (!sc) {
+    st.textContent = "";
+    st.className = "status";
+    ul.append(el("li", "muted small", S.ds.has_scores ? "No score for this episode." :
+      "No learned score yet. Rate at least 4 good and 4 bad episodes, then train."));
+  } else {
+    const v = sc.p_good;
+    st.textContent = `${Math.round(v * 100)}% good`;
+    st.className = `status ${v >= 0.7 ? "pass" : v < 0.3 ? "fail" : "warn"}`;
+    st.title = "The model's probability that you would rate this episode good";
+    for (const r of sc.top || []) {
+      const li = el("li", r.contribution > 0 ? "up" : "down");
+      const dir = r.z > 0 ? "high" : "low";
+      li.append(el("div", "check", `${r.feature} ${dir} (${r.z > 0 ? "+" : ""}${r.z.toFixed(1)} sd)`));
+      li.append(el("div", "msg", `${r.contribution > 0 ? "raises" : "lowers"} the score`));
+      li.title = r.description || r.feature;
+      ul.append(li);
+    }
+    if (!(sc.top || []).length) ul.append(el("li", "muted small", "Close to the typical episode on every feature."));
+  }
+  const tr = S.ds.scores_training;
+  const meta = $("score-meta");
+  meta.classList.toggle("error", !!isError);
+  if (message) meta.textContent = message;
+  else if (tr && tr.cv_auc != null) meta.textContent = `Trained on ${tr.good} good and ${tr.bad} bad ratings · cross-validated AUC ${tr.cv_auc.toFixed(2)}`;
+  else if (tr) meta.textContent = tr.labels || "";
+  else meta.textContent = "";
+}
+
+async function trainScore() {
+  if (!S.ds) return;
+  const btn = $("score-train");
+  btn.disabled = true;
+  renderScore("Training...");
+  try {
+    await flushSave();
+    await api(`/api/datasets/${encodeURIComponent(S.ds.id)}/score`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    const fresh = await api(`/api/datasets/${encodeURIComponent(S.ds.id)}`);
+    Object.assign(S.ds, fresh);
+    S.episodes = await api(`/api/datasets/${encodeURIComponent(S.ds.id)}/episodes`);
+    $("sort-row").hidden = !S.ds.has_scores;
+    applyFilters();
+    if (S.pos !== null) {
+      const ep = await api(epURL(S.pos));
+      if (S.ep && ep.pos === S.ep.pos) S.ep.score = ep.score;
+    }
+    renderScore();
+  } catch (e) {
+    renderScore(`Not trained: ${e.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // -- wiring ----------------------------------------------------------------------------------
 
 function typing(target) {
@@ -1038,10 +1311,18 @@ function typing(target) {
 
 function bindUI() {
   $("dataset").addEventListener("change", (e) => openDataset(e.target.value, null, null));
-  for (const id of ["f-rating", "f-quality", "f-tag", "f-success"]) $(id).addEventListener("change", applyFilters);
+  for (const id of ["f-rating", "f-quality", "f-tag", "f-success", "f-dup"]) $(id).addEventListener("change", applyFilters);
+  $("search-mode").addEventListener("click", () => { setVisual(!S.visual); $("search").focus(); });
+  $("search").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && S.visual) { e.preventDefault(); runVisualSearch(); }
+  });
+  $("hits-clear").addEventListener("click", () => { clearHits(); showHitsBar(); });
+  $("find-moments").addEventListener("click", findMoments);
+  $("sort").addEventListener("change", applyFilters);
+  $("score-train").addEventListener("click", trainScore);
   $("labels-to-notes").addEventListener("click", labelsToNotes);
   $("labels-to-marks").addEventListener("click", labelsToMarks);
-  $("search").addEventListener("input", applyFilters);
+  $("search").addEventListener("input", () => { if (!S.visual) applyFilters(); });
   $("play").addEventListener("click", () => setPlaying(!S.playing));
   $("step-back").addEventListener("click", () => frameStep(-1));
   $("step-fwd").addEventListener("click", () => frameStep(1));
@@ -1075,11 +1356,14 @@ function bindUI() {
     else if (k === "k" || k === "ArrowUp") stepEpisode(-1);
     else if (k === "g") setRating("good");
     else if (k === "b") setRating("bad");
-    else if (k === "u") { S.ann.rating = null; renderAnnotation(); save(); }
+    else if (k === "u") { if (S.ann) { S.ann.rating = null; renderAnnotation(); save(); } }
     else if (k === "m") addMark();
     else if (k === "t") $("tag-input").focus();
     else if (k === "n") $("notes").focus();
     else if (k === "/") $("search").focus();
+    else if (k === "v" && S.ds && S.ds.has_embeddings) { setVisual(!S.visual); $("search").focus(); }
+    else if (k === "f" && S.ds && S.ds.has_embeddings) findMoments();
+    else if (k === "Escape" && S.hits) clearHits();
     else if (k === "?") $("help").showModal();
     else handled = false;
     if (handled) e.preventDefault();

@@ -28,6 +28,17 @@ DECODERS: dict[str, tuple[str, ...]] = {
     "ffv1": ("ffv1",),
 }
 
+# codec name -> decoders that can use a hardware device (FFmpeg's native decoders own the
+# hwaccels; libdav1d has none), tried before the software ones in DECODERS.
+HW_DECODERS: dict[str, tuple[str, ...]] = {
+    "h264": ("h264",),
+    "av1": ("av1",),
+}
+
+# The first PyAV release whose decoders can keep frames on a CUDA device (HWAccel
+# is_hw_owned) and hand their planes to PyTorch through DLPack.
+MIN_AV_FOR_CUDA = (19, 1)
+
 
 def _av() -> Any:
     try:
@@ -348,35 +359,101 @@ def split_packets(chunk: bytes) -> tuple[bytes, list[bytes]]:
     return extradata, packets
 
 
+def cuda_decode_support() -> str | None:
+    """None if PyAV can decode into CUDA memory here, else the reason it cannot.
+
+    Needs PyAV >= 19.1 (its binary wheels bundle FFmpeg with NVDEC support) and an FFmpeg
+    with the "cuda" hardware device type. Whether a GPU and driver are present is only known
+    once a decoder opens; `PacketDecoder` falls back to software decoding then.
+    """
+    try:
+        av = _av()
+    except ImportError as e:
+        return str(e)
+    parts = []
+    for p in str(av.__version__).split(".")[:2]:
+        digits = "".join(c for c in p if c.isdigit())
+        parts.append(int(digits or 0))
+    if tuple(parts) < MIN_AV_FOR_CUDA:
+        need = ".".join(map(str, MIN_AV_FOR_CUDA))
+        return f"PyAV {av.__version__} is too old for CUDA decoding; pip install 'av>={need}'"
+    from av.codec.hwaccel import hwdevices_available
+
+    if "cuda" not in hwdevices_available():
+        return "this FFmpeg build has no CUDA hardware decoding"
+    return None
+
+
 class PacketDecoder:
     """Decodes packet chunks with one long-lived decoder per codec, per thread.
 
     Decoding is single-threaded by default: loader workers already run in parallel, and frame
     threads would add latency to every random read.
+
+    hw_device: "cuda" or "cuda:N" decodes with NVDEC and leaves frames in GPU memory (format
+    "cuda", NV12 planes exported with DLPack). If the GPU cannot decode a stream (FFV1, AV1
+    on GPUs older than Ampere, frames below NVDEC's minimum size) or no GPU is usable, that
+    codec and size fall back to the software decoder and frames come back in system memory;
+    `hw_fallbacks` says which fell back and why.
     """
 
-    def __init__(self, threads: int = 1) -> None:
+    def __init__(self, threads: int = 1, hw_device: str | None = None) -> None:
         self.threads = threads
+        self.hw_device = hw_device
+        self.hw_fallbacks: dict[str, str] = {}
         self._local = threading.local()
 
-    def _context(self, codec: str, extradata: bytes, size: tuple[int, int]) -> Any:
+    def _hwaccel(self) -> Any:
+        from av.codec.hwaccel import HWAccel
+
+        assert self.hw_device is not None
+        kind, _, index = self.hw_device.partition(":")
+        if kind != "cuda":
+            raise ValueError(f"only CUDA hardware decoding is supported, got {self.hw_device!r}")
+        return HWAccel(
+            "cuda",
+            device=index or "0",
+            allow_software_fallback=False,
+            is_hw_owned=True,  # frames stay on the GPU; PyAV uses the primary CUDA context
+        )
+
+    def _open(self, name: str, extradata: bytes, size: tuple[int, int], hw: bool) -> Any:
         av = _av()
+        ctx = av.CodecContext.create(name, "r", hwaccel=self._hwaccel()) if hw else None
+        if ctx is not None and not getattr(ctx, "is_hwaccel", False):
+            raise RuntimeError(f"decoder {name} has no CUDA support")
+        if ctx is None:
+            ctx = av.CodecContext.create(name, "r")
+        if extradata:
+            ctx.extradata = extradata
+        ctx.height, ctx.width = size  # FFV1 needs these to open
+        ctx.thread_count = self.threads
+        ctx.open()
+        return ctx
+
+    def _context(self, codec: str, extradata: bytes, size: tuple[int, int]) -> Any:
         cache: dict[tuple[Any, ...], Any] = self._local.__dict__.setdefault("ctx", {})
         key = (codec, extradata, size)
         ctx = cache.get(key)
         if ctx is None:
             err: Exception | None = None
-            for name in DECODERS.get(codec, (codec,)):
+            attempts: list[tuple[str, bool]] = []
+            label = _hw_label(codec, size)
+            if self.hw_device is not None and label not in self.hw_fallbacks:
+                why = cuda_decode_support()
+                if why is None:
+                    attempts += [(name, True) for name in HW_DECODERS.get(codec, ())]
+                if why is not None or not attempts:
+                    self.hw_fallbacks[label] = why or f"no CUDA decoder for {codec}"
+            attempts += [(name, False) for name in DECODERS.get(codec, (codec,))]
+            for name, hw in attempts:
                 try:
-                    ctx = av.CodecContext.create(name, "r")
-                    if extradata:
-                        ctx.extradata = extradata
-                    ctx.height, ctx.width = size  # FFV1 needs these to open
-                    ctx.thread_count = self.threads
-                    ctx.open()
+                    ctx = self._open(name, extradata, size, hw)
                     break
-                except Exception as e:  # noqa: BLE001  decoder missing in this FFmpeg build
+                except Exception as e:  # noqa: BLE001  decoder or device missing here
                     ctx, err = None, e
+                    if hw:
+                        self.hw_fallbacks.setdefault(label, f"{type(e).__name__}: {e}")
             if ctx is None:
                 raise RuntimeError(f"no working {codec} decoder in this FFmpeg build") from err
             cache[key] = ctx
@@ -400,6 +477,14 @@ class PacketDecoder:
                     break
             else:
                 frames.extend(ctx.decode(None))
+        except Exception as e:
+            if not getattr(ctx, "is_hwaccel", False):
+                raise
+            # The device refused this stream (size or profile it cannot decode): decode it in
+            # software from now on.
+            self.hw_fallbacks[_hw_label(codec, size)] = f"{type(e).__name__}: {e}"
+            self._local.__dict__["ctx"].pop((codec, extradata, size), None)
+            return self.decode(chunk, codec, size, count)
         finally:
             ctx.flush_buffers()
         return frames if count is None else frames[:count]
@@ -423,3 +508,7 @@ class PacketDecoder:
         finally:
             ctx.flush_buffers()
         return frames
+
+
+def _hw_label(codec: str, size: tuple[int, int]) -> str:
+    return f"{codec} {size[1]}x{size[0]}"

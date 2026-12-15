@@ -169,3 +169,31 @@ kbd { background: var(--surface-3); border: 1px solid #555; border-radius: 3px; 
 .badge.success { color: var(--good); }
 .badge.failure { color: var(--critical); }
 .card > .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+
+/* Visual search, similar episodes and duplicates (embeddings.npz, duplicates.json) */
+.search-row { display: flex; gap: 6px; }
+.search-row input { flex: 1; min-width: 0; }
+button.mode[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hits-bar { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 12px; background: #1c2b3d; border-bottom: 1px solid var(--border); }
+.hits-bar.error { background: #3a1d1d; }
+.episodes li.thumb { grid-template-columns: 14px 64px 1fr auto; }
+.episodes li img.th { width: 64px; height: 48px; object-fit: cover; border-radius: 3px; background: #000; display: block; }
+.badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.badge.dup { color: var(--mark); }
+.similar li { display: flex; justify-content: space-between; gap: 8px; cursor: pointer; }
+.similar li:hover { background: var(--surface-3); }
+.similar .score { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
+#dup-list li.seekable .msg { font-variant-numeric: tabular-nums; }
+
+/* Learned score (scores.json) */
+.sort-row { padding: 6px 12px; border-bottom: 1px solid var(--border); color: var(--text-secondary); }
+.sort-row label { display: flex; gap: 8px; align-items: center; }
+.sort-row select { flex: 1; }
+.badge.score { border-color: transparent; background: var(--surface-3); color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.badge.score.low { background: #4a2020; }
+.badge.score.high { background: #173d22; }
+#score-reasons li.up { border-left-color: var(--good); }
+#score-reasons li.down { border-left-color: var(--critical); }
+#score-meta { margin-top: 8px; }
+#score-meta.error { color: var(--critical); }
+

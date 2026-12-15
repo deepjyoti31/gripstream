@@ -16,6 +16,16 @@ as before.
   metres and builds fixed-size point clouds per sample (`PointCloudSpec`: farthest-point,
   random or uniform sampling, colour, transform, crop). The dashboard shows depth in false
   colour and `gripstream check` flags `depth_dropout`.
+- Embedding search and near-duplicates (M25): `gripstream embed` (SigLIP 2 on CPU or GPU,
+  incremental, `embeddings.npz`), `gripstream search` (text, `--like`, `--similar`) and
+  `gripstream dedupe` (exact hashes, then a shift-tolerant trajectory distance gated by
+  visual similarity, `duplicates.json`); `subset` and `split --drop-duplicates`. The
+  dashboard gets visual search with thumbnails, similar episodes, "find moments like this
+  frame" and duplicate badges.
+- Learned quality score (M26): `gripstream score` trains a logistic model on the user's
+  ratings over motion features, rule checks, the VLM success guess and embedding components,
+  writes `scores.json` with each episode's reasons and picks the most uncertain episodes to
+  rate next; `subset --min-score`; the dashboard sorts by score and retrains in one click.
 
 - Training-resolution renditions (M20): `pack --rendition 224x224` and
   `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;
@@ -23,19 +33,68 @@ as before.
   copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
   `bench --image-size`; `LeRobotAdapter(image_size=...)`.
 
+- Language conditioning: `language=` on every loader (and `LanguageConfig`) gives each sample
+  a text instruction from the episode task or the `labels.json` caption and timed steps, with
+  fallback order or weighted mixing, paraphrases, optional imperative rewriting, tokens and
+  text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
+  through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
+  as `task`; `gripstream instructions` previews it (M21).
+- Hugging Face Hub (`gripstream[hub]`): `gripstream push` uploads a packed dataset as one
+  commit (unchanged files skipped, stale shards deleted, generated dataset card, branches,
+  folders and pull requests), `gripstream pull` downloads it with resume and a content hash
+  check that re-fetches damaged shards, `gripstream info hf://...` shows one without
+  downloading, and loaders stream `hf://datasets/...` URLs through the remote block cache,
+  pinned to one commit per run (M22).
 - Export to HDF5, Zarr and RLDS (M23): `gripstream export --to hdf5|zarr|rlds` (and
   `export_hdf5`, `export_zarr`, `export_rlds`, `export`) from a packed dataset or any source,
   depth and point clouds included. HDF5 in the robomimic layout (with `next_obs` as virtual
   datasets) or the ALOHA layout; Zarr as a Diffusion Policy replay buffer (Zarr format 2);
   RLDS as a TFDS folder written without TensorFlow. Exports embed a stream map that the
   HDF5, Zarr and RLDS readers use to restore the original streams.
+- Live recording (M24): `gripstream record` writes ROS 2 topics straight into a packed dataset
+  (topics, stream names, depth, point clouds and intrinsics as `pack` reads a bag; header
+  stamps or node-clock times, `--use-sim-time` for bag replays), with episodes started and
+  stopped by keys, `~/start`, `~/stop` and `~/discard` services, `--auto-start`,
+  `--idle-stop` and `--max-duration`. The `Recorder` API does the same from Python, and
+  `record_lerobot` runs LeRobot's teleop or policy loop into it
+  (`examples/record_lerobot.py`). Samples spill to raw files while recording, each episode is
+  packed, hashed and quality-checked in the background when it closes, and a crash loses at
+  most the open episode (`--salvage` keeps that too).
+- Multi-GPU training (M28): under `torchrun` every loader splits its samples across ranks by
+  itself (`num_replicas` and `rank` now default to `torch.distributed` or torchrun's
+  environment). All ranks yield the same number of batches, so DDP cannot hang on a rank
+  that ran out; no sample goes to two ranks; with `drop_last=False` every sample is used
+  exactly once per epoch. `shuffle="chunk"` splits episodes balanced by frame count.
+  Helpers in `gripstream.loader.distributed`: `init_distributed`, `destroy_distributed`,
+  `dist_info`, `set_epoch`. New `SequentialSampler`, `DistributedRandomSampler` and
+  `DistributedSequentialSampler`; `shuffle="global"` and `shuffle=None` now split across
+  ranks too.
+- GPU decoding (M28): `video_decode="device"` makes loader workers return camera frame
+  references, and `DeviceLoader` (`make_dataloader(..., device="cuda")`) decodes them on the
+  GPU with NVDEC through PyAV's CUDA decoder (PyAV >= 19.1, no new dependency), converts to
+  RGB on the GPU and prefetches batches there, with a software fallback for streams the GPU
+  cannot decode. `GsxDataset.camera_chunks()` and `read_chunk()` expose encoded chunks.
+- The diffusion and ACT examples run under `torchrun` and take `--decode device`;
+  `benchmarks/gpu_check.py` checks NVDEC decoding, throughput and a DDP run on a GPU machine.
 
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
+- `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count
+  (it could differ before, which hangs DDP).
 - `ZarrReader` and `RLDSReader` take `fps=None` (the default rate is still 10 Hz unless the
   data carries a stream map). `GsxDataset.episode()` returns `intrinsics` and `depth_units`
   in the episode metadata. The `rlds` extra adds `google-crc32c`.
+
+### Fixed
+- Resized camera frames (renditions and `image_size`) keep full colour resolution: swscale
+  averaged RGB colour over pixel pairs of even-width frames before scaling, which blurred
+  colour edges (up to 50 levels off on fine colour detail). Renditions packed before this
+  read as before; repack or `rendition drop` then `add` to refresh them.
+- LeRobot v3 datasets whose episode metadata has no task list (LIBERO) take each episode's
+  task from the frames' `task_index`.
+- The dashboard no longer saves a rating or note typed while the next episode loads to the
+  wrong episode.
 
 ## 0.2.0
 

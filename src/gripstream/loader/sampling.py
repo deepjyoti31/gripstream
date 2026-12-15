@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -118,12 +119,50 @@ def segment_batches(
     return out
 
 
+def rank_split(
+    n: int, num_replicas: int, batch_size: int | None = None, drop_last: bool = True
+) -> list[tuple[int, int]]:
+    """(start, stop) of each rank's contiguous share of `n` ordered samples.
+
+    Every rank must make the same number of batches, or distributed training hangs on the
+    rank that runs out first. With `drop_last` (or no `batch_size`) every rank gets
+    `n // num_replicas` samples and the few left over are skipped. Otherwise every sample is
+    used exactly once: full batches are dealt evenly and the last, partial round is split as
+    evenly as possible, so the shares differ by at most one sample and give the same batch
+    count. Only when that last round has fewer samples than ranks do some ranks lack a sample
+    for their last batch; their stop then runs past their share (callers wrap around), which
+    repeats at most `num_replicas - 1` samples.
+    """
+    if num_replicas == 1:
+        return [(0, n)]
+    if drop_last or not batch_size or n == 0:
+        per = n // num_replicas
+        return [(r * per, (r + 1) * per) for r in range(num_replicas)]
+    per = -(-n // num_replicas)
+    full = (-(-per // batch_size) - 1) * batch_size  # samples in all but the last batch
+    base, extra = divmod(n - num_replicas * full, num_replicas)
+    out, start = [], 0
+    for r in range(num_replicas):
+        size = full + base + (r < extra)
+        out.append((start, start + max(size, full + 1)))
+        start += size
+    return out
+
+
+def _take(order: Sequence[int] | npt.NDArray[np.int64], span: tuple[int, int]) -> list[int]:
+    """order[start:stop], wrapping around past the end."""
+    start, stop = span
+    n = len(order)
+    return [int(order[i % n]) for i in range(start, stop)] if n else []
+
+
 class BlockSampler:
     """Index sampler: shuffles episodes, then frames within blocks of episodes.
 
     Call `set_epoch(n)` each epoch for a new order; with the same seed and epoch every rank
-    gets the same order, and `num_replicas`/`rank` split it for multi-device training.
-    `dataset` is anything with an `index: FrameIndex` attribute.
+    gets the same order, and `num_replicas`/`rank` split it for multi-device training (each
+    rank takes a contiguous run of blocks, see `rank_split` for how `batch_size` and
+    `drop_last` decide the shares). `dataset` is anything with an `index: FrameIndex`.
     """
 
     def __init__(
@@ -133,25 +172,34 @@ class BlockSampler:
         seed: int = 0,
         num_replicas: int = 1,
         rank: int = 0,
+        batch_size: int | None = None,
+        drop_last: bool = True,
     ) -> None:
+        _check_rank(num_replicas, rank)
         self.index: FrameIndex = dataset.index
         self.block_episodes = block_episodes
         self.seed = seed
         self.epoch = 0
         self.num_replicas = num_replicas
         self.rank = rank
+        self.batch_size = batch_size
+        self.drop_last = drop_last
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
 
+    def _span(self) -> tuple[int, int]:
+        n = len(self.index)
+        return rank_split(n, self.num_replicas, self.batch_size, self.drop_last)[self.rank]
+
     def __len__(self) -> int:
-        return len(self.index) // self.num_replicas
+        start, stop = self._span()
+        return stop - start
 
     def __iter__(self) -> Iterator[int]:
         rng = np.random.default_rng((self.seed, self.epoch))
         order = list(block_shuffle(self.index, self.block_episodes, rng))
-        per_rank = len(order) // self.num_replicas
-        return iter(order[self.rank * per_rank : (self.rank + 1) * per_rank])
+        return iter(_take(order, self._span()))
 
 
 class ChunkBatchSampler:
@@ -162,6 +210,16 @@ class ChunkBatchSampler:
     By default the pool is as many segments as fit in the dataset's decoded-frame cache.
     Batches mix fewer distinct moments than a global shuffle; raise `cache_bytes` (and with it
     the pool) for more mixing. `dataset` needs `index`, `cache_bytes` and `video_segment()`.
+
+    With `video_decode="device"` datasets, frames are decoded in the training process, so
+    there is one lane and the pool is sized to the device cache (`device_cache_bytes`).
+
+    With `num_replicas` > 1 each rank takes a share of the episodes (a random split balanced
+    by frame count, new each epoch), and every rank yields the
+    same number of batches, so distributed training never waits on a rank that has run out:
+    with `drop_last` the larger shares stop at the smallest share's count; without it the
+    smaller shares split their last batches in two until they reach the largest count, so
+    every sample is still used exactly once (a few batches are smaller).
     """
 
     def __init__(
@@ -175,30 +233,56 @@ class ChunkBatchSampler:
         num_replicas: int = 1,
         rank: int = 0,
     ) -> None:
+        _check_rank(num_replicas, rank)
         self.index: FrameIndex = dataset.index
+        if num_replicas > len(self.index.episodes):
+            raise ValueError(
+                f"shuffle='chunk' splits episodes across ranks, but there are "
+                f"{len(self.index.episodes)} episodes for {num_replicas} ranks; use 'block'"
+            )
         self.segment_len, seg_bytes = dataset.video_segment()
+        on_device = getattr(dataset, "video_decode", "worker") == "device"
         if pool_segments is None:
-            budget = int(dataset.cache_bytes * 0.8)
+            cache = dataset.device_cache_bytes if on_device else dataset.cache_bytes
+            budget = int(cache * 0.8)
             pool_segments = min(64, max(1, budget // seg_bytes)) if seg_bytes else 64
         self.pool_segments = pool_segments
         self.batch_size = batch_size
-        self.lanes = max(1, num_workers)
+        self.lanes = 1 if on_device else max(1, num_workers)
         self.seed = seed
         self.epoch = 0
         self.drop_last = drop_last
         self.num_replicas = num_replicas
         self.rank = rank
+        self._split: list[list[int]] = []
+        self._split_key: tuple[int, int] | None = None
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
 
+    def _rank_episodes(self, rank: int) -> list[int] | None:
+        """Episodes of `rank` this epoch: the same random split on every rank, balanced by
+        frame count (each episode in shuffled order goes to the rank with the fewest frames
+        so far), so the shares make nearly the same number of batches."""
+        if self.num_replicas == 1:
+            return None
+        key = (self.seed, self.epoch)
+        if self._split_key != key:
+            rng = np.random.default_rng((self.seed, self.epoch, 1))
+            heap = [(0, r) for r in range(self.num_replicas)]
+            owner: list[list[int]] = [[] for _ in range(self.num_replicas)]
+            for k in rng.permutation(len(self.index.episodes)).tolist():
+                load, r = heapq.heappop(heap)
+                owner[r].append(k)
+                heapq.heappush(heap, (load + int(self.index.lengths[k]), r))
+            self._split = [sorted(o) for o in owner]
+            self._split_key = key
+        return self._split[rank]
+
     def _batches(self) -> list[list[int]]:
         rng = np.random.default_rng((self.seed, self.epoch))
-        episodes = None
-        if self.num_replicas > 1:  # same permutation on every rank, each takes a slice
-            perm = rng.permutation(len(self.index.episodes))
-            episodes = sorted(int(k) for k in perm[self.rank :: self.num_replicas])
-        return segment_batches(
+        episodes = self._rank_episodes(self.rank)
+        batches = segment_batches(
             self.index,
             episodes,
             self.segment_len,
@@ -208,28 +292,141 @@ class ChunkBatchSampler:
             rng,
             self.drop_last,
         )
+        if self.num_replicas == 1 or not batches:
+            return batches
+        return _even_out(batches, len(self))
+
+    def _count(self, rank: int) -> int:
+        """Batches `rank` would make this epoch, from the same random draws as `_batches`."""
+        rng = np.random.default_rng((self.seed, self.epoch))
+        episodes = self._rank_episodes(rank)
+        lengths = []
+        for k in range(len(self.index.episodes)) if episodes is None else episodes:
+            n = int(self.index.lengths[k])
+            full, rest = divmod(n, self.segment_len)
+            lengths.extend([self.segment_len] * full + ([rest] if rest else []))
+        seg = np.asarray(lengths, dtype=np.int64)
+        order = rng.permutation(len(seg))
+        total = 0
+        for lane in range(self.lanes):
+            frames = int(seg[order[lane :: self.lanes]].sum())
+            total += frames // self.batch_size if self.drop_last else -(-frames // self.batch_size)
+        return total
 
     def __len__(self) -> int:
-        return len(self._batches())
+        if self.num_replicas == 1:
+            return self._count(0)
+        counts = [self._count(r) for r in range(self.num_replicas)]
+        return min(counts) if self.drop_last else max(counts)
 
     def __iter__(self) -> Iterator[list[int]]:
         return iter(self._batches())
 
 
-class RandomSampler:
-    """Uniform random permutation of all indices, new each epoch (`set_epoch`)."""
+def _even_out(batches: list[list[int]], target: int) -> list[list[int]]:
+    """Exactly `target` batches: drop the extra ones, or split the last batches in two (from
+    the end, so earlier batches keep their worker) until there are enough. A share too small
+    to split that far repeats single samples."""
+    if len(batches) >= target:
+        return batches[:target]
+    out = list(batches)
+    j = len(out) - 1
+    while len(out) < target and j >= 0:
+        b = out[j]
+        if len(b) >= 2:
+            half = len(b) // 2
+            out[j : j + 1] = [b[:half], b[half:]]
+        j -= 1
+        if j < 0 and len(out) < target and any(len(x) >= 2 for x in out):
+            j = len(out) - 1  # another round of splits
+    while len(out) < target:
+        out.append(out[len(out) % len(batches)][:1])
+    return out
 
-    def __init__(self, dataset: Any, seed: int = 0) -> None:
+
+class RandomSampler:
+    """Uniform random permutation of all indices, new each epoch (`set_epoch`).
+
+    With `num_replicas` > 1 every rank draws the same permutation and takes its own slice
+    (see `rank_split`): with `drop_last` each rank gets `len(dataset) // num_replicas`
+    indices and the few left over are skipped (a different few each epoch); without it, and
+    given `batch_size`, every index is used exactly once.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        seed: int = 0,
+        num_replicas: int = 1,
+        rank: int = 0,
+        batch_size: int | None = None,
+        drop_last: bool = True,
+    ) -> None:
+        _check_rank(num_replicas, rank)
         self.n = len(dataset)
         self.seed = seed
         self.epoch = 0
+        self.num_replicas = num_replicas
+        self.rank = rank
+        self.batch_size = batch_size
+        self.drop_last = drop_last
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
 
+    def _span(self) -> tuple[int, int]:
+        return rank_split(self.n, self.num_replicas, self.batch_size, self.drop_last)[self.rank]
+
     def __len__(self) -> int:
-        return self.n
+        start, stop = self._span()
+        return stop - start
 
     def __iter__(self) -> Iterator[int]:
         rng = np.random.default_rng((self.seed, self.epoch))
-        return iter(rng.permutation(self.n).tolist())
+        if self.num_replicas == 1:
+            return iter(rng.permutation(self.n).tolist())
+        return iter(_take(rng.permutation(self.n), self._span()))
+
+
+class SequentialSampler:
+    """Indices in order (for evaluation). With `num_replicas` > 1 each rank takes one
+    contiguous slice, so its reads stay inside a few episodes.
+
+    By default (`drop_last=False`) every sample is seen exactly once across the ranks and
+    all ranks run the same number of steps (see `rank_split`); pass the loader's
+    `batch_size` for that. With `drop_last` the tail that does not divide evenly is dropped.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        num_replicas: int = 1,
+        rank: int = 0,
+        batch_size: int | None = None,
+        drop_last: bool = False,
+    ) -> None:
+        _check_rank(num_replicas, rank)
+        self.n = len(dataset)
+        self.num_replicas = num_replicas
+        self.rank = rank
+        self.batch_size = batch_size
+        self.drop_last = drop_last
+
+    def set_epoch(self, epoch: int) -> None:  # same order every epoch
+        pass
+
+    def _span(self) -> tuple[int, int]:
+        bs = self.batch_size or 1  # without a batch size, shares still differ by at most one
+        return rank_split(self.n, self.num_replicas, bs, self.drop_last)[self.rank]
+
+    def __len__(self) -> int:
+        start, stop = self._span()
+        return stop - start
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(_take(range(self.n), self._span()))
+
+
+def _check_rank(num_replicas: int, rank: int) -> None:
+    if num_replicas < 1 or not 0 <= rank < num_replicas:
+        raise ValueError(f"need num_replicas >= 1 and 0 <= rank < num_replicas, got {rank}")

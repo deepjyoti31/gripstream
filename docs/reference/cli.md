@@ -10,8 +10,13 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
 | [`label`](#label) | Caption episodes, name their steps and guess success with a local vision-language model. |
 | [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
+| [`instructions`](#instructions) | Preview the language instructions the loaders give each frame (`language=` option). |
+| [`embed`](#embed) | Embed sampled frames of every episode with SigLIP for visual search and dedupe. |
+| [`search`](#search) | Search episodes by a text description, by an example moment, or for similar episodes. |
+| [`dedupe`](#dedupe) | Find exact and near-duplicate episodes; writes duplicates.json for review and subset. |
+| [`score`](#score) | Learn a quality score from your good and bad ratings and score every episode. |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
-| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
+| [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub). |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
 | [`verify`](#verify) | Check content hashes, then decode every stream and check lengths and timestamps. |
 | [`hash`](#hash) | Add content hashes and a fingerprint to a dataset packed before they existed. |
@@ -23,6 +28,9 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
 | [`merge`](#merge) | Concatenate datasets with matching streams (no re-encode). |
+| [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo, as one commit. |
+| [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
+| [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 
 ## version
@@ -166,6 +174,136 @@ gripstream labels [OPTIONS] PATH
 | --- | --- | --- |
 | `--select` |  | Print matching episode positions, comma separated: success, failure or unknown. |
 
+## instructions
+
+Preview the language instructions the loaders give each frame (`language=` option).
+
+Counts how many episodes have a task, a caption and steps, and how often each instruction
+is drawn over every frame, so gaps show up before training.
+
+```
+gripstream instructions [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder or URL. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--instruction`, `-i` | `['task', 'caption', 'step']` | Instruction template, repeatable, in fallback order: a field (task, caption, step, prev_step, next_step, steps) or text with fields in braces, e.g. '{task}. Now {step}'. |
+| `--weights` |  | Comma separated weight per template: draw among them instead of falling back. |
+| `--labels` |  | labels.json (or its folder) to use instead of the dataset's own. |
+| `--default` | `` | Instruction when no template applies. |
+| `--imperative`, `--no-imperative` |  | Rewrite step labels and captions as commands (picks up -> pick up). |
+| `--episodes` |  | Positions to count, e.g. 0-9,12. |
+| `--episode`, `-e` |  | Also print the instruction timeline of this episode. |
+| `--top` | `15` | How many of the most frequent instructions to print. |
+
+## embed
+
+Embed sampled frames of every episode with SigLIP for visual search and dedupe.
+
+Writes embeddings.npz next to the manifest. Only new or changed episodes are embedded,
+so after `pack --append` it adds just the new ones.
+
+```
+gripstream embed [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Hugging Face SigLIP model id. Default: google/siglip2-base-patch16-224. |
+| `--cameras` |  | Cameras to embed, comma separated (default: every camera). |
+| `--every-s` | `1.0` | About one frame per this many seconds. |
+| `--min-frames` | `4` | Fewest frames per camera and episode. |
+| `--max-frames` | `16` | Most frames per camera and episode. |
+| `--episodes` |  | Positions to embed, e.g. 0-9,12. |
+| `--device` | `cpu` | Torch device. |
+| `--batch-size` | `32` | Frames per model call. |
+| `--overwrite`, `--no-overwrite` |  | Embed every episode again (needed to switch models). |
+
+## search
+
+Search episodes by a text description, by an example moment, or for similar episodes.
+
+```
+gripstream search [OPTIONS] PATH [QUERY]
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder with embeddings.npz. |
+| `QUERY` | What to look for, in words. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--top` | `10` | Number of results. |
+| `--camera` |  | Search one camera only. |
+| `--like` |  | Instead of text, find moments like episode POS at time T: POS or POS@T (no model needed). |
+| `--similar` |  | Instead of text, list the episodes most like this position. |
+| `--json` |  | Print JSON. |
+| `--device` | `cpu` | Torch device for the text model. |
+
+## dedupe
+
+Find exact and near-duplicate episodes; writes duplicates.json for review and subset.
+
+Uses embeddings.npz when present (run `gripstream embed` first), plus the robot
+trajectory and the episode content hashes. `subset --drop-duplicates` keeps the first
+episode of each group.
+
+```
+gripstream dedupe [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--trajectory-threshold` | `0.12` | Largest RMS state difference (in standard deviations, at the best time shift) for a near-duplicate. |
+| `--max-shift-s` | `1.0` | Largest time shift tried when lining up two trajectories (seconds). |
+| `--visual-threshold` | `0.9` | Least mean cosine of time-aligned frames (with embeddings); a loose gate on top of the trajectory test. |
+| `--visual-only-threshold` | `0.98` | Least mean cosine of time-aligned frames when there is no low-dim stream. |
+| `--max-duration-ratio` | `1.2` | Largest ratio of the two durations. |
+| `--camera` |  | Compare one camera only. |
+| `--stream` |  | Low-dim stream for trajectories. |
+| `--no-embeddings` |  | Ignore embeddings.npz (exact and trajectory only). |
+| `--write`, `--no-write` |  | Write duplicates.json. |
+| `--drop-list` |  | Only print the positions to drop, comma separated. |
+
+## score
+
+Learn a quality score from your good and bad ratings and score every episode.
+
+Features come from the robot motion plus quality.json, labels.json and embeddings.npz
+when present. Writes scores.json, which the review dashboard sorts and filters by.
+
+```
+gripstream score [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Score with a model trained on another dataset (its scores.json) instead of training on this dataset's ratings. |
+| `--min-ratings` | `4` | Fewest good and fewest bad ratings to train. |
+| `--quality`, `--no-quality` |  | Use quality.json. |
+| `--labels`, `--no-labels` |  | Use labels.json. |
+| `--embeddings`, `--no-embeddings` |  | Use embeddings.npz. |
+| `--select` |  | Only print positions, comma separated: below:P or above:P (all episodes), worst:N, best:N or uncertain:N (unrated episodes; uncertain ones are the most useful to rate next). |
+| `--top` | `10` | Rows in the lowest-scoring table. |
+| `--write`, `--no-write` |  | Write scores.json. |
+
 ## export
 
 Export a packed .gsx dataset or any readable source to another format.
@@ -197,7 +335,7 @@ gripstream export [OPTIONS] SOURCE
 
 ## info
 
-Show episodes, streams, rates and sizes of a packed dataset.
+Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub).
 
 ```
 gripstream info [OPTIONS] PATH
@@ -205,7 +343,12 @@ gripstream info [OPTIONS] PATH
 
 | Argument | Description |
 | --- | --- |
-| `PATH` | Packed dataset folder. |
+| `PATH` | Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--token` |  | Hub token for hf:// URLs. |
+| `--endpoint` |  | Hub URL for hf:// URLs. |
 
 ## stats
 
@@ -357,6 +500,8 @@ gripstream subset [OPTIONS] PATH
 | `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
+| `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
+| `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -383,6 +528,8 @@ gripstream split [OPTIONS] PATH
 | `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
+| `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
+| `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -406,6 +553,99 @@ gripstream merge [OPTIONS] PATHS...
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--renumber` |  | Number episodes 0..N-1 (automatic when indices collide). |
 | `--overwrite` |  | Replace a non-empty output folder. |
+
+## push
+
+Upload a packed dataset to a Hugging Face dataset repo, as one commit.
+
+Uploads the manifest, norm stats, sidecars, a dataset card and the shards the manifest
+lists; unchanged files are skipped and shards the manifest no longer lists are deleted.
+
+```
+gripstream push [OPTIONS] PATH REPO_ID
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `REPO_ID` | Dataset repo, namespace/name (created if missing). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--private`, `--public` |  | Visibility of a new repo (default: the Hub's). |
+| `--revision` |  | Branch to commit to, created from main if missing. |
+| `--path-in-repo` | `` | Folder inside the repo (default: its root). |
+| `--message`, `-m` |  | Commit message. |
+| `--card` | `auto` | Dataset card: auto (keep a README.md that gripstream did not write), always, never. A README.md in the dataset folder is uploaded as is. |
+| `--create-pr`, `--no-create-pr` |  | Open a pull request instead of committing. |
+| `--dry-run`, `--no-dry-run` |  | List what would change; change nothing. |
+| `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+
+## pull
+
+Download a dataset pushed with `gripstream push` (resumes an interrupted pull).
+
+Files already in the output folder with the right size and hash are kept, so running the
+same command again after an interruption downloads only what is missing.
+
+```
+gripstream pull [OPTIONS] REPO_ID
+```
+
+| Argument | Description |
+| --- | --- |
+| `REPO_ID` | Dataset repo, namespace/name. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Folder to download into. |
+| `--revision` |  | Branch, tag or commit (default: main). |
+| `--path-in-repo` | `` | Folder inside the repo (default: its root). |
+| `--shards`, `--no-shards` |  | Download the shards (--no-shards: only manifest, stats and sidecars). |
+| `--verify`, `--no-verify` |  | Check every episode's content hash and the fingerprint after the download. |
+| `--token` |  | Hugging Face token (default: HF_TOKEN or the token saved by `hf auth login`). |
+| `--endpoint` |  | Hub URL (default: HF_ENDPOINT or https://huggingface.co). |
+
+## record
+
+Record ROS 2 topics into episodes, encoded and checked while you record.
+
+Topics become streams as `gripstream pack` does for a ROS bag (same names, same mapping
+file). Episodes start and stop on keys, on the node's ~/start, ~/stop and ~/discard
+services (std_srvs/Trigger), or by --auto-start with --idle-stop or --max-duration. Each
+closed episode is packed in the background and checkpointed; after a crash, run the same
+command again and closed episodes are packed first. Needs rclpy from a ROS 2 install.
+
+```
+gripstream record [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Dataset folder (new, or one to add episodes to). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--topic`, `-t` |  | Topic to record (repeat). Default: every published topic with a supported type. |
+| `--mapping` |  | Topic mapping JSON, the same file `gripstream pack` takes. |
+| `--task` |  | Task text for the episodes. |
+| `--name` |  | Dataset name (default: the folder name). |
+| `--auto-start` |  | Start an episode when messages start to arrive. |
+| `--idle-stop` |  | Stop the episode after this many seconds without messages. |
+| `--max-duration` |  | Stop each episode after this many seconds. |
+| `--episodes` |  | End the session after N kept episodes. |
+| `--keys`, `--no-keys` |  | Space or enter starts and stops, d discards, q quits (default: on in a terminal). |
+| `--use-sim-time` |  | Stamp header-less messages with /clock (bag replays). |
+| `--receive-time` |  | Stamp every message on arrival, ignoring header.stamp. |
+| `--discover` | `2.0` | Seconds to wait for publishers before subscribing. |
+| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
+| `--codec` |  | Camera codec: h264 (default), av1 or ffv1 (lossless). |
+| `--crf` |  | Video quality, lower is better (default 23). |
+| `--quality` | `standard` | Quality profile for the per-episode checks, or none. |
+| `--episodes-per-shard` | `1` | Episodes per shard; each closed shard is a checkpoint. |
+| `--salvage`, `--no-salvage` |  | After a crash, also pack what the interrupted episode had recorded. |
+| `--status-every` | `5.0` | Seconds between status lines while recording (0: none). |
 
 ## rendition
 

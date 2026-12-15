@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import typer
 from rich.console import Console
@@ -163,3 +164,91 @@ def labels_show(
         steps = "\n".join(f"{s.t_start:.1f}-{s.t_end:.1f} {s.label}" for s in e.segments)
         table.add_row(str(pos), ok, escape(e.caption), escape(steps))
     console.print(table)
+
+
+def instructions(
+    path: str = typer.Argument(..., help="Packed dataset folder or URL."),
+    instruction: list[str] = typer.Option(
+        ["task", "caption", "step"],
+        "--instruction",
+        "-i",
+        help="Instruction template, repeatable, in fallback order: a field (task, caption, "
+        "step, prev_step, next_step, steps) or text with fields in braces, e.g. "
+        "'{task}. Now {step}'.",
+    ),
+    weights: str | None = typer.Option(
+        None, help="Comma separated weight per template: draw among them instead of falling back."
+    ),
+    labels: Path | None = typer.Option(
+        None, help="labels.json (or its folder) to use instead of the dataset's own."
+    ),
+    default: str = typer.Option("", help="Instruction when no template applies."),
+    imperative: bool = typer.Option(
+        False, help="Rewrite step labels and captions as commands (picks up -> pick up)."
+    ),
+    episodes: str | None = typer.Option(None, help="Positions to count, e.g. 0-9,12."),
+    episode: int | None = typer.Option(
+        None, "--episode", "-e", help="Also print the instruction timeline of this episode."
+    ),
+    top: int = typer.Option(15, help="How many of the most frequent instructions to print."),
+) -> None:
+    """Preview the language instructions the loaders give each frame (`language=` option).
+
+    Counts how many episodes have a task, a caption and steps, and how often each instruction
+    is drawn over every frame, so gaps show up before training.
+    """
+    from gripstream.format import GsxDataset
+    from gripstream.loader.language import LanguageConfig, LanguageTable
+
+    try:
+        w = [float(x) for x in weights.split(",")] if weights else None
+        cfg = LanguageConfig(
+            instruction=tuple(instruction),
+            weights=w,
+            default=default,
+            labels=labels if labels is not None else None,
+            imperative=imperative,
+        )
+        ds = GsxDataset(path, cache_bytes=0)
+        table = LanguageTable.for_dataset(ds, cfg)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    anchor = next(
+        (s for s in ("action", "observation.state") if s in ds.manifest["streams"]),
+        next(s for s, m in ds.manifest["streams"].items() if m["kind"] != "camera"),
+    )
+    todo = parse_episodes(episodes, ds.num_episodes)
+    rep = table.coverage(lambda p: ds.timestamps(p, anchor), todo)
+    n = rep["episodes"]
+    console.print(
+        f"{n} episodes: task {rep['with_task']} of {n}, caption {rep['with_caption']} of {n}, "
+        f"steps {rep['with_steps']} of {n}; {rep['possible_instructions']} possible instructions"
+    )
+    frames = max(1, rep["frames"])
+    console.print(
+        f"{rep['frames']} frames; {rep['frames_with_default']} "
+        f"({100 * rep['frames_with_default'] / frames:.1f}%) get the default "
+        f"{escape(repr(default))}"
+    )
+    out = Table(title="most frequent instructions")
+    out.add_column("frames", justify="right")
+    out.add_column("share", justify="right")
+    out.add_column("instruction")
+    for text, count in list(rep["instructions"].items())[:top]:
+        out.add_row(str(count), f"{100 * count / frames:.1f}%", escape(text or "(empty)"))
+    console.print(out)
+    if episode is not None:
+        if not 0 <= episode < ds.num_episodes:
+            raise typer.BadParameter(f"episode {episode} out of range")
+        ts = ds.timestamps(episode, anchor).tolist()
+        runs: list[list[Any]] = []
+        for j, t in enumerate(ts):
+            text, _ = table.instruction(episode, j, t)
+            if runs and runs[-1][2] == text:
+                runs[-1][1] = t
+            else:
+                runs.append([t, t, text])
+        console.print(f"episode {episode}: {len(runs)} runs")
+        for a, b, text in runs[:200]:
+            console.print(f"  {a:7.2f}-{b:7.2f} s  {escape(text or '(empty)')}")
+    ds.close()

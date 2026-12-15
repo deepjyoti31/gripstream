@@ -20,7 +20,7 @@ pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `label` (VLM auto-labelling), `all`. To cut a release, bump
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
 `v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 
@@ -140,7 +140,8 @@ loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtur
 ### Remote datasets
 
 Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
-`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets), or from the Hugging
+Face Hub as `hf://datasets/<namespace>/<name>` (see below). Shards are read with
 range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
 (`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
 loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
@@ -155,6 +156,23 @@ ds = GsxTorchDataset(
 )
 ds.ds.store.warm()  # optional: fetch every shard up front
 ```
+
+### Multi-GPU training and GPU decoding
+
+Under `torchrun` every loader splits the data across GPUs by itself: each rank gets its own
+share, all ranks take the same number of steps (or DDP would hang), and with
+`drop_last=False` every sample is used exactly once per epoch. `video_decode="device"`
+decodes camera frames on the GPU (NVDEC, through PyAV's CUDA decoder) instead of in CPU
+workers, with a fallback to software decoding:
+
+```python
+info = init_distributed()  # from gripstream.loader; no-op without torchrun
+ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8", video_decode="device")
+loader = make_dataloader(ds, batch_size=8, shuffle="chunk", device=f"cuda:{info.local_rank}")
+```
+
+Details in [docs/guide/multi-gpu.md](docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
+checks a GPU machine (NVDEC against CPU decoding, throughput, and a DDP run).
 
 ### Review dashboard
 
@@ -224,6 +242,38 @@ up and put in the transparent tray with an orange border); step order and times 
 reach, grasp and place phases in all 10, though 2 merge reaching into "pick up". The success
 guess is a weak signal: all 10 episodes succeed, the model said yes for 8 (38 of 50 overall).
 Output: `benchmarks/results/m15_labels_svla_so101_pickplace.json`.
+
+### Language instructions for VLA training
+
+The loaders turn tasks and labels into one text instruction per sample (`language=`), for
+vision-language-action policies such as SmolVLA and pi0:
+
+```python
+from gripstream.loader import GsxTorchDataset, LanguageConfig
+
+lang = LanguageConfig(["{task}", "{step}"], weights=[0.5, 0.5], imperative=True)
+ds = GsxTorchDataset("data/so101_gsx", chunk_len=50, language=lang)
+ds[0]["language"], ds[0]["subtask"]  # the task or the current step, as a command
+```
+
+Templates use `task`, `caption`, `step` (the `labels.json` step that holds the sample's time),
+`prev_step`, `next_step` and `steps`; without `weights` the first template whose fields are all
+present wins (`["step", "task"]` falls back to the task where there are no labels). Draws are
+seeded per frame, so they repeat across epochs and workers. Optional `paraphrases`, a
+`tokenizer` (adds `language_tokens` and `language_mask`) and `embed` (adds
+`language_embedding`) are computed once for every possible instruction. `imperative=True`
+turns the labeller's "grasps the brick" into "grasp the brick". `LeRobotAdapter(...).dataloader(
+cfg, language=lang)` hands the instruction to LeRobot policies as `task`;
+`gripstream instructions data/so101_gsx -i step -i task` shows what the loader will produce.
+
+On `lerobot/svla_so101_pickplace` (12 episodes labelled by Qwen3-VL-4B on CPU, 8 minutes):
+the step instruction of every one of the 2702 frames matches the `labels.json` segment that
+holds its timestamp (25 step boundaries crossed), a 50/50 task and step mix gives 49.1 percent
+task instructions, and the pretrained `lerobot/smolvla_base` trains on the batches through
+`LeRobotAdapter` (80 steps of 8 on 4 CPU cores, 5.2 s per step, loss 1.43 to 0.38 between the
+first and last 5 steps) with all 640 instructions decoding back unchanged from the tokens that
+reach the model. Script: `benchmarks/language_real.py`; output:
+`benchmarks/results/m21_language_svla_so101_pickplace.json`.
 
 ## Training examples
 
@@ -313,6 +363,38 @@ gripstream hash data/old_gsx                     # add hashes to a dataset packe
 Equal fingerprints mean the two datasets read back the same samples, so a training run can
 log the fingerprint and be traced back to its exact data.
 
+## Sharing on the Hugging Face Hub
+
+```bash
+pip install 'gripstream[hub]'                             # token: HF_TOKEN or `hf auth login`
+gripstream push data/so101_gsx you/so101-gsx --private   # one commit, unchanged files skipped
+gripstream info hf://datasets/you/so101-gsx               # streams, size, commit
+gripstream pull you/so101-gsx --out data/so101_gsx        # resumable, every hash checked
+```
+
+A push uploads the manifest, stats, sidecars, the shards the manifest lists and a generated
+dataset card, deletes shards the manifest no longer lists, and makes no commit when nothing
+changed. `--revision`, `--path-in-repo` and `--create-pr` target a branch, a folder or a pull
+request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the remote block
+cache, pinned to the commit that was current when the dataset opened. See
+[docs/guide/hub.md](docs/guide/hub.md).
+
+## Live recording
+
+```bash
+source /opt/ros/jazzy/setup.bash                 # rclpy from any ROS 2 distro
+gripstream record data/kitchen_gsx --task "load the dishwasher"   # space starts and stops
+```
+
+`gripstream record` subscribes to ROS 2 topics and writes episodes straight into a packed
+dataset: streams, depth and intrinsics come out as `gripstream pack` would read a bag of the
+same topics. Episodes start and stop on a key, a ROS service (`~/start`, `~/stop`,
+`~/discard`) or data arriving and stopping (`--auto-start --idle-stop 3`); each one is encoded
+and quality-checked in the background while the next records, and a crash loses at most the
+open episode. From Python, `Recorder` takes samples from any teleop loop and `record_lerobot`
+runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
+[docs/guide/recording.md](docs/guide/recording.md).
+
 ## Packing large datasets
 
 `pack` keeps memory to about one decoded episode plus 0.5 GB (frames are decoded straight
@@ -381,6 +463,51 @@ real episodes (`benchmarks/quality_fault_injection.py`, 5 episodes per fault):
 
 Misses are by design rather than by accident: pusht is a 10 fps, 96x96 render whose mouse
 teleop routinely jumps that far, so neither the delay nor the jump stands out from normal data.
+
+## Visual search and duplicates
+
+```bash
+uv sync --extra embed
+gripstream embed data/libero_gsx                       # SigLIP 2 image embeddings, CPU is fine
+gripstream search data/libero_gsx "moka pot on the stove"
+gripstream dedupe data/libero_gsx                      # writes duplicates.json
+gripstream subset data/libero_gsx -o data/libero_dedup --drop-duplicates
+```
+
+`embed` stores a few frames per second of every camera as SigLIP 2 vectors in
+`embeddings.npz` (incremental: unchanged episodes are skipped). `search` finds the best
+moment of each episode for a text query, a frame (`--like 12@3.5`) or a whole episode
+(`--similar 12`), and the dashboard does the same from its search box, with thumbnails, a
+"similar episodes" list and "find moments like this frame". `dedupe` finds exact copies by
+content hash and near-copies by trajectory: the robot state of two episodes must agree to
+within 0.12 standard deviations at the best time shift, and their frames must look alike.
+On LIBERO-10 and on robomimic can, square and lift it found 20 of 20 planted re-encoded and
+trimmed copies with no false pairs among the originals, where image similarity alone could
+not tell copies from other takes of the same task. Details in
+[docs/guide/search.md](docs/guide/search.md) (`benchmarks/embed_real_data.py`).
+
+## Learned quality score
+
+```bash
+gripstream score data/can_gsx                        # learn from your good/bad ratings
+gripstream score data/can_gsx --select uncertain:20  # what to rate next
+gripstream subset data/can_gsx -o data/can_best --min-score 0.5
+```
+
+Rule checks find broken data; they cannot tell a clean but clumsy demonstration from a good
+one. `gripstream score` learns that from your own ratings: rate a few episodes good or bad in
+the dashboard, and a small logistic model over motion features (duration, speed, idle time,
+pauses, jerkiness, hesitations, gripper re-grasps, tracking error), the rule checks, the VLM
+success guess and the embeddings writes every episode's probability of being rated good to
+`scores.json`, with the features that moved it. The dashboard sorts by it (worst, best, or
+most uncertain first, which are the ones worth rating next) and retrains with one click.
+
+On robomimic's multi-human datasets, whose 300 demonstrations per task are labelled by
+operator skill, the score ranks held-out "better" against "worse" demonstrations with ROC AUC
+0.91 / 0.90 / 0.99 (can / square / lift) after 10 ratings and 0.97 / 0.95 / 1.00 after 80, where
+the rule-based score sits at chance (0.46 / 0.50 / 0.52); rating the most uncertain episodes
+first beats random picks at 40 ratings on all three. Details in
+[docs/guide/scoring.md](docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
 
 ## Benchmarks vs LeRobot
 

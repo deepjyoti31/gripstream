@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset, Sampler
 
+from gripstream.loader.distributed import resolve_replicas
 from gripstream.loader.frames import GsxFrameDataset
 from gripstream.loader.mixture import MixtureDataset
-from gripstream.loader.sampling import BlockSampler, ChunkBatchSampler
+from gripstream.loader.sampling import (
+    BlockSampler,
+    ChunkBatchSampler,
+    RandomSampler,
+    SequentialSampler,
+)
+
+if TYPE_CHECKING:
+    from gripstream.loader.device import DeviceLoader
 
 
 def to_torch(item: dict[str, Any]) -> dict[str, Any]:
@@ -53,8 +62,61 @@ class ChunkShuffleBatchSampler(ChunkBatchSampler, Sampler[list[int]]):
     """`ChunkBatchSampler` as a torch batch Sampler: one GOP pool per DataLoader worker."""
 
 
+class DistributedRandomSampler(RandomSampler, Sampler[int]):
+    """`RandomSampler` as a torch Sampler: a uniform shuffle, split across ranks."""
+
+
+class DistributedSequentialSampler(SequentialSampler, Sampler[int]):
+    """`SequentialSampler` as a torch Sampler: in order, one contiguous slice per rank."""
+
+
+Batch = dict[str, Any]
+TorchDataset = GsxTorchDataset | TorchMixtureDataset
+
+
+@overload
 def make_dataloader(
-    dataset: GsxTorchDataset | TorchMixtureDataset,
+    dataset: TorchDataset,
+    batch_size: int = ...,
+    shuffle: str | None = ...,
+    num_workers: int = ...,
+    prefetch_factor: int = ...,
+    pin_memory: bool = ...,
+    drop_last: bool = ...,
+    seed: int = ...,
+    block_episodes: int = ...,
+    num_replicas: int | None = ...,
+    rank: int | None = ...,
+    mp_context: str | None = ...,
+    device: None = ...,
+    decode_threads: int = ...,
+    device_prefetch: int = ...,
+) -> DataLoader[Batch]: ...
+
+
+@overload
+def make_dataloader(
+    dataset: TorchDataset,
+    batch_size: int = ...,
+    shuffle: str | None = ...,
+    num_workers: int = ...,
+    prefetch_factor: int = ...,
+    pin_memory: bool = ...,
+    drop_last: bool = ...,
+    seed: int = ...,
+    block_episodes: int = ...,
+    num_replicas: int | None = ...,
+    rank: int | None = ...,
+    mp_context: str | None = ...,
+    *,
+    device: str | torch.device,
+    decode_threads: int = ...,
+    device_prefetch: int = ...,
+) -> DeviceLoader: ...
+
+
+def make_dataloader(
+    dataset: TorchDataset,
     batch_size: int = 64,
     shuffle: str | None = "block",
     num_workers: int = 4,
@@ -63,19 +125,73 @@ def make_dataloader(
     drop_last: bool = True,
     seed: int = 0,
     block_episodes: int = 8,
-    num_replicas: int = 1,
-    rank: int = 0,
+    num_replicas: int | None = None,
+    rank: int | None = None,
     mp_context: str | None = "spawn",
-) -> DataLoader[dict[str, Any]]:
+    device: str | torch.device | None = None,
+    decode_threads: int = 2,
+    device_prefetch: int = 2,
+) -> DataLoader[Batch] | DeviceLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
     shuffle: "block" (default, cache-friendly), "chunk" (one GOP pool per worker: fastest for
         large or many cameras, see `ChunkShuffleBatchSampler`), "global" (uniform random), or
-        None.
+        None (in order; with several ranks each takes a contiguous slice).
+    num_replicas, rank: split the samples across processes for distributed training. Left
+        unset, they come from `torch.distributed` or torchrun's environment (see
+        `gripstream.loader.distributed`), so under `torchrun` each rank gets its own share and
+        a single process gets everything. Every rank yields the same number of batches, and
+        no sample goes to two ranks. With `drop_last=False` every sample is used exactly once
+        per epoch; with `drop_last` (the default) fewer than `num_replicas * batch_size` are
+        skipped, a different few each epoch. Call `set_epoch(loader, epoch)` (from
+        `gripstream.loader.distributed`) each epoch.
     mp_context: worker start method. "spawn" is the safe default: FFmpeg's decoder threads in
         the parent can deadlock workers started with "fork". Workers persist across epochs, so
         the slower start is paid once.
+    device: return a `DeviceLoader` that puts every batch on this device (for example
+        "cuda" or "cuda:1") from a background thread. If the dataset was made with
+        `video_decode="device"`, camera frames are decoded there too (NVDEC on NVIDIA GPUs);
+        `decode_threads` chunks are decoded at once and `device_prefetch` batches are kept
+        ready.
     """
+    num_replicas, rank = resolve_replicas(num_replicas, rank)
+    loader = _make_dataloader(
+        dataset,
+        batch_size,
+        shuffle,
+        num_workers,
+        prefetch_factor,
+        pin_memory,
+        drop_last,
+        seed,
+        block_episodes,
+        num_replicas,
+        rank,
+        mp_context,
+    )
+    if device is None:
+        return loader
+    from gripstream.loader.device import DeviceLoader
+
+    return DeviceLoader(
+        loader, dataset, device, prefetch=device_prefetch, decode_threads=decode_threads
+    )
+
+
+def _make_dataloader(
+    dataset: TorchDataset,
+    batch_size: int,
+    shuffle: str | None,
+    num_workers: int,
+    prefetch_factor: int,
+    pin_memory: bool,
+    drop_last: bool,
+    seed: int,
+    block_episodes: int,
+    num_replicas: int,
+    rank: int,
+    mp_context: str | None,
+) -> DataLoader[Batch]:
     sampler: Any
     if isinstance(dataset, MixtureDataset):
         sampler = dataset.default_sampler(shuffle, seed, block_episodes, num_replicas, rank)
@@ -110,12 +226,23 @@ def make_dataloader(
             multiprocessing_context=mp_context if num_workers > 0 else None,
         )
     if shuffle == "block":
-        sampler = BlockShuffleSampler(dataset, block_episodes, seed, num_replicas, rank)
+        sampler = BlockShuffleSampler(
+            dataset, block_episodes, seed, num_replicas, rank, batch_size, drop_last
+        )
     elif shuffle == "global":
-        gen = torch.Generator().manual_seed(seed)
-        sampler = torch.utils.data.RandomSampler(dataset, generator=gen)
+        if num_replicas > 1:
+            sampler = DistributedRandomSampler(
+                dataset, seed, num_replicas, rank, batch_size, drop_last
+            )
+        else:
+            gen = torch.Generator().manual_seed(seed)
+            sampler = torch.utils.data.RandomSampler(dataset, generator=gen)
     elif shuffle is None:
         sampler = None
+        if num_replicas > 1:
+            sampler = DistributedSequentialSampler(
+                dataset, num_replicas, rank, batch_size, drop_last
+            )
     else:
         raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
     return DataLoader(
