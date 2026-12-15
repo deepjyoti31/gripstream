@@ -23,6 +23,7 @@ PACKAGES = [
     "gripstream.testing",
     "gripstream.labels",
     "gripstream.embed",
+    "gripstream.hub",
 ]
 
 

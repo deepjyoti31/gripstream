@@ -37,7 +37,8 @@ label = ["transformers>=4.57", "torch>=2.1", "torchvision>=0.16", "pillow>=10"]
 embed = ["transformers>=4.57", "torch>=2.1", "pillow>=10", "sentencepiece>=0.2"]
 jax = ["jax>=0.4.20"]
 remote = ["fsspec>=2023.6", "aiohttp>=3.8"]
-all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,label,embed]"]
+hub = ["huggingface_hub>=0.30"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,hub,label,embed]"]
 
 [project.scripts]
 gripstream = "gripstream.cli:app"
@@ -79,6 +80,7 @@ testpaths = ["tests"]
 "src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults
 "src/gripstream/labels/cli.py" = ["B008"]
 "src/gripstream/embed/cli.py" = ["B008"]
+"src/gripstream/hub/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
 module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*"]

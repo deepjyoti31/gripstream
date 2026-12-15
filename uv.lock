@@ -1545,6 +1545,9 @@ hdf5 = [
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+hub = [
+    { name = "huggingface-hub" },
+]
 jax = [
     { name = "jax", version = "0.6.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -1619,6 +1622,8 @@ requires-dist = [
     { name = "h5py", marker = "extra == 'all'", specifier = ">=3.9" },
     { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.9" },
     { name = "huggingface-hub", marker = "extra == 'all'", specifier = ">=0.23" },
+    { name = "huggingface-hub", marker = "extra == 'all'", specifier = ">=0.30" },
+    { name = "huggingface-hub", marker = "extra == 'hub'", specifier = ">=0.30" },
     { name = "huggingface-hub", marker = "extra == 'lerobot'", specifier = ">=0.23" },
     { name = "jax", marker = "extra == 'jax'", specifier = ">=0.4.20" },
     { name = "msgpack", marker = "extra == 'all'", specifier = ">=1.0" },
@@ -1653,7 +1658,7 @@ requires-dist = [
     { name = "zstandard", marker = "extra == 'all'", specifier = ">=0.22" },
     { name = "zstandard", marker = "extra == 'compress'", specifier = ">=0.22" },
 ]
-provides-extras = ["all", "compress", "embed", "hdf5", "jax", "label", "lerobot", "remote", "rlds", "ros", "torch", "video", "zarr"]
+provides-extras = ["all", "compress", "embed", "hdf5", "hub", "jax", "label", "lerobot", "remote", "rlds", "ros", "torch", "video", "zarr"]
 
 [package.metadata.requires-dev]
 dev = [

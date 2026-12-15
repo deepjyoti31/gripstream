@@ -7,7 +7,9 @@ local dataset. The cache is shared by every process on the machine (DataLoader w
 included) and survives restarts; it is cleared when the remote `manifest.json` changes.
 
 Remote URLs need `pip install 'gripstream[remote]'` (fsspec and aiohttp for http and https);
-`s3://` also needs `s3fs` and `gs://` needs `gcsfs`.
+`s3://` also needs `s3fs` and `gs://` needs `gcsfs`. `hf://datasets/...` (Hugging Face Hub) needs
+`pip install 'gripstream[hub]'`; its revision is pinned to a commit when the store opens (see
+`gripstream.hub`).
 """
 
 from __future__ import annotations
@@ -146,6 +148,10 @@ class RemoteStore:
         self.readahead = max(0, int(readahead))
         self.storage_options = dict(storage_options or {})
         key = hashlib.sha1(self.url.encode()).hexdigest()[:16]
+        if self.url.startswith("hf://"):  # read one commit for the whole run, workers included
+            from gripstream.hub import pin_url
+
+            self.url = pin_url(self.url, self.storage_options)
         self.root = Path(cache_dir or default_cache_dir()) / key
         self.requests = 0  # range requests issued by this process (for tests and stats)
         self._init_runtime()
@@ -167,13 +173,18 @@ class RemoteStore:
         if os.getpid() != self._pid:
             self._init_runtime()
         if self._fs is None:
+            protocol = self.url.split("://", 1)[0]
+            if protocol == "hf":
+                from gripstream.hub import HubFileSystem
+
+                self._fs = HubFileSystem(**self.storage_options)
+                return self._fs
             try:
                 import fsspec
             except ImportError as e:  # pragma: no cover
                 raise ImportError(
                     "remote datasets need fsspec: pip install 'gripstream[remote]'"
                 ) from e
-            protocol = self.url.split("://", 1)[0]
             self._fs = fsspec.filesystem(protocol, **self.storage_options)
         return self._fs
 

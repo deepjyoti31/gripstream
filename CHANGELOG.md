@@ -35,6 +35,12 @@ as before.
   text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
   through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
   as `task`; `gripstream instructions` previews it (M21).
+- Hugging Face Hub (`gripstream[hub]`): `gripstream push` uploads a packed dataset as one
+  commit (unchanged files skipped, stale shards deleted, generated dataset card, branches,
+  folders and pull requests), `gripstream pull` downloads it with resume and a content hash
+  check that re-fetches damaged shards, `gripstream info hf://...` shows one without
+  downloading, and loaders stream `hf://datasets/...` URLs through the remote block cache,
+  pinned to one commit per run (M22).
 
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw

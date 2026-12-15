@@ -20,7 +20,7 @@ pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `label` (VLM auto-labelling), `all`. To cut a release, bump
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
 `v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 
@@ -135,7 +135,8 @@ loader = NumpyLoader(mix, batch_size=64)  # PyTorch: make_dataloader(TorchMixtur
 ### Remote datasets
 
 Every loader also opens a packed dataset by URL (`https://`, `s3://`, `gs://`; needs
-`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets). Shards are read with
+`pip install 'gripstream[remote]'`, plus `s3fs` or `gcsfs` for buckets), or from the Hugging
+Face Hub as `hf://datasets/<namespace>/<name>` (see below). Shards are read with
 range requests in 4 MB blocks, a couple of blocks ahead, into a sparse on-disk cache
 (`~/.cache/gripstream` or `$GRIPSTREAM_CACHE`) that all workers share. With a warm cache the
 loader runs at local speed (within 6 percent on pusht and ALOHA). The cache is dropped when
@@ -339,6 +340,22 @@ gripstream hash data/old_gsx                     # add hashes to a dataset packe
 
 Equal fingerprints mean the two datasets read back the same samples, so a training run can
 log the fingerprint and be traced back to its exact data.
+
+## Sharing on the Hugging Face Hub
+
+```bash
+pip install 'gripstream[hub]'                             # token: HF_TOKEN or `hf auth login`
+gripstream push data/so101_gsx you/so101-gsx --private   # one commit, unchanged files skipped
+gripstream info hf://datasets/you/so101-gsx               # streams, size, commit
+gripstream pull you/so101-gsx --out data/so101_gsx        # resumable, every hash checked
+```
+
+A push uploads the manifest, stats, sidecars, the shards the manifest lists and a generated
+dataset card, deletes shards the manifest no longer lists, and makes no commit when nothing
+changed. `--revision`, `--path-in-repo` and `--create-pr` target a branch, a folder or a pull
+request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the remote block
+cache, pinned to the commit that was current when the dataset opened. See
+[docs/guide/hub.md](docs/guide/hub.md).
 
 ## Packing large datasets
 
