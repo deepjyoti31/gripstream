@@ -5,16 +5,41 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased (v0.4)
 
-Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
+Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
-- ARM64 and Jetson support (M30): a CI job runs the CPU test suite on an ARM64 runner and
-  checks that its packs hash the same as the x86 job's; `gripstream system` (board, Jetson
-  Linux and JetPack release, CUDA, power mode, memory, extras, codecs); a JetPack 5 install
-  guide (uv-managed Python 3.10 next to the system Python 3.8); on Jetson boards the default
-  `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
-  shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
-  ALOHA episodes with an x86 reference and measures pack and load throughput.
+- Hardware video on Jetson (M31): `--encoder auto|jetson|cpu` on `pack` and `record` uses
+  NVENC through JetPack's GStreamer plugins (`gripstream.hwvideo`), falling back to the CPU
+  per stream. `record` encodes cameras live, so spill files hold H.264 instead of raw
+  frames and packing stores the chunks as they are. NVDEC decode helper. H.265 camera codec
+  (`--codec h265`, libx265 on the CPU), shard format v4; 0.3.0 cannot read v4 datasets.
+  `benchmarks/jetson_video_check.py` measures 3 cameras at 640x480 and 30 fps on the board.
+- Dataset catalog (M38): `gripstream catalog add|update|remove|list|search|lineage` indexes
+  many packed datasets (local, object storage, Hub) into one SQLite file with episodes,
+  robots, tasks, cameras, stats, quality, ratings, scores, labels, embeddings and lineage.
+  Re-indexing reads only datasets whose manifest or sidecars changed. Search by words (same
+  matching as the dashboard), the `subset` filters, robot, camera and visual search; save a
+  result as a mixture file (`load_mixture`) or a subset. `gripstream review --catalog` adds
+  a catalog page with search, mixture download, subset build and the lineage graph.
+- Push to object storage (M35): `gripstream push` and `pull` take `s3://` (AWS, MinIO and
+  other S3-compatible servers via `--endpoint`), `gs://` and `az://` URLs (new extras `s3`,
+  `gcs`, `azure`, `cloud`). Only files whose SHA-256 changed are uploaded (a
+  `.gripstream-index.json` next to the dataset records hashes and ETags), the manifest goes
+  last, `--delete` removes stale shards, and interrupted pushes resume per file and inside a
+  file (S3 multipart parts, GCS resumable sessions, Azure staged blocks). Pulls are
+  resumable and hash checked; `gripstream info` reads bucket URLs.
+  Check: `benchmarks/m35_object_store.py` against a local MinIO server.
+- Recording service on the robot (M32): `gripstream record --service` runs unattended
+  (SIGTERM/SIGINT pack the open episode and exit cleanly) and `--systemd-unit` prints a unit
+  that starts it at boot. Commands from the `~/command` topic, the status page (`--status-port`,
+  `POST /command`, optional token), a GPIO or USB button (`--gpio-button`, `--usb-button`),
+  or Python (`gripstream.record.run_command`); status as JSON on `~/status`, `GET /status` and
+  `--status-file`. `--hold-takes` keeps stopped episodes as unsaved takes until `save`, with
+  `--take-budget` dropping the oldest; `--min-free` guards the disk. `--upload` (folder, fsspec
+  URL, object storage or `hf://`) copies packed episodes in the background, verifies SHA-256,
+  writes the manifest last and resumes after drops. `--ros-python python3` runs the ROS node
+  in JetPack 5's Python 3.8 and passes messages over a pipe.
+  `benchmarks/record_service_soak.py` is the 8 hour soak with kills and link cuts.
 - Deploy-time preprocessing (M33): `gripstream.deploy.Preprocessor` applies the training
   loader's transforms to live observations (resize, layout, dtype, normalisation,
   observation history with pad masks, language tokens), un-normalises action chunks and runs
@@ -30,17 +55,29 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
 ### Changed
 - `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
   `max(std, 1e-8)`; values differ only in the last bits.
-- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
-  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
-  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
-  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
 
-## Unreleased
+## 0.3.0
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
-as before.
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`) plus M30 (ARM64 and Jetson) and M37 (episode
+editing) from v0.4, released 2026-12-15. The shard format is v3; 0.2 datasets (v1) read as
+before.
+
+### Upgrading from 0.2
+- 0.3 reads every dataset 0.1 and 0.2 wrote (shard format v1) without changes. Datasets that
+  0.3 writes are format v3, and 0.2 refuses them ("format version 3 is newer than this
+  gripstream"), so upgrade every machine that reads a dataset before re-packing it.
+- New extras: `hub` (Hugging Face Hub) and `embed` (SigLIP embeddings for search and
+  dedupe). `uv sync --all-extras` pulls CUDA PyTorch; install the CPU build afterwards if you
+  have no GPU.
 
 ### Added
+- ARM64 and Jetson support (M30): a CI job runs the CPU test suite on an ARM64 runner and
+  checks that its packs hash the same as the x86 job's; `gripstream system` (board, Jetson
+  Linux and JetPack release, CUDA, power mode, memory, extras, codecs); a JetPack 5 install
+  guide (uv-managed Python 3.10 next to the system Python 3.8); on Jetson boards the default
+  `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
+  shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
+  ALOHA episodes with an x86 reference and measures pack and load throughput.
 - Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
   splits and `p` marks subtask steps (written to `labels.json`). Trims, cuts and splits are
   time ranges in `edits.json`; the loaders and `export` apply them without re-encoding
@@ -120,6 +157,10 @@ as before.
   `benchmarks/gpu_check.py` checks NVDEC decoding, throughput and a DDP run on a GPU machine.
 
 ### Changed
+- Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
+  and encoder input with it too. The default SIMD paths rounded differently on ARM and x86,
+  so the same video packed to different bytes on a Jetson. Chroma is upsampled a little
+  differently than before: PSNR against the original frames moves by about 0.1 to 0.2 dB.
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 - `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count

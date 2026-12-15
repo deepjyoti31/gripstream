@@ -264,3 +264,29 @@ observation steps take 3.9 ms per step (p95 4.9 ms) with PyAV, 4.6 ms with OpenC
 Jetson Xavier NX) is still to be measured on the board. Its ARM cores are slower than this
 machine's, so CPU resizing of three 480x640 cameras will probably not fit in 5 ms there;
 setting the cameras to capture at the training size (or close to it) removes most of the cost.
+
+## Dataset catalog (M38)
+
+`benchmarks/m38_catalog_real.py` links five packed real datasets into a scratch folder and
+gives them the sidecars a team would have: `gripstream check` quality flags, review ratings
+with tags, notes and marks, a few hand-written captions and steps, and on pusht a learned
+score (`gripstream score`). Datasets: 12 episodes of `lerobot/pusht`, 6 each of
+`lerobot/svla_so101_pickplace`, `lerobot/aloha_sim_transfer_cube_human`,
+`lerobot/aloha_sim_insertion_human` and `lerobot/xarm_lift_medium` (36 episodes, 8662 frames,
+4 robots).
+
+| Check | Result |
+| --- | --- |
+| index 5 datasets | 11 ms |
+| 17 filter queries (task, review, quality, length, score, robot) vs `select_episodes` per dataset | 17 of 17 identical |
+| 15 word queries vs the dashboard search box of each dataset, typed in Chromium | 15 of 15 identical |
+| catalog page counts and rows vs the API | identical |
+| `catalog update` with nothing changed | 1 ms, all unchanged |
+| `catalog update` after rating one SO-101 episode | 5 ms, only SO-101 re-indexed |
+| mixture from `--select not-bad --quality warn` (22 episodes, 5 datasets) | 60 training steps, batch 16, 2 spawn workers, loss 0.88 to 0.47, no sample outside the result |
+| subset of good ALOHA episodes | 4 episodes, lineage edges to both parents |
+
+The policy in the training check is a small CNN on one camera resized to 96x96 plus padded
+state (state and action padded to 14 dims with masks). All episodes of these datasets pass
+the standard quality profile, so the quality filters are exercised on flags in the unit
+tests. Results: `benchmarks/results/m38_catalog_real.json`.

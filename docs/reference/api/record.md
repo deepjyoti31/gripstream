@@ -25,9 +25,37 @@
 
 ::: gripstream.record.run_ros2
 
+::: gripstream.record.run_ros_bridge
+
 ::: gripstream.record.RosTopicRecorder
 
 ::: gripstream.record.topic_plans
+
+## Running on the robot
+
+::: gripstream.record.service
+    options:
+      members: false
+
+::: gripstream.record.RecordService
+
+::: gripstream.record.Uploader
+
+::: gripstream.record.StatusServer
+
+::: gripstream.record.Button
+
+::: gripstream.record.ButtonPoller
+
+::: gripstream.record.InputButton
+
+::: gripstream.record.DiskGuard
+
+::: gripstream.record.run_command
+
+::: gripstream.record.systemd_unit
+
+## LeRobot
 
 ::: gripstream.record.record_lerobot
 

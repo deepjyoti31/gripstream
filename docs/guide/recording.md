@@ -20,6 +20,9 @@ closes, while the next one records.
 - Quality checks run on each packed episode and `quality.json` is rewritten at every
   checkpoint, so the review dashboard shows flags while you record.
 - Recording into an existing dataset appends to it with its pack settings.
+- On a Jetson, `--encoder auto` encodes cameras with the board's NVENC while they record, so
+  spill files hold H.264 rather than raw frames; see
+  [hardware video](jetson.md#hardware-video-nvenc-and-nvdec).
 
 The first packed episode fixes the dataset's streams. A later episode in which one of them got
 no samples (a camera that stopped publishing, say) is not packed: it moves to
@@ -85,6 +88,89 @@ included) was about 15% busy and each 30 s episode was packed in about 7 s.
 Callbacks only queue the serialized message, and one worker thread decodes and writes it, so a
 slow write never holds up DDS. Where the distro has it (Jazzy and later), the C++ events
 executor takes the messages, which is several times faster than rclpy's default one.
+
+## Running on the robot: `record --service`
+
+`--service` runs the recorder unattended, for a robot that records whenever someone works
+with it and sends the episodes to the lab on its own:
+
+```bash
+gripstream record /data/robot_gsx --service --auto-start --idle-stop 5 \
+    --upload sftp://lab-server/datasets/robot_gsx --hold-takes --take-budget 20GB \
+    --status-port 8765 --gpio-button /sys/class/gpio/gpio17/value
+```
+
+- **No keys**: SIGTERM and SIGINT (systemd's stop) stop the open episode, pack it, try a last
+  upload for up to 60 s and exit 0. A power cut loses only the open episode: closed episodes
+  are on disk and the next start packs them first.
+- **Commands** come from the node's `~/start`, `~/stop` and `~/discard` services, text on the
+  `~/command` topic (`std_msgs/String`: `start`, `stop`, `toggle`, `discard`, `save`, `drop`),
+  `POST /command` on the status page, a button, or Python (`gripstream.record.run_command`).
+  `ros2 topic pub --once /gripstream_recorder/command std_msgs/msg/String "{data: save}"`.
+- **Buttons**: `--gpio-button` polls a GPIO `value` file (a button to ground with a pull-up
+  reads 0 when pressed), `--usb-button /dev/input/eventN` reads a USB button, foot pedal or
+  keyboard (`--button-key 57` for space only; the user needs the `input` group). A short
+  press starts or stops an episode. Holding it for 2 s saves the newest take when idle, or
+  discards the episode being recorded.
+- **Unsaved takes** (`--hold-takes`): stopped episodes wait in `.recording/takes/` until
+  `save` packs the newest one (or `drop` deletes it). With `--take-budget` the oldest takes go
+  once they pass that size, so the robot can record all day and keep only what someone saved.
+  Takes survive restarts.
+- **Disk**: below `--min-free` (default 2 GB) new episodes are refused, and below half of it
+  the open episode is stopped and packed.
+- **Status**: with `--status-port`, `http://<robot>:8765/` shows the state with start, stop,
+  discard and save buttons, and `GET /status` returns JSON (episode, samples, packing queue,
+  takes, disk, encoder, uploads). The node publishes the same JSON on `~/status` once a second.
+  `--status-file` writes it to a file. The page listens on 127.0.0.1 unless `--status-host
+  0.0.0.0`; commands from another machine then need `--status-token` (or
+  `GRIPSTREAM_STATUS_TOKEN`) sent as `{"command": "save", "token": "..."}`.
+- **Uploads** (`--upload`, repeatable): a folder or mounted share, `file://`, `sftp://` and other
+  fsspec URLs, object storage (`s3://`, `gs://`, `az://`) or a Hub dataset repo
+  (`hf://datasets/<owner>/<repo>`, through `gripstream push`). Each shard goes up as
+  `<name>.part`, is read back and compared by SHA-256, then renamed; the manifest goes last,
+  so a reader of the copy never sees a shard that is not there yet. What is up is recorded in
+  `.recording/upload-<hash>.json`, so a restart or a dropped link resumes where it stopped.
+  Failures retry after 5 s, doubling up to 5 minutes.
+
+### Start at boot
+
+`--systemd-unit` prints a unit for the same command:
+
+```bash
+gripstream record /data/robot_gsx --auto-start --idle-stop 5 --upload sftp://lab/robot_gsx \
+    --ros-python python3 --ros-setup /opt/ros/foxy/setup.bash --unit-user robot \
+    --systemd-unit | sudo tee /etc/systemd/system/gripstream-record.service
+sudo systemctl enable --now gripstream-record
+journalctl -u gripstream-record -f
+```
+
+The unit sources the ROS setup file, adds `--service`, restarts the recorder if it exits and
+stops it with SIGINT (120 s to finish packing).
+
+### ROS 2 in another Python (JetPack 5)
+
+On JetPack 5, ROS 2 (Foxy or Humble) is built for the system Python 3.8, and gripstream
+needs 3.10 or newer, so `import rclpy` fails in gripstream's Python. `--ros-python python3`
+runs the ROS node in that Python (`gripstream/record/ros_bridge.py` imports nothing from
+gripstream and runs on 3.8), and serialized messages come over a pipe. Decoding and recording
+stay in gripstream's process, and the message definitions come from the sourced ROS install
+as before. The services and topics are the same.
+
+### Soak check
+
+`benchmarks/record_service_soak.py` replays a bag in a loop through `record --service` for
+8 hours, kills the recorder with SIGKILL in the middle of every 25th episode, cuts the upload
+link every 10 episodes, and then checks that every episode that was not killed has every
+message of the bag, and that every file is upstream with the same hash:
+
+```bash
+source /opt/ros/foxy/setup.bash
+uv run --no-sync python benchmarks/record_service_soak.py /data/bags/run0 --hours 8
+```
+
+For a real power cut, pull the plug during a replay, boot, and run the same command with
+`--resume`. For a real network cut, pass `--upload sftp://...` with `--cut-cmd "sudo nmcli
+networking off"` and `--restore-cmd "sudo nmcli networking on"`.
 
 ## Python: `Recorder`
 

@@ -6,7 +6,7 @@ depth, zstd for state and action), and streams them into PyTorch training with a
 dataloader. Everything runs on your
 own machines.
 
-Status: v0.2.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
+Status: v0.3.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
 [docs/PLAN.md](docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
 `uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
 
@@ -16,11 +16,11 @@ Releases are built by CI: download the wheel from the GitHub release and install
 extras you need, for example
 
 ```bash
-pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
+pip install "gripstream-0.3.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `all`. To cut a release, bump
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `embed` (search and dedupe), `s3`, `gcs`, `azure`, `cloud` (push and pull to buckets), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
 `v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 
@@ -197,6 +197,11 @@ The dashboard also trims (`[` and `]`), cuts sections out of (`x`) and splits (`
 and marks subtask steps (`p`). Edits are time ranges in `edits.json` that the loaders and
 `export` apply without re-encoding; `gripstream apply-edits SRC OUT` writes a clean copy (see
 `docs/guide/editing.md`).
+
+`gripstream catalog add ../data -c team.sqlite` indexes many datasets (local, S3, Hub) into
+one SQLite file; `gripstream catalog search "pick cube" --select good --mixture mix.json`
+searches across them and saves the result for training, and `gripstream review --catalog
+team.sqlite` adds a catalog page with the lineage graph (see `docs/guide/catalog.md`).
 
 ```python
 from gripstream.annotations import Annotations
@@ -384,6 +389,21 @@ request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the rem
 cache, pinned to the commit that was current when the dataset opened. See
 [docs/guide/hub.md](docs/guide/hub.md).
 
+## Pushing to S3, MinIO, GCS or Azure
+
+```bash
+pip install 'gripstream[s3]'                                   # [gcs], [azure] or [cloud]
+gripstream push data/so101_gsx s3://lab-data/so101 --endpoint http://minio:9000
+gripstream pull s3://lab-data/so101 --out data/so101_gsx --endpoint http://minio:9000
+```
+
+The same commands take `s3://`, `gs://` and `az://` URLs. Only files whose SHA-256 changed are
+uploaded, the manifest goes last so readers never see missing shards, large files go up in
+parts, and an interrupted push resumes without re-sending what already arrived (inside a file
+too). `--delete` removes shards the manifest no longer lists. Loaders stream the same URL with
+`storage_options={"endpoint_url": ...}`. See
+[docs/guide/object-storage.md](docs/guide/object-storage.md).
+
 ## Live recording
 
 ```bash
@@ -397,8 +417,11 @@ same topics. Episodes start and stop on a key, a ROS service (`~/start`, `~/stop
 `~/discard`) or data arriving and stopping (`--auto-start --idle-stop 3`); each one is encoded
 and quality-checked in the background while the next records, and a crash loses at most the
 open episode. From Python, `Recorder` takes samples from any teleop loop and `record_lerobot`
-runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
-[docs/guide/recording.md](docs/guide/recording.md).
+runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). On a robot,
+`record --service` runs from systemd at boot: start and stop from a ROS topic or service, a
+GPIO or USB button or a small status page, unsaved takes in a size-capped ring, and a
+background uploader to a lab server, object storage or the Hub that resumes after network
+drops. See [docs/guide/recording.md](docs/guide/recording.md).
 
 ## ARM64 and NVIDIA Jetson
 
@@ -407,7 +430,8 @@ board. On JetPack 5 (Python 3.8) it runs on a uv-managed Python 3.10 and leaves 
 Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and extras, the
 default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
 hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
-reference. See [docs/guide/jetson.md](docs/guide/jetson.md).
+reference. `--encoder auto` on `pack` and `record` encodes cameras with the board's NVENC
+(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [docs/guide/jetson.md](docs/guide/jetson.md).
 
 ## Packing large datasets
 

@@ -319,6 +319,11 @@ is met by that script's output. Each format change bumps `FORMAT_VERSION` and is
     manifest. Done when: a dataset pushed to a local MinIO server pulls back with the same
     fingerprint, a second push uploads nothing, an interrupted push resumes without re-sending
     finished files, and streaming it over `s3://` yields samples identical to the local copy.
+    (done: `benchmarks/m35_object_store.py` on a local MinIO server, pusht and 10 ALOHA sim
+    episodes in FFV1: byte-identical pulls with equal fingerprints, zero write requests on
+    the second push, a push killed with SIGKILL resumed 40 MiB of multipart parts and sent no
+    finished file again, 300 streamed samples identical. GCS and Azure tested on emulators;
+    GCS in-file resume only against documented replies)
 37. **M36 Common action spaces across robots.** Named action and state layouts (joint
     position, end-effector pose with a chosen rotation format, gripper, base velocity), a
     per-dataset mapping that converts each robot's columns to a shared layout with padding

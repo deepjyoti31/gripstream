@@ -88,6 +88,7 @@ def system(
         "default_memory_budget_bytes": default_memory_budget(),
         "extras": extras_status(),
         "video_codecs": video_codecs(),
+        "hardware_video": _hardware_video(),
     }
     if as_json:
         print(json.dumps(report, indent=1))
@@ -113,6 +114,15 @@ def system(
     codecs = report["video_codecs"]
     have = [n for n, ok in codecs.items() if ok]
     console.print(f"video codecs: {', '.join(have) if have else 'none (install the video extra)'}")
+    for codec, why in report["hardware_video"].items():
+        console.print(f"Jetson hardware encoder for {codec}: {why or 'ok'}")
+
+
+def _hardware_video() -> dict[str, str | None]:
+    """Per codec: None if NVENC can encode it here, else the reason it cannot."""
+    from gripstream.hwvideo import HW_CODECS, hw_support
+
+    return {c: hw_support(c) for c in HW_CODECS}
 
 
 SourceArg = typer.Argument(
@@ -151,6 +161,32 @@ def inspect(
     console.print(f"episode 0: {ep.duration_s:.2f} s, task: {ep.task!r}")
 
 
+EncoderOpt = typer.Option(
+    "auto",
+    help="Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a "
+    "Jetson with it, else the CPU), jetson or cpu.",
+)
+
+
+def _check_encoder(encoder: str, codec: str | None) -> None:
+    """Fail early on --encoder jetson where it cannot work; say which encoder runs."""
+    from gripstream.hwvideo import ENCODERS, HwVideoError, resolve_encoder
+
+    if encoder not in ENCODERS:
+        raise typer.BadParameter(f"--encoder takes one of {', '.join(ENCODERS)}")
+    if encoder == "cpu" or (codec or "h264") not in ("h264", "h265"):
+        if encoder == "jetson":
+            raise typer.BadParameter("--encoder jetson needs --codec h264 or h265")
+        return
+    try:
+        used = resolve_encoder(encoder, codec or "h264")
+    except HwVideoError as e:
+        console.print(f"[red]error[/red]: {escape(str(e))}")
+        raise typer.Exit(code=2) from e
+    if used == "jetson":
+        console.print("encoding cameras with the Jetson's hardware encoder (NVENC)")
+
+
 @app.command()
 def pack(
     source: str = SourceArg,
@@ -163,7 +199,7 @@ def pack(
         None, help="compact (default, smallest) or random_access (faster seeks)."
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), av1 or ffv1 (lossless)."
+        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
@@ -211,6 +247,7 @@ def pack(
     rendition_mode: str | None = typer.Option(
         None, help="How frames fit a rendition size: stretch (default), pad or crop."
     ),
+    encoder: str = EncoderOpt,
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats.
 
@@ -224,6 +261,7 @@ def pack(
         raise typer.BadParameter("use --append or --resume, not both")
     if workers != "auto" and not workers.isdigit():
         raise typer.BadParameter("--workers takes a number or auto")
+    _check_encoder(encoder, codec)
     budget = parse_bytes(memory_budget) if memory_budget else _default_budget()
     reader = _open(source, fmt, layout, mapping, fps)
     n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
@@ -288,6 +326,7 @@ def pack(
                 on_episode=seen,
                 shard_bytes=shard_mb * 1024 * 1024,
                 on_plan=plan,
+                encoder=encoder,
             )
         except (ValueError, FileNotFoundError) as e:
             console.print(f"[red]error[/red]: {escape(str(e))}")
@@ -565,20 +604,33 @@ def export(
 @app.command()
 def info(
     path: str = typer.Argument(
-        ..., help="Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name."
+        ...,
+        help="Packed dataset folder, a Hub dataset as hf://datasets/namespace/name, or an "
+        "object storage URL (s3://, gs://, az://).",
     ),
     token: str | None = typer.Option(
         None, "--token", envvar="HF_TOKEN", show_envvar=False, help="Hub token for hf:// URLs."
     ),
-    endpoint: str | None = typer.Option(None, "--endpoint", help="Hub URL for hf:// URLs."),
+    endpoint: str | None = typer.Option(
+        None, "--endpoint", help="Hub URL for hf:// URLs; S3-compatible server (MinIO) for s3://."
+    ),
+    storage_option: list[str] | None = typer.Option(
+        None, "--storage-option", "-S", help="Object storage option KEY=VALUE (repeatable)."
+    ),
 ) -> None:
-    """Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub)."""
+    """Show episodes, streams, rates and sizes of a packed dataset (local, Hub or bucket)."""
     from gripstream.format.writer import human_bytes
+    from gripstream.objstore import is_object_url
 
     if path.startswith("hf://"):
         from gripstream.hub.cli import hub_info
 
         hub_info(path, token=token, endpoint=endpoint)
+        return
+    if is_object_url(path):
+        from gripstream.hub.cli import object_info
+
+        object_info(path, storage_option, endpoint)
         return
     m = json.loads((Path(path) / "manifest.json").read_text())
     table = Table(title=f"{m['name']}: {m['num_episodes']} episodes, {m['num_frames']} frames")
@@ -800,7 +852,9 @@ def bench(
 @app.command()
 def review(
     paths: list[Path] = typer.Argument(
-        ..., help="Packed dataset folders, or folders that contain them (searched 2 levels deep)."
+        None,
+        help="Packed dataset folders, or folders that contain them (searched 2 levels deep). "
+        "With --catalog and no paths: the catalog's local datasets.",
     ),
     host: str = typer.Option(
         "127.0.0.1", help="Address to bind. Keep the default so only this machine can connect."
@@ -827,6 +881,9 @@ def review(
     secure_cookie: bool = typer.Option(
         False, help="Team mode: mark the login cookie Secure (when served over HTTPS)."
     ),
+    catalog: Path | None = typer.Option(
+        None, help="Catalog file (gripstream catalog): adds the catalog page at /catalog."
+    ),
 ) -> None:
     """Open the review dashboard: play cameras, plot streams, rate and tag episodes.
 
@@ -836,6 +893,16 @@ def review(
     """
     from gripstream.review import serve
     from gripstream.review.server import TeamConfig
+
+    paths = list(paths or [])
+    if not paths and catalog is None:
+        console.print("[red]error[/red]: give dataset folders, or --catalog FILE")
+        raise typer.Exit(code=1)
+    if catalog is not None and not catalog.exists():
+        console.print(
+            f"[red]error[/red]: {catalog} not found (make it with gripstream catalog add)"
+        )
+        raise typer.Exit(code=1)
 
     if host not in ("127.0.0.1", "localhost", "::1") and team is None:
         console.print(
@@ -856,6 +923,8 @@ def review(
             console.print(f"  {d.id}: {d.root} ({d.manifest['num_episodes']} episodes)")
         if team_cfg is not None:
             console.print(f"  team mode: {len(app_.users.users)} accounts in {team}")
+        if app_.catalog is not None:
+            console.print(f"  catalog: {app_.catalog.path} at {url}catalog")
         console.print(f"[green]gripstream review[/green] running at {url}  (Ctrl+C to stop)")
 
     try:
@@ -868,6 +937,7 @@ def review(
             quiet=not verbose,
             on_ready=ready,
             team=team_cfg,
+            catalog=catalog,
         )
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]error[/red]: {e}")
@@ -1331,6 +1401,10 @@ def apply_edits_cmd(
         f"{human_bytes(m['total_bytes'])} to {out} (fingerprint {m['fingerprint'][:12]})"
     )
 
+
+from gripstream.catalog.cli import catalog_app  # noqa: E402
+
+app.add_typer(catalog_app, name="catalog")
 
 from gripstream.hub.cli import pull_cmd, push_cmd  # noqa: E402
 

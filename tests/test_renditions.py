@@ -113,7 +113,7 @@ def test_pack_with_renditions_and_read(tmp_path: Path) -> None:
     m = pack(
         eps, tmp_path, PackOptions(renditions=("12x16", "8x8"), rendition_mode="pad", **LOSSLESS)
     )
-    assert m["version"] == 3
+    assert m["version"] >= 3
     assert m["streams"][CAM]["renditions"] == {
         "12x16": {"shape": [12, 16, 3], "mode": "pad"},
         "8x8": {"shape": [8, 8, 3], "mode": "pad"},
