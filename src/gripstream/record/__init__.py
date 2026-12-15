@@ -5,6 +5,8 @@
   ROS 2 install; `RosTopicRecorder` only needs `rosbags`).
 - `lerobot.py`: `record_lerobot`, a teleop or policy loop for LeRobot robots.
 - `control.py`: starting and stopping episodes from keys, timers and idle detection.
+- `service.py`: `record --service` on a robot: uploads, buttons, disk guard, status page, and
+  the systemd unit; `ros_bridge.py` runs the ROS node in another Python (JetPack 5).
 
 Nothing here imports ROS, LeRobot or the encoders until it is used.
 """
@@ -14,18 +16,39 @@ from __future__ import annotations
 from gripstream.record.control import EpisodeControl, KeyControl
 from gripstream.record.lerobot import LeRobotFrames, record_lerobot
 from gripstream.record.recorder import EpisodeInfo, Recorder, infer_kind, load_spilled
-from gripstream.record.ros2 import RosTopicRecorder, run_ros2, topic_plans
+from gripstream.record.ros2 import RosTopicRecorder, run_ros2, run_ros_bridge, topic_plans
+from gripstream.record.service import (
+    Button,
+    ButtonPoller,
+    DiskGuard,
+    InputButton,
+    RecordService,
+    StatusServer,
+    Uploader,
+    run_command,
+    systemd_unit,
+)
 
 __all__ = [
+    "Button",
+    "ButtonPoller",
+    "DiskGuard",
     "EpisodeControl",
     "EpisodeInfo",
+    "InputButton",
     "KeyControl",
     "LeRobotFrames",
+    "RecordService",
     "Recorder",
     "RosTopicRecorder",
+    "StatusServer",
+    "Uploader",
     "infer_kind",
     "load_spilled",
     "record_lerobot",
+    "run_command",
     "run_ros2",
+    "run_ros_bridge",
+    "systemd_unit",
     "topic_plans",
 ]

@@ -35,8 +35,11 @@ class EpisodeControl:
         max_episodes: int | None = None,
         task: str | None = None,
         clock: Callable[[], float] = time.monotonic,
+        start_guard: Callable[[], bool] | None = None,
     ) -> None:
         self.recorder = recorder
+        self.start_guard = start_guard  # returns False to refuse a start (e.g. disk low)
+        self.refused = 0
         self.auto_start = auto_start
         self.idle_stop_s = idle_stop_s
         self.max_duration_s = max_duration_s
@@ -87,6 +90,9 @@ class EpisodeControl:
                 self.stop()
                 if self.done:
                     return None
+            if self.start_guard is not None and not self.start_guard():
+                self.refused += 1
+                return None
             self._started = self.clock()
             self._last_data = self._started
             return self.recorder.start_episode(task=task if task is not None else self.task)

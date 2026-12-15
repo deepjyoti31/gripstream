@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 
 import typer
@@ -74,6 +75,69 @@ def record_cmd(
     status_every: float = typer.Option(
         5.0, help="Seconds between status lines while recording (0: none)."
     ),
+    service: bool = typer.Option(
+        False,
+        "--service",
+        help="Run unattended (robot boot): no keys, SIGTERM or SIGINT finish cleanly, "
+        "uploads, buttons and the status page below.",
+    ),
+    ros_python: str | None = typer.Option(
+        None,
+        "--ros-python",
+        help="Run the ROS 2 node in this Python (JetPack 5: python3, whose rclpy is for "
+        "Python 3.8) and pass messages over a pipe.",
+    ),
+    upload: list[str] = typer.Option(
+        [],
+        "--upload",
+        help="Copy packed episodes here in the background, resuming after network drops "
+        "(folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat).",
+    ),
+    hold_takes: bool = typer.Option(
+        False,
+        "--hold-takes",
+        help="Keep stopped episodes as unsaved takes; save (or a long button press) keeps one.",
+    ),
+    take_budget: str | None = typer.Option(
+        None, help="Disk for unsaved takes before the oldest go, e.g. 20GB (with --hold-takes)."
+    ),
+    min_free: str | None = typer.Option(
+        "2GB", help="Refuse new episodes below this much free disk; stop below half (none: off)."
+    ),
+    status_port: int | None = typer.Option(
+        None, help="Serve a status page, GET /status and POST /command on this port."
+    ),
+    status_host: str = typer.Option(
+        "127.0.0.1", help="Address for the status page (0.0.0.0: the whole network)."
+    ),
+    status_token: str | None = typer.Option(
+        None,
+        envvar="GRIPSTREAM_STATUS_TOKEN",
+        help="Token that commands from other machines must send.",
+    ),
+    status_file: Path | None = typer.Option(
+        None, help="Write the status as JSON to this file once a second."
+    ),
+    gpio_button: Path | None = typer.Option(
+        None,
+        help="Start/stop button on a GPIO value file (/sys/class/gpio/gpioN/value, pressed "
+        "reads 0). Hold 2 s: save the newest take, or discard while recording.",
+    ),
+    usb_button: Path | None = typer.Option(
+        None, help="Start/stop button, pedal or keyboard: a /dev/input/event* device."
+    ),
+    button_key: int | None = typer.Option(
+        None, help="Key code for --usb-button (default: any key; 57 space, 28 enter)."
+    ),
+    systemd_unit: bool = typer.Option(
+        False,
+        "--systemd-unit",
+        help="Print a systemd unit that runs this command with --service at boot, and exit.",
+    ),
+    unit_user: str | None = typer.Option(None, help="User for --systemd-unit."),
+    ros_setup: str | None = typer.Option(
+        None, help="ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash)."
+    ),
 ) -> None:
     """Record ROS 2 topics into episodes, encoded and checked while you record.
 
@@ -81,14 +145,29 @@ def record_cmd(
     file). Episodes start and stop on keys, on the node's ~/start, ~/stop and ~/discard
     services (std_srvs/Trigger), or by --auto-start with --idle-stop or --max-duration. Each
     closed episode is packed in the background and checkpointed; after a crash, run the same
-    command again and closed episodes are packed first. Needs rclpy from a ROS 2 install.
+    command again and closed episodes are packed first. Needs rclpy from a ROS 2 install
+    (here, or in the Python that --ros-python names).
+
+    On a robot, --service runs it unattended; --systemd-unit prints the unit that starts it
+    at boot. Commands also arrive as text on the node's ~/command topic, and with
+    --status-port the node publishes its status as JSON on ~/status.
     """
+    import sys
+
+    if systemd_unit:
+        from gripstream.record.service import systemd_unit as unit_text
+
+        argv = [a for a in sys.argv[2:] if a not in ("--systemd-unit", "--service")]
+        argv = _drop_unit_options(argv)
+        print(unit_text(argv, user=unit_user, ros_setup=ros_setup, working_dir=str(Path.cwd())))
+        return
+
     from gripstream.cli import _check_encoder
     from gripstream.format import PackOptions
     from gripstream.record import Recorder
     from gripstream.record.control import EpisodeControl, KeyControl
     from gripstream.record.recorder import EpisodeInfo
-    from gripstream.record.ros2 import run_ros2
+    from gripstream.record.ros2 import run_ros2, run_ros_bridge
 
     _check_encoder(encoder, codec)
     given = profile is not None or codec is not None or crf is not None
@@ -107,7 +186,10 @@ def record_cmd(
         if e.status == "recording":
             console.print(f"[cyan]episode {e.index}[/cyan] recording")
         elif e.status == "closed":
-            console.print(f"episode {e.index} stopped: {e.duration_s:.1f} s, packing")
+            console.print(
+                f"episode {e.index} stopped: {e.duration_s:.1f} s"
+                + ("" if rec.hold_takes else ", packing")
+            )
         elif e.status == "packed":
             q = f", quality {e.quality}" if e.quality else ""
             flags = f" ({', '.join(e.flags)})" if e.flags else ""
@@ -131,6 +213,8 @@ def record_cmd(
             on_event=event,
             encoder=encoder,
             camera_fps=camera_fps,
+            hold_takes=hold_takes,
+            take_budget_bytes=_size(take_budget),
         )
     except (ValueError, OSError) as e:
         console.print(f"[red]error[/red]: {escape(str(e))}")
@@ -139,6 +223,8 @@ def record_cmd(
         console.print(f"packing {rec.pending} episode(s) left by an earlier run")
     if rec.live_encoder:
         console.print(f"cameras are encoded live ({rec.live_encoder}, Jetson NVENC)")
+    from gripstream.record import service as svc
+
     control = EpisodeControl(
         rec,
         auto_start=auto_start,
@@ -147,12 +233,42 @@ def record_cmd(
         max_episodes=episodes,
         task=task,
     )
+
+    def log(m: str) -> None:
+        console.print(escape(m))
+
+    buttons: list[svc.Button] = []
+    if gpio_button is not None:
+        buttons.append(svc.ButtonPoller(control, gpio_button))
+    if usb_button is not None:
+        buttons.append(svc.InputButton(control, usb_button, key=button_key))
+    min_free_bytes = _size(min_free) if (service or upload or status_port) else None
+    runner = svc.RecordService(
+        rec,
+        control,
+        uploads=[svc.Uploader(out, u, log=log) for u in upload],
+        buttons=buttons,
+        min_free_bytes=min_free_bytes,
+        status_host=status_host,
+        status_port=status_port,
+        status_token=status_token,
+        status_file=status_file,
+    )
+    if runner.disk is not None:
+        control.start_guard = runner.allow_start
+    runner.start()
+    if runner.server is not None:
+        console.print(f"status page: http://{status_host}:{runner.server.port}/")
+    for u in upload:
+        console.print(f"uploading packed episodes to {escape(u)}")
     key_ctl = None
-    if keys or (keys is None and KeyControl.available()):
+    if not service and (keys or (keys is None and KeyControl.available())):
         key_ctl = KeyControl(control).start()
         console.print("keys: space/enter start or stop, d discard, q quit")
+    restore = svc.finish_on_signals(control) if service else None
     try:
-        run_ros2(
+        run = run_ros2 if ros_python is None else partial(run_ros_bridge, python=ros_python)
+        run(
             rec,
             control,
             topics=topic or None,
@@ -160,18 +276,54 @@ def record_cmd(
             discover_seconds=discover,
             use_sim_time=use_sim_time,
             use_header_stamp=not receive_time,
-            log=lambda m: console.print(escape(m)),
+            log=log,
             status_every=status_every,
+            status_json=runner.status,
+            on_tick=runner.tick,
         )
-    except ImportError as e:
+    except (ImportError, OSError, TimeoutError) as e:
+        runner.close(upload_timeout=0)
         rec.close(discard_open=True)
         console.print(f"[red]error[/red]: {escape(str(e))}")
         raise typer.Exit(code=1) from e
     finally:
         if key_ctl is not None:
             key_ctl.stop()
+        if restore is not None:
+            restore()
     console.print("finishing: packing the last episodes")
     m = rec.close()
+    if upload:
+        console.print("finishing: last upload (up to 60 s)")
+    runner.close(upload_timeout=60.0 if upload else 0)
     console.print(
         f"[green]done[/green]: {out} has {m['num_episodes']} episodes, {m['num_frames']} frames"
     )
+
+
+def _size(text: str | None) -> int | None:
+    from gripstream.format.writer import parse_bytes
+
+    if text is None or text.strip().lower() in ("", "none", "0"):
+        return None
+    return parse_bytes(text)
+
+
+_UNIT_VALUE_OPTIONS = ("--unit-user", "--ros-setup")
+
+
+def _drop_unit_options(argv: list[str]) -> list[str]:
+    """`record` arguments without the ones that only shape the printed unit."""
+    out: list[str] = []
+    skip = False
+    for a in argv:
+        if skip:
+            skip = False
+            continue
+        if a in _UNIT_VALUE_OPTIONS:
+            skip = True
+            continue
+        if a.startswith(tuple(o + "=" for o in _UNIT_VALUE_OPTIONS)):
+            continue
+        out.append(a)
+    return out

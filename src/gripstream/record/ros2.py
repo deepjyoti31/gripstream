@@ -15,8 +15,10 @@ idle and duration limits.
 
 from __future__ import annotations
 
+import json
 import os
 import queue
+import struct
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -376,6 +378,53 @@ def _qos_for(node: Any, topic: str, depth: int) -> Any:
     )
 
 
+def _wanted_topics(
+    topics: list[str] | None, mapping: Mapping[str, Mapping[str, str]] | None
+) -> list[str] | None:
+    if mapping is not None:
+        return sorted({d["topic"] for d in mapping.values()})
+    return list(topics) if topics else None
+
+
+def _prepare(
+    recorder: Recorder,
+    control: EpisodeControl,
+    found: dict[str, str],
+    every: Mapping[str, str],
+    wanted: list[str] | None,
+    mapping: Mapping[str, Mapping[str, str]] | None,
+    use_header_stamp: bool,
+    log: Callable[[str], None],
+) -> tuple[RosTopicRecorder, dict[str, str]]:
+    """Plans and a `RosTopicRecorder` for discovered topics; returns it and `{topic: type}`
+    of everything to subscribe to (CameraInfo topics included)."""
+    found = dict(found)
+    if wanted is not None and set(wanted) - set(found):
+        log(f"waiting on topics with no publisher yet: {sorted(set(wanted) - set(found))}")
+    store = typestore_for()
+    missing = register_types(store, list(found.values()))
+    for t, m in list(found.items()):
+        if _norm_type(m) in missing:
+            log(f"skipping {t}: no message definition for {m}")
+            del found[t]
+    plans = topic_plans(found, mapping)
+    # camera calibration, also when a mapping or --topic names only the image topics
+    for name, msgtype in every.items():
+        if _norm_type(msgtype) == _INFO_TYPE:
+            found.setdefault(name, msgtype)
+    rtr = RosTopicRecorder(
+        recorder,
+        plans,
+        control=control,
+        use_header_stamp=use_header_stamp,
+        typestore=store,
+        log=log,
+        probe_depth=mapping is None,
+        info_topics=[t for t, m in found.items() if _norm_type(m) == _INFO_TYPE],
+    )
+    return rtr, found
+
+
 def run_ros2(
     recorder: Recorder,
     control: EpisodeControl,
@@ -391,8 +440,16 @@ def run_ros2(
     log: Callable[[str], None] = print,
     status_every: float = 0.0,
     on_ready: Callable[[RosTopicRecorder], None] | None = None,
+    status_json: Callable[[], dict[str, Any]] | None = None,
+    on_tick: Callable[[], None] | None = None,
 ) -> RosTopicRecorder:
-    """Subscribe to topics and record until `control` finishes (or Ctrl-C). Needs `rclpy`."""
+    """Subscribe to topics and record until `control` finishes (or Ctrl-C). Needs `rclpy`.
+
+    Besides the ~/start, ~/stop and ~/discard services, the node takes commands as text on
+    ~/command (std_msgs/String: start, stop, toggle, discard, save, drop) and, with
+    `status_json`, publishes that status as JSON on ~/status once a second. `on_tick` runs
+    once a second (the service's disk guard and uploads).
+    """
     try:
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
@@ -411,33 +468,13 @@ def run_ros2(
         parameter_overrides=[Parameter("use_sim_time", value=use_sim_time)],
     )
     try:
-        wanted = list(topics) if topics else None
-        if mapping is not None:
-            wanted = sorted({d["topic"] for d in mapping.values()})
+        wanted = _wanted_topics(topics, mapping)
         found = discover_topics(node, wanted, discover_seconds)
-        if wanted is not None and set(wanted) - set(found):
-            log(f"waiting on topics with no publisher yet: {sorted(set(wanted) - set(found))}")
-        store = typestore_for()
-        missing = register_types(store, list(found.values()))
-        for t, m in list(found.items()):
-            if _norm_type(m) in missing:
-                log(f"skipping {t}: no message definition for {m}")
-                del found[t]
-        plans = topic_plans(found, mapping)
-        # camera calibration, also when a mapping or --topic names only the image topics
-        for name, types in node.get_topic_names_and_types():
-            if types and _norm_type(types[0]) == _INFO_TYPE:
-                found.setdefault(name, types[0])
-        rtr = RosTopicRecorder(
-            recorder,
-            plans,
-            control=control,
-            use_header_stamp=use_header_stamp,
-            typestore=store,
-            log=log,
-            probe_depth=mapping is None,
-            info_topics=[t for t, m in found.items() if _norm_type(m) == _INFO_TYPE],
+        every = {name: types[0] for name, types in node.get_topic_names_and_types() if types}
+        rtr, found = _prepare(
+            recorder, control, found, every, wanted, mapping, use_header_stamp, log
         )
+        plans = rtr.plans
         from rosidl_runtime_py.utilities import get_message
 
         clock = node.get_clock()
@@ -507,6 +544,20 @@ def run_ros2(
         node.create_service(Trigger, "~/start", service(control.start, "started"))
         node.create_service(Trigger, "~/stop", service(control.stop, "stopped"))
         node.create_service(Trigger, "~/discard", service(control.discard, "discarded"))
+        from gripstream.record.service import run_command
+
+        def text_command(msg: Any) -> None:
+            fut: Future[Any] = Future()
+            cmd = str(msg.data)
+            work.put((_CALL, lambda: log(run_command(control, cmd)["message"]), fut))
+
+        try:
+            from std_msgs.msg import String
+
+            node.create_subscription(String, "~/command", text_command, 10)
+            status_pub = node.create_publisher(String, "~/status", 10) if status_json else None
+        except ImportError:  # pragma: no cover - std_msgs is in every ROS 2 install
+            String, status_pub = None, None
         from rclpy.clock import Clock, ClockType
 
         steady = Clock(clock_type=ClockType.STEADY_TIME)  # sim time stops when a bag does
@@ -516,6 +567,16 @@ def run_ros2(
                 control.tick()
 
         node.create_timer(0.1, tick, clock=steady)
+
+        def each_second() -> None:
+            if on_tick is not None:
+                on_tick()
+            if status_pub is not None and status_json is not None:
+                m = String()
+                m.data = json.dumps(status_json(), default=str)
+                status_pub.publish(m)
+
+        node.create_timer(1.0, each_second, clock=steady)
         if status_every > 0:
 
             def status() -> None:
@@ -554,3 +615,203 @@ def run_ros2(
         node.destroy_node()
         if own_context and rclpy.ok():
             rclpy.shutdown()
+
+
+# -- ROS 2 in another Python (JetPack 5: rclpy for Python 3.8 only) ----------------------------
+
+BRIDGE_SCRIPT = Path(__file__).with_name("ros_bridge.py")
+
+
+class _BridgeProcess:
+    """The `ros_bridge.py` child: JSON requests in, frames out."""
+
+    def __init__(self, python: str, node_name: str, use_sim_time: bool) -> None:
+        import subprocess
+
+        cmd = [python, str(BRIDGE_SCRIPT), "--node-name", node_name]
+        if use_sim_time:
+            cmd.append("--use-sim-time")
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.fd = self.proc.stdout.fileno()
+        self.buf = bytearray()
+        self._wlock = threading.Lock()
+
+    def send(self, **obj: Any) -> None:
+        assert self.proc.stdin is not None
+        with self._wlock:
+            try:
+                self.proc.stdin.write(json.dumps(obj).encode() + b"\n")
+                self.proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass
+
+    def next_frame(self, timeout: float) -> tuple[int, bytes] | None:
+        """The next frame; None after `timeout` with no complete frame. EOFError at exit."""
+        import select
+
+        hdr = _BRIDGE_HEADER.size
+        while True:
+            if len(self.buf) >= hdr:
+                kind, n = _BRIDGE_HEADER.unpack_from(self.buf)
+                if len(self.buf) >= hdr + n:
+                    payload = bytes(self.buf[hdr : hdr + n])
+                    del self.buf[: hdr + n]
+                    return kind, payload
+            ready, _, _ = select.select([self.fd], [], [], timeout)
+            if not ready:
+                return None
+            chunk = os.read(self.fd, 1 << 20)
+            if not chunk:
+                raise EOFError("the ROS bridge exited")
+            self.buf += chunk
+
+    def event(self, op: str, timeout: float) -> dict[str, Any]:
+        """Wait for one JSON event `op`; messages before it are not expected here."""
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError(f"the ROS bridge sent no {op!r} in {timeout:.0f} s")
+            f = self.next_frame(left)
+            if f is None or f[0] != 1:
+                continue
+            ev = json.loads(f[1])
+            if ev.get("op") == op:
+                return dict(ev)
+
+    def close(self, timeout: float = 10.0) -> None:
+        self.send(op="quit")
+        assert self.proc.stdin is not None
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout)
+        except Exception:  # noqa: BLE001
+            self.proc.kill()
+            self.proc.wait()
+
+
+_BRIDGE_HEADER = struct.Struct("<BI")  # ros_bridge.HEADER
+_BRIDGE_MSG = struct.Struct("<HQ")  # ros_bridge.MSG_HEADER
+
+
+def run_ros_bridge(
+    recorder: Recorder,
+    control: EpisodeControl,
+    *,
+    python: str,
+    topics: list[str] | None = None,
+    mapping: Mapping[str, Mapping[str, str]] | None = None,
+    discover_seconds: float = 2.0,
+    use_sim_time: bool = False,
+    use_header_stamp: bool = True,
+    node_name: str = "gripstream_recorder",
+    queue_depth: int = 5000,
+    image_queue_depth: int = 300,
+    log: Callable[[str], None] = print,
+    status_every: float = 0.0,
+    on_ready: Callable[[RosTopicRecorder], None] | None = None,
+    status_json: Callable[[], dict[str, Any]] | None = None,
+    on_tick: Callable[[], None] | None = None,
+) -> RosTopicRecorder:
+    """`run_ros2` with `rclpy` in another Python (`python`, e.g. JetPack 5's python3).
+
+    The node runs `ros_bridge.py` in that interpreter and passes serialized messages over a
+    pipe; decoding, recording and control stay in this process. Message definitions come
+    from the ROS install (`AMENT_PREFIX_PATH`), as for `run_ros2`. Same services, ~/command
+    and ~/status topics. Stops when `control` finishes, on Ctrl-C or when the bridge exits.
+    """
+    from gripstream.record.service import run_command
+
+    bridge = _BridgeProcess(python, node_name, use_sim_time)
+    lag = {"max_queue": 0, "max_handle_ms": 0.0}
+    try:
+        wanted = _wanted_topics(topics, mapping)
+        bridge.send(op="discover", wanted=wanted, seconds=discover_seconds)
+        ev = bridge.event("topics", discover_seconds + 60)
+        rtr, found = _prepare(
+            recorder, control, ev["found"], ev["all"], wanted, mapping, use_header_stamp, log
+        )
+        order = [t for t in rtr.topics if t in found]
+        for t in rtr.topics:
+            if t not in found:
+                log(f"skipping {t}: no publisher found to learn its message type")
+        reqs = [
+            [t, found[t], image_queue_depth if _norm_type(found[t]) in _BIG_TYPES else queue_depth]
+            for t in order
+        ]
+        bridge.send(op="subscribe", topics=reqs)
+        sub = bridge.event("subscribed", 60)
+        names: list[str | None] = list(sub["topics"])
+        types = {t: found[t] for t in order}
+        live = {t for t in names if t}
+        log(f"recording {len(rtr.plans)} streams from {len(live)} topics: {', '.join(rtr.topics)}")
+        if on_ready is not None:
+            on_ready(rtr)
+        last_status = last_second = time.monotonic()
+        try:
+            while not control.done:
+                now = time.monotonic()
+                if now - last_second >= 1.0:
+                    last_second = now
+                    if on_tick is not None:
+                        on_tick()
+                    if status_json is not None:
+                        bridge.send(op="status", text=json.dumps(status_json(), default=str))
+                if status_every > 0 and now - last_status >= status_every:
+                    last_status = now
+                    s = recorder.status()
+                    if s["recording"]:
+                        counts = ", ".join(
+                            f"{k.removeprefix('observation.')}={v}" for k, v in s["samples"].items()
+                        )
+                        log(f"episode {s['episode']} {s['duration_s']:.1f} s: {counts}")
+                try:
+                    f = bridge.next_frame(0)
+                    if f is None:  # nothing waiting: apply the idle and duration limits
+                        control.tick()
+                        f = bridge.next_frame(0.1)
+                except EOFError:
+                    log("the ROS bridge exited")
+                    break
+                if f is None:
+                    continue
+                kind, payload = f
+                if kind == 2:
+                    index, recv_ns = _BRIDGE_MSG.unpack_from(payload)
+                    topic = names[index] if index < len(names) else None
+                    if topic is None:
+                        continue
+                    control.touch()
+                    t0 = time.perf_counter()
+                    try:
+                        rtr.handle(
+                            topic, types[topic], memoryview(payload)[_BRIDGE_MSG.size :], recv_ns
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        log(f"error on {topic}: {type(e).__name__}: {e}")
+                    ms = (time.perf_counter() - t0) * 1e3
+                    lag["max_handle_ms"] = max(lag["max_handle_ms"], ms)
+                    gone = [u for u in rtr.unused_topics if u in live]
+                    if gone:  # e.g. depth images: stop receiving
+                        live -= set(gone)
+                        bridge.send(op="unsubscribe", topics=gone)
+                    continue
+                ev = json.loads(payload)
+                if ev.get("op") == "command":
+                    res = run_command(control, str(ev.get("command", "")))
+                    log(res["message"])
+                    if ev.get("id") is not None:
+                        bridge.send(op="reply", id=ev["id"], **res)
+                elif ev.get("op") == "log":
+                    log(str(ev.get("message")))
+        except KeyboardInterrupt:
+            pass
+        rtr.lag = dict(lag)
+        log(f"slowest message {lag['max_handle_ms']:.1f} ms")
+        return rtr
+    finally:
+        bridge.close()
