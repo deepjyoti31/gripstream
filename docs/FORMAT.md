@@ -13,6 +13,8 @@ dataset/
   annotations.json   optional: human review (rating, tags, notes, marks); see below
   quality.json       optional: automatic quality-check report, read by the review dashboard
   labels.json        optional: model captions, steps and success guesses (gripstream label)
+  embeddings.npz     optional: frame embeddings for visual search (gripstream embed)
+  duplicates.json    optional: exact and near-duplicate episodes (gripstream dedupe)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -208,6 +210,46 @@ dashboard shows the caption, the steps (on the timeline and in a list) and the s
 probabilities (the in-process `transformers` backend does); `success` is `success_p >= 0.5`,
 or parsed from the text answer otherwise. Segment times use the camera's timestamps. The
 version is the file's own and is independent of `FORMAT_VERSION`.
+
+`embeddings.npz` is written by `gripstream embed` and read with
+`gripstream.embed.EmbeddingIndex`. It is a NumPy `.npz` archive (no pickles) with one row per
+embedded frame:
+
+```
+meta     uint8[]        UTF-8 JSON: {"format": "gsx-embeddings", "version": 1,
+                        "created", "updated": ISO-8601 UTC, "dataset": str, "model": str,
+                        "dim": int, "logit_scale": float | null, "logit_bias": float | null,
+                        "config": {embed options}, "cameras": [camera stream names],
+                        "episodes": {"<position>": episode content hash | null}}
+vectors  float16 (N, D) unit-length frame embeddings
+episode  int32 (N,)     episode position in manifest.json
+camera   int16 (N,)     index into meta.cameras
+t        float64 (N,)   frame time in the episode (the camera's timestamps)
+frac     float32 (N,)   where the frame sits in the episode, 0 (first) to 1 (last)
+```
+
+Rows are sorted by episode, camera and time. `meta.episodes` records each embedded episode's
+content hash at embedding time, so a later run re-embeds an episode whose hash changed.
+`logit_scale` and `logit_bias` turn a text-image cosine into SigLIP's match probability
+`sigmoid(scale * cos + bias)`.
+
+`duplicates.json` is written by `gripstream dedupe` and read with
+`gripstream.embed.load_duplicates`:
+
+```
+{"format": "gsx-duplicates", "version": 1, "created": ISO-8601 UTC, "dataset": str,
+ "method": {"embeddings": model | null, "trajectory_stream": str | null,
+            "episodes_without_embeddings": [position], "config": {thresholds},
+            "num_episodes": int},
+ "summary": {"pairs": int, "exact_pairs": int, "groups": int, "redundant_episodes": int},
+ "pairs": [{"a": position, "b": position (a < b), "exact": bool,
+            "visual": mean cosine of time-aligned frames | null,
+            "trajectory": RMS state difference in standard deviations at the best time
+                          shift | null,
+            "duration_ratio": float}],
+ "groups": [[position, ...]],               (sorted; the first member is the one to keep)
+ "episodes": {"<position>": {"group": int, "size": int, "duplicate_of": position | null}}}
+```
 
 ### quality.json (report version 1)
 

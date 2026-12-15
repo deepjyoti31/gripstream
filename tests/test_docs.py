@@ -21,6 +21,7 @@ PACKAGES = [
     "gripstream.export",
     "gripstream.testing",
     "gripstream.labels",
+    "gripstream.embed",
 ]
 
 

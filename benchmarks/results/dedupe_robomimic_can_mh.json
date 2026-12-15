@@ -1,0 +1,22 @@
+{
+ "dataset": "robomimic can mh low_dim",
+ "model": null,
+ "dedupe": {
+  "planted": 20,
+  "found_planted": 20,
+  "missed": [],
+  "false_pairs": [],
+  "num_false_pairs": 0,
+  "planted_trajectory_max": 0.0296,
+  "planted_trajectory_median": 0.0102,
+  "distinct_trajectory_min": 0.1259,
+  "distinct_trajectory_p1_of_nearest": 0.1472,
+  "distinct_trajectory_median_of_nearest": 0.2725,
+  "distinct_pairs_passing_trajectory": 0,
+  "trajectory_step_s": 0.069,
+  "pack_and_merge_s": 0.5,
+  "embed_copies_s": 0.0,
+  "find_s": 0.16,
+  "method": "trajectory only (observation.robot0_joint_pos)"
+ }
+}

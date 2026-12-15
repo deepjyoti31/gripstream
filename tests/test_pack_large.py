@@ -70,7 +70,7 @@ def test_read_ahead_matches_plain_pack(tmp_path: Path) -> None:
     ref = pack(eps, tmp_path / "ref", OPTS, name="synth")
     r = SynthReader()
     m = pack_reader(r, tmp_path / "ra", OPTS, read_workers=3, source="synth")
-    assert r.reads == list(range(6))
+    assert sorted(r.reads) == list(range(6))  # read workers may finish out of order
     assert any(t.startswith("gs-read") for t in r.threads)
     assert m["fingerprint"] == ref["fingerprint"]
     assert "in_progress" not in m

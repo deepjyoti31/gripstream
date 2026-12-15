@@ -201,7 +201,11 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     `gripstream dedupe` reports near-duplicate episodes; the dashboard gets "similar episodes"
     and text search. Done when: re-encoded copies injected into a real dataset are all found
     as duplicates with no false pairs among the originals, and a text query for an object
-    ranks episodes showing it first.
+    ranks episodes showing it first. (done: `benchmarks/embed_real_data.py`: 20 of 20 planted
+    copies found with 0 false pairs on LIBERO-10 (379 episodes, 2 cameras) and on robomimic
+    can, square and lift (300 each); on LIBERO "moka pot", "microwave", "basket" and "stove"
+    fill the top 10 with episodes showing them and "plate" 9 of 10, while "book in a caddy"
+    gets 3 of 10)
 27. **M26 Learned quality score.** Train a small model on the user's `annotations.json`
     ratings plus rule-check metrics, VLM success guesses and embeddings, then score unrated
     episodes into `quality.json` and the dashboard. Done when: on a real dataset with held-out

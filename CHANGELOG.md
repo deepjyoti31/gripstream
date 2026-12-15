@@ -16,10 +16,22 @@ as before.
   metres and builds fixed-size point clouds per sample (`PointCloudSpec`: farthest-point,
   random or uniform sampling, colour, transform, crop). The dashboard shows depth in false
   colour and `gripstream check` flags `depth_dropout`.
+- Embedding search and near-duplicates (M25): `gripstream embed` (SigLIP 2 on CPU or GPU,
+  incremental, `embeddings.npz`), `gripstream search` (text, `--like`, `--similar`) and
+  `gripstream dedupe` (exact hashes, then a shift-tolerant trajectory distance gated by
+  visual similarity, `duplicates.json`); `subset` and `split --drop-duplicates`. The
+  dashboard gets visual search with thumbnails, similar episodes, "find moments like this
+  frame" and duplicate badges.
 
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data.
+
+### Fixed
+- LeRobot v3 datasets whose episode metadata has no task list (LIBERO) take each episode's
+  task from the frames' `task_index`.
+- The dashboard no longer saves a rating or note typed while the next episode loads to the
+  wrong episode.
 
 ## 0.2.0
 

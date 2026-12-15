@@ -84,6 +84,7 @@ class LeRobotReader(Reader):
     root: Path = field(init=False)
     info: dict[str, Any] = field(init=False, repr=False)
     _episodes: list[_EpisodeInfo] = field(default_factory=list, init=False, repr=False)
+    _task_names: dict[int, str] | None = field(default=None, init=False, repr=False)
 
     format_name = "lerobot"
 
@@ -210,6 +211,33 @@ class LeRobotReader(Reader):
         eps.sort(key=lambda e: e.index)
         return eps
 
+    def _tasks_by_index(self) -> dict[int, str]:
+        """task_index -> task string from meta/tasks.parquet (v3) or meta/tasks.jsonl (v2)."""
+        if self._task_names is None:
+            names: dict[int, str] = {}
+            pq_file = self.root / "meta" / "tasks.parquet"
+            jsonl = self.root / "meta" / "tasks.jsonl"
+            if pq_file.exists():
+                table = _pq().read_table(pq_file)
+                # LeRobot writes the task string as the pandas index of this table
+                col = next(
+                    (c for c in ("task", "__index_level_0__") if c in table.column_names), None
+                )
+                if col is not None and "task_index" in table.column_names:
+                    for i, t in zip(
+                        table.column("task_index").to_pylist(),
+                        table.column(col).to_pylist(),
+                        strict=True,
+                    ):
+                        names[int(i)] = str(t)
+            elif jsonl.exists():
+                for line in jsonl.read_text().splitlines():
+                    if line.strip():
+                        row = json.loads(line)
+                        names[int(row["task_index"])] = str(row["task"])
+            self._task_names = names
+        return self._task_names
+
     # -- reading -----------------------------------------------------------------------------
 
     def _read_table(self, ep: _EpisodeInfo) -> Any:
@@ -268,6 +296,12 @@ class LeRobotReader(Reader):
                 dtype = np.float32 if data.dtype.kind == "f" else data.dtype
                 streams[name] = Stream(name, kind, np.asarray(data, dtype=dtype), ts.copy())
 
+        if not ep.tasks and "task_index" in table.column_names:
+            # some datasets leave "tasks" out of the episode metadata; the frames still carry
+            # task_index, which meta/tasks.parquet (or tasks.jsonl) maps to the task string
+            names = self._tasks_by_index()
+            seen = dict.fromkeys(int(i) for i in table.column("task_index").to_pylist())
+            ep.tasks = [names[i] for i in seen if i in names]
         task = ep.tasks[0] if ep.tasks else None
         return Episode(
             index=ep.index,

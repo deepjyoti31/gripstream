@@ -10,6 +10,9 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
 | [`label`](#label) | Caption episodes, name their steps and guess success with a local vision-language model. |
 | [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
+| [`embed`](#embed) | Embed sampled frames of every episode with SigLIP for visual search and dedupe. |
+| [`search`](#search) | Search episodes by a text description, by an example moment, or for similar episodes. |
+| [`dedupe`](#dedupe) | Find exact and near-duplicate episodes; writes duplicates.json for review and subset. |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
 | [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
@@ -162,6 +165,84 @@ gripstream labels [OPTIONS] PATH
 | Option | Default | Description |
 | --- | --- | --- |
 | `--select` |  | Print matching episode positions, comma separated: success, failure or unknown. |
+
+## embed
+
+Embed sampled frames of every episode with SigLIP for visual search and dedupe.
+
+Writes embeddings.npz next to the manifest. Only new or changed episodes are embedded,
+so after `pack --append` it adds just the new ones.
+
+```
+gripstream embed [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--model` |  | Hugging Face SigLIP model id. Default: google/siglip2-base-patch16-224. |
+| `--cameras` |  | Cameras to embed, comma separated (default: every camera). |
+| `--every-s` | `1.0` | About one frame per this many seconds. |
+| `--min-frames` | `4` | Fewest frames per camera and episode. |
+| `--max-frames` | `16` | Most frames per camera and episode. |
+| `--episodes` |  | Positions to embed, e.g. 0-9,12. |
+| `--device` | `cpu` | Torch device. |
+| `--batch-size` | `32` | Frames per model call. |
+| `--overwrite`, `--no-overwrite` |  | Embed every episode again (needed to switch models). |
+
+## search
+
+Search episodes by a text description, by an example moment, or for similar episodes.
+
+```
+gripstream search [OPTIONS] PATH [QUERY]
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder with embeddings.npz. |
+| `QUERY` | What to look for, in words. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--top` | `10` | Number of results. |
+| `--camera` |  | Search one camera only. |
+| `--like` |  | Instead of text, find moments like episode POS at time T: POS or POS@T (no model needed). |
+| `--similar` |  | Instead of text, list the episodes most like this position. |
+| `--json` |  | Print JSON. |
+| `--device` | `cpu` | Torch device for the text model. |
+
+## dedupe
+
+Find exact and near-duplicate episodes; writes duplicates.json for review and subset.
+
+Uses embeddings.npz when present (run `gripstream embed` first), plus the robot
+trajectory and the episode content hashes. `subset --drop-duplicates` keeps the first
+episode of each group.
+
+```
+gripstream dedupe [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--trajectory-threshold` | `0.12` | Largest RMS state difference (in standard deviations, at the best time shift) for a near-duplicate. |
+| `--max-shift-s` | `1.0` | Largest time shift tried when lining up two trajectories (seconds). |
+| `--visual-threshold` | `0.9` | Least mean cosine of time-aligned frames (with embeddings); a loose gate on top of the trajectory test. |
+| `--visual-only-threshold` | `0.98` | Least mean cosine of time-aligned frames when there is no low-dim stream. |
+| `--max-duration-ratio` | `1.2` | Largest ratio of the two durations. |
+| `--camera` |  | Compare one camera only. |
+| `--stream` |  | Low-dim stream for trajectories. |
+| `--no-embeddings` |  | Ignore embeddings.npz (exact and trajectory only). |
+| `--write`, `--no-write` |  | Write duplicates.json. |
+| `--drop-list` |  | Only print the positions to drop, comma separated. |
 
 ## export
 
@@ -347,6 +428,7 @@ gripstream subset [OPTIONS] PATH
 | `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
+| `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -373,6 +455,7 @@ gripstream split [OPTIONS] PATH
 | `--select` |  | Review selection: good, bad, unreviewed, not-bad or tag:<name>; join with + for AND. |
 | `--quality` |  | Worst quality.json status to keep: pass, or warn (drops failures). |
 | `--min-length` |  | Drop episodes shorter than N samples. |
+| `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
