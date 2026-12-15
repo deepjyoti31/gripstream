@@ -51,9 +51,17 @@ def record_cmd(
         None, help="compact (default, smallest) or random_access (faster seeks)."
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), av1 or ffv1 (lossless)."
+        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
+    encoder: str = typer.Option(
+        "auto",
+        help="auto (the Jetson's NVENC when there is one, encoding cameras while they "
+        "record), jetson or cpu (raw spill, encoded after each episode).",
+    ),
+    camera_fps: float = typer.Option(
+        30.0, help="Nominal camera rate for live hardware encoding (sets the GOP in frames)."
+    ),
     quality: str = typer.Option(
         "standard", help="Quality profile for the per-episode checks, or none."
     ),
@@ -75,12 +83,14 @@ def record_cmd(
     closed episode is packed in the background and checkpointed; after a crash, run the same
     command again and closed episodes are packed first. Needs rclpy from a ROS 2 install.
     """
+    from gripstream.cli import _check_encoder
     from gripstream.format import PackOptions
     from gripstream.record import Recorder
     from gripstream.record.control import EpisodeControl, KeyControl
     from gripstream.record.recorder import EpisodeInfo
     from gripstream.record.ros2 import run_ros2
 
+    _check_encoder(encoder, codec)
     given = profile is not None or codec is not None or crf is not None
     opts = (
         PackOptions(
@@ -119,12 +129,16 @@ def record_cmd(
             salvage=salvage,
             source="ros2",
             on_event=event,
+            encoder=encoder,
+            camera_fps=camera_fps,
         )
     except (ValueError, OSError) as e:
         console.print(f"[red]error[/red]: {escape(str(e))}")
         raise typer.Exit(code=1) from e
     if rec.pending:
         console.print(f"packing {rec.pending} episode(s) left by an earlier run")
+    if rec.live_encoder:
+        console.print(f"cameras are encoded live ({rec.live_encoder}, Jetson NVENC)")
     control = EpisodeControl(
         rec,
         auto_start=auto_start,

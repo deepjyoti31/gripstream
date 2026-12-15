@@ -17,6 +17,7 @@ import numpy.typing as npt
 CODECS: dict[str, tuple[str, str, str]] = {
     "h264": ("libx264", "yuv420p", "crf"),
     "av1": ("libsvtav1", "yuv420p", "crf"),
+    "h265": ("libx265", "yuv420p", "crf"),
     "ffv1": ("ffv1", "bgr0", ""),  # lossless
 }
 
@@ -25,6 +26,7 @@ CODECS: dict[str, tuple[str, str, str]] = {
 DECODERS: dict[str, tuple[str, ...]] = {
     "h264": ("h264",),
     "av1": ("libdav1d", "libaom-av1", "av1"),
+    "h265": ("hevc",),
     "ffv1": ("ffv1",),
 }
 
@@ -32,6 +34,7 @@ DECODERS: dict[str, tuple[str, ...]] = {
 # hwaccels; libdav1d has none), tried before the software ones in DECODERS.
 HW_DECODERS: dict[str, tuple[str, ...]] = {
     "h264": ("h264",),
+    "h265": ("hevc",),
     "av1": ("av1",),
 }
 
@@ -259,6 +262,10 @@ def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
         options["preset"] = "veryfast"
     elif encoder == "libsvtav1":
         options.update({"crf": str(crf), "preset": "10"})
+    elif encoder == "libx265":
+        options.update({"crf": str(crf), "preset": "veryfast"})
+        params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=error"
+        options["x265-params"] = params + (f":pools={threads}" if threads else "")
     return options
 
 
@@ -318,7 +325,11 @@ def encode_packets(
         vf.pts = i
         packets.extend(bytes(p) for p in ctx.encode(vf))
     packets.extend(bytes(p) for p in ctx.encode(None))
-    extradata = bytes(ctx.extradata or b"")
+    return pack_packets(bytes(ctx.extradata or b""), packets)
+
+
+def pack_packets(extradata: bytes, packets: Sequence[bytes]) -> bytes:
+    """Lay out one packet chunk (see above) from extradata and encoded packets."""
     parts = [_U32.pack(len(extradata)), extradata, _U32.pack(len(packets))]
     parts.append(struct.pack(f"<{len(packets)}I", *(len(p) for p in packets)))
     parts.extend(packets)

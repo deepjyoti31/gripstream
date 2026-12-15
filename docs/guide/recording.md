@@ -20,6 +20,9 @@ closes, while the next one records.
 - Quality checks run on each packed episode and `quality.json` is rewritten at every
   checkpoint, so the review dashboard shows flags while you record.
 - Recording into an existing dataset appends to it with its pack settings.
+- On a Jetson, `--encoder auto` encodes cameras with the board's NVENC while they record, so
+  spill files hold H.264 rather than raw frames; see
+  [hardware video](jetson.md#hardware-video-nvenc-and-nvdec).
 
 The first packed episode fixes the dataset's streams. A later episode in which one of them got
 no samples (a camera that stopped publishing, say) is not packed: it moves to

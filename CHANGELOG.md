@@ -15,6 +15,12 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`).
   `--memory-budget` is the smaller of half of RAM and 3/4 of free memory, since the GPU
   shares it; `benchmarks/jetson_check.py` compares a board's packs of `lerobot/pusht` and two
   ALOHA episodes with an x86 reference and measures pack and load throughput.
+- Hardware video on Jetson (M31): `--encoder auto|jetson|cpu` on `pack` and `record` uses
+  NVENC through JetPack's GStreamer plugins (`gripstream.hwvideo`), falling back to the CPU
+  per stream. `record` encodes cameras live, so spill files hold H.264 instead of raw
+  frames and packing stores the chunks as they are. NVDEC decode helper. H.265 camera codec
+  (`--codec h265`, libx265 on the CPU), shard format v4.
+  `benchmarks/jetson_video_check.py` measures 3 cameras at 640x480 and 30 fps on the board.
 
 ### Changed
 - Source video is converted to RGB with swscale's bit-exact mode (`gripstream.video.to_rgb`),
