@@ -97,16 +97,19 @@ def test_without_drop_last_every_sample_is_used_exactly_once(world: int, batch_s
         lengths = [n_total // 3, n_total // 3, n_total - 2 * (n_total // 3)]
         ds = _Fake(lengths)
         n = len(ds)
-        for make in (
-            lambda r: BlockSampler(ds, 2, 5, world, r, batch_size, drop_last=False),
-            lambda r: RandomSampler(ds, 5, world, r, batch_size, drop_last=False),
-            lambda r: SequentialSampler(ds, world, r, batch_size),
-        ):
+        makers = (
+            lambda r, ds=ds: BlockSampler(ds, 2, 5, world, r, batch_size, drop_last=False),
+            lambda r, ds=ds: RandomSampler(ds, 5, world, r, batch_size, drop_last=False),
+            lambda r, ds=ds: SequentialSampler(ds, world, r, batch_size),
+        )
+        per_rank = -(-n // world)
+        rounds = -(-per_rank // batch_size)  # batches per rank
+        tail = n - world * (rounds - 1) * batch_size  # samples in the last round
+        for make in makers:
             parts = [list(make(r)) for r in range(world)]
             assert len(_batch_counts(parts, batch_size)) == 1
             flat = [i for p in parts for i in p]
             assert set(flat) == set(range(n))
-            tail = n - world * ((-(-(-(-n // world)) // batch_size) - 1) * batch_size)
             extra = len(flat) - n  # repeats only when the last round has fewer samples than ranks
             assert extra == (0 if tail >= world else world - tail), (n, world, batch_size)
 

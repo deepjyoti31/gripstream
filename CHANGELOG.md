@@ -3,6 +3,30 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased
+
+### Added
+- Multi-GPU training (M28): under `torchrun` every loader splits its samples across ranks by
+  itself (`num_replicas` and `rank` now default to `torch.distributed` or torchrun's
+  environment). All ranks yield the same number of batches, so DDP cannot hang on a rank
+  that ran out; no sample goes to two ranks; with `drop_last=False` every sample is used
+  exactly once per epoch. `shuffle="chunk"` splits episodes balanced by frame count.
+  Helpers in `gripstream.loader.distributed`: `init_distributed`, `destroy_distributed`,
+  `dist_info`, `set_epoch`. New `SequentialSampler`, `DistributedRandomSampler` and
+  `DistributedSequentialSampler`; `shuffle="global"` and `shuffle=None` now split across
+  ranks too.
+- GPU decoding (M28): `video_decode="device"` makes loader workers return camera frame
+  references, and `DeviceLoader` (`make_dataloader(..., device="cuda")`) decodes them on the
+  GPU with NVDEC through PyAV's CUDA decoder (PyAV >= 19.1, no new dependency), converts to
+  RGB on the GPU and prefetches batches there, with a software fallback for streams the GPU
+  cannot decode. `GsxDataset.camera_chunks()` and `read_chunk()` expose encoded chunks.
+- The diffusion and ACT examples run under `torchrun` and take `--decode device`;
+  `benchmarks/gpu_check.py` checks NVDEC decoding, throughput and a DDP run on a GPU machine.
+
+### Changed
+- `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count
+  (it could differ before, which hangs DDP).
+
 ## 0.2.0
 
 Roadmap M9 to M18 (`docs/PLAN.md`). The shard format is still v1: everything new in the

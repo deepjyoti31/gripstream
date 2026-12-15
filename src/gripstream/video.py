@@ -376,7 +376,7 @@ class PacketDecoder:
     def _open(self, name: str, extradata: bytes, size: tuple[int, int], hw: bool) -> Any:
         av = _av()
         ctx = av.CodecContext.create(name, "r", hwaccel=self._hwaccel()) if hw else None
-        if ctx is not None and not ctx.is_hwaccel:
+        if ctx is not None and not getattr(ctx, "is_hwaccel", False):
             raise RuntimeError(f"decoder {name} has no CUDA support")
         if ctx is None:
             ctx = av.CodecContext.create(name, "r")
@@ -434,7 +434,7 @@ class PacketDecoder:
             else:
                 frames.extend(ctx.decode(None))
         except Exception as e:
-            if not ctx.is_hwaccel:
+            if not getattr(ctx, "is_hwaccel", False):
                 raise
             # The device refused this stream (size or profile it cannot decode): decode it in
             # software from now on.

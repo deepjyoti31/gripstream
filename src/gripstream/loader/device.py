@@ -258,12 +258,12 @@ class DeviceFrameDecoder:
         eps, frames = uniq[:, 0], uniq[:, 1]
         chunk_of = np.empty(len(uniq), dtype=np.int64)
         offset = np.empty(len(uniq), dtype=np.int64)
-        for ep in np.unique(eps):
-            m = eps == ep
-            lay = self._layout(int(ep), name)
-            ci = lay.locate(frames[m])
-            chunk_of[m] = ci
-            offset[m] = frames[m] - lay.starts[ci]
+        for episode in np.unique(eps).tolist():
+            m = eps == episode
+            lay = self._layout(int(episode), name)
+            located = lay.locate(frames[m])
+            chunk_of[m] = located
+            offset[m] = frames[m] - lay.starts[located]
         needs: dict[tuple[int, int], int] = {}
         for ep, ci, off in zip(eps.tolist(), chunk_of.tolist(), offset.tolist(), strict=True):
             needs[(ep, ci)] = max(needs.get((ep, ci), 0), off + 1)
@@ -420,6 +420,10 @@ class DeviceLoader:
 
         def produce() -> None:
             try:
+                if cuda:
+                    # The current CUDA device is per thread: without this, a DataLoader
+                    # iterator made here would pin memory through GPU 0 on every rank.
+                    torch.cuda.set_device(self.device)
                 for batch in self.loader:
                     out = self.to_device(batch)
                     event = None

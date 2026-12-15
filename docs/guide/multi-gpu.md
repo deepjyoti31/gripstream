@@ -11,7 +11,11 @@ import torch
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from gripstream.loader import (
-    GsxTorchDataset, destroy_distributed, init_distributed, make_dataloader, set_epoch,
+    GsxTorchDataset,
+    destroy_distributed,
+    init_distributed,
+    make_dataloader,
+    set_epoch,
 )
 
 info = init_distributed()  # NCCL on GPUs, gloo on CPU; no-op in a single process
