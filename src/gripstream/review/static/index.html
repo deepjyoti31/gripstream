@@ -14,6 +14,17 @@
   </label>
   <div id="ds-meta" class="muted small"></div>
   <div class="spacer"></div>
+  <div id="team-bar" class="team-bar" hidden>
+    <select id="queue" title="Review queue: pick one to review its episodes in order">
+      <option value="">No queue</option>
+    </select>
+    <span id="queue-progress" class="muted small"></span>
+    <button id="queue-next" class="primary" title="Next episode of the queue that still needs your rating (q)" hidden>Next in queue</button>
+    <button id="queue-skip" class="ghost" title="Skip this episode for now and take the next one" hidden>Skip</button>
+    <label id="queue-auto-label" class="small" title="Move to the next queue episode once you rate one (add tags and notes first)" hidden><input id="queue-auto" type="checkbox">Auto-next</label>
+    <button id="team-btn" class="ghost" title="Agreement, queues and accounts" hidden>Team</button>
+    <button id="me-btn" class="ghost me" title="Your account"></button>
+  </div>
   <button id="help-btn" class="ghost" title="Keyboard shortcuts (?)">Shortcuts</button>
 </header>
 
@@ -46,6 +57,15 @@
       </div>
       <div class="filter-row">
         <select id="f-tag" title="Filter by tag"><option value="">Any tag</option></select>
+        <select id="f-team" title="Filter by the team's ratings" hidden>
+          <option value="">Any team rating</option>
+          <option value="needs-me">Rated by others, not me</option>
+          <option value="disputed">Disputed (good and bad)</option>
+          <option value="good">Team consensus: good</option>
+          <option value="bad">Team consensus: bad</option>
+          <option value="open">No consensus yet</option>
+          <option value="final">Has a final rating</option>
+        </select>
         <select id="f-dup" title="Filter by near-duplicates (gripstream dedupe)" hidden>
           <option value="">Any duplicates</option>
           <option value="dup">In a duplicate group</option>
@@ -120,6 +140,20 @@
       <ul id="marks" class="marks"></ul>
       <div id="save-state" class="small muted"></div>
     </section>
+    <section class="card" id="team-card" hidden>
+      <h2>Team <span id="team-status" class="status"></span></h2>
+      <div id="team-votes" class="small muted"></div>
+      <ul id="team-reviews" class="flags team-reviews"></ul>
+      <div id="team-final" class="team-final" hidden>
+        <div class="field-label">Final rating (admins)</div>
+        <div class="rating" role="group" aria-label="Final rating">
+          <button id="final-good" class="rate good" title="Final rating good: overrides the votes">&#10003; Good</button>
+          <button id="final-bad" class="rate bad" title="Final rating bad: overrides the votes">&#10007; Bad</button>
+          <button id="final-clear" class="ghost small-btn" title="Remove the final rating: the majority counts again">Clear</button>
+        </div>
+        <input id="final-note" placeholder="Why (optional), press Enter" autocomplete="off">
+      </div>
+    </section>
     <section class="card" id="score-card">
       <h2>Learned score <span id="score-status" class="status"></span></h2>
       <ul id="score-reasons" class="flags"></ul>
@@ -158,6 +192,92 @@
 
 <div id="tooltip" class="tooltip" hidden></div>
 
+<div id="login" class="login" hidden>
+  <form id="login-form" class="login-box">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>gripstream <span class="muted">review</span></div>
+    <label class="field-label" for="login-name">User name</label>
+    <input id="login-name" autocomplete="username" required>
+    <label class="field-label" for="login-password">Password</label>
+    <input id="login-password" type="password" autocomplete="current-password" required>
+    <div id="login-error" class="small error-text"></div>
+    <button class="primary" type="submit">Log in</button>
+  </form>
+</div>
+
+<dialog id="me-dialog">
+  <h2 id="me-title">Account</h2>
+  <form id="password-form" class="stack">
+    <label class="field-label" for="pw-old">Current password</label>
+    <input id="pw-old" type="password" autocomplete="current-password" required>
+    <label class="field-label" for="pw-new">New password (8 or more characters)</label>
+    <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
+    <label class="field-label" for="pw-new2">New password again</label>
+    <input id="pw-new2" type="password" autocomplete="new-password" minlength="8" required>
+    <div id="pw-msg" class="small"></div>
+    <div class="row">
+      <button class="primary" type="submit">Change password</button>
+      <button id="logout" class="ghost" type="button">Log out</button>
+      <button class="ghost" type="button" data-close>Close</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="team-dialog" class="wide">
+  <div class="row dialog-head">
+    <h2>Team</h2>
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="agreement" role="tab">Agreement</button>
+      <button class="tab" data-tab="queues" role="tab">Queues</button>
+      <button class="tab" data-tab="users" role="tab">Accounts</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="ghost" data-close>Close</button>
+  </div>
+  <section data-pane="agreement">
+    <div id="agr-summary" class="agr-summary"></div>
+    <h3>Reviewers</h3>
+    <table id="agr-people" class="grid"></table>
+    <h3>Pairs</h3>
+    <table id="agr-pairs" class="grid"></table>
+    <h3>Disputed episodes</h3>
+    <div id="agr-disputed" class="chips"></div>
+  </section>
+  <section data-pane="queues" hidden>
+    <table id="queue-table" class="grid"></table>
+    <h3>New queue</h3>
+    <form id="queue-form" class="stack">
+      <input id="q-name" placeholder="Name, e.g. first pass" required>
+      <div class="row small">
+        <label>Episodes
+          <select id="q-source">
+            <option value="list">Episodes in the current list</option>
+            <option value="unrated">Not rated by anyone yet</option>
+            <option value="flagged">Flagged by the quality checks (warn or fail)</option>
+            <option value="disputed">Disputed (good and bad), no final rating</option>
+            <option value="all">All episodes</option>
+          </select>
+        </label>
+        <label>Random sample of <input id="q-sample" type="number" min="0" step="1" placeholder="all" class="num"></label>
+        <label>Ratings per episode <input id="q-k" type="number" min="1" max="10" value="2" class="num"></label>
+      </div>
+      <div class="small muted">Assign to (none ticked: everyone)</div>
+      <div id="q-assignees" class="chips"></div>
+      <div class="row"><button class="primary" type="submit">Create queue</button><span id="q-msg" class="small"></span></div>
+    </form>
+  </section>
+  <section data-pane="users" hidden>
+    <table id="user-table" class="grid"></table>
+    <h3>New account</h3>
+    <form id="user-form" class="row small">
+      <input id="u-name" placeholder="user name" required autocomplete="off">
+      <input id="u-display" placeholder="display name" autocomplete="off">
+      <input id="u-password" type="password" placeholder="password (8+)" minlength="8" required autocomplete="new-password">
+      <select id="u-role"><option value="reviewer">reviewer</option><option value="admin">admin</option></select>
+      <button class="primary" type="submit">Add</button>
+      <span id="u-msg" class="small"></span>
+    </form>
+  </section>
+</dialog>
 
 <dialog id="help">
   <h2>Keyboard shortcuts</h2>
@@ -173,11 +293,13 @@
     <tr><td><kbd>/</kbd></td><td>Search episodes</td></tr>
     <tr><td><kbd>v</kbd></td><td>Switch between text filter and visual search</td></tr>
     <tr><td><kbd>f</kbd></td><td>Find moments like the current frame</td></tr>
+    <tr><td><kbd>q</kbd></td><td>Next episode of the selected review queue (team mode)</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Leave a text field</td></tr>
   </table>
   <form method="dialog"><button class="primary">Close</button></form>
 </dialog>
 
+<script src="/static/team.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

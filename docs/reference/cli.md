@@ -23,7 +23,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`diff`](#diff) | Compare two datasets by episode content: added, removed and shared episodes. |
 | [`log`](#log) | Show how a dataset was made: pack, subset, split and merge steps, oldest first. |
 | [`bench`](#bench) | Measure loader throughput (samples/s) and batch wait times on this machine. |
-| [`review`](#review) | Open the local review dashboard: play cameras, plot streams, rate and tag episodes. |
+| [`review`](#review) | Open the review dashboard: play cameras, plot streams, rate and tag episodes. |
+| [`review-users`](#review-users) | Manage team-mode accounts: list, add, passwd, role, disable, enable, remove. |
 | [`annotations`](#annotations) | Summarise review annotations, or list episodes for a training split. |
 | [`subset`](#subset) | Copy the selected episodes into a new dataset (no re-encode). |
 | [`split`](#split) | Split a dataset into train/val/test datasets by episode (no re-encode). |
@@ -440,9 +441,11 @@ gripstream bench [OPTIONS] PATH
 
 ## review
 
-Open the local review dashboard: play cameras, plot streams, rate and tag episodes.
+Open the review dashboard: play cameras, plot streams, rate and tag episodes.
 
-Annotations are saved to annotations.json inside each dataset folder.
+Annotations are saved to annotations.json inside each dataset folder. With --team, every
+reviewer logs in and keeps their own reviews (reviews.json); annotations.json gets the
+consensus.
 
 ```
 gripstream review [OPTIONS] PATHS...
@@ -459,6 +462,33 @@ gripstream review [OPTIONS] PATHS...
 | `--open`, `--no-open` |  | Open a browser tab. |
 | `--cache-dir` |  | Keep browser-ready MP4s here between runs (default: a temp folder). |
 | `--verbose`, `-v` |  | Log every request. |
+| `--team` |  | Team mode: logins, one review per reviewer, queues and agreement. The folder holds accounts (add them with `gripstream review-users`). |
+| `--blind`, `--no-blind` |  | Team mode: hide other reviewers' ratings of an episode until you rate it. |
+| `--min-votes` | `1` | Team mode: ratings an episode needs before the majority counts. |
+| `--secure-cookie`, `--no-secure-cookie` |  | Team mode: mark the login cookie Secure (when served over HTTPS). |
+
+## review-users
+
+Manage team-mode accounts: list, add, passwd, role, disable, enable, remove.
+
+Passwords are stored as scrypt hashes in STATE/users.json (mode 0600). Changing a password
+or disabling a user ends their open sessions.
+
+```
+gripstream review-users [OPTIONS] ACTION STATE [NAME]
+```
+
+| Argument | Description |
+| --- | --- |
+| `ACTION` | list, add, passwd, role, disable, enable or remove. |
+| `STATE` | The team folder passed to `review --team`. |
+| `NAME` | User name (not for list). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--admin` |  | add/role: make the user an admin. |
+| `--display` | `` | add: name shown in the dashboard. |
+| `--password-stdin`, `--no-password-stdin` |  | add/passwd: read the password from stdin instead of prompting. |
 
 ## annotations
 
