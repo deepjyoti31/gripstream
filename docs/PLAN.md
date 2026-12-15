@@ -23,7 +23,7 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: see the v0.2 roadmap (M9 to M18) below.
+Later: see the v0.2 roadmap (M9 to M18) and the v0.3 roadmap (M19 to M28) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -131,13 +131,88 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
     venv in CI, a tag-triggered release workflow that attaches artifacts to a GitHub release,
     CHANGELOG and version 0.2.0. Publishing to PyPI and the licence stay Deep's call. Done
     when: a tagged build produces a wheel that installs in a clean venv and packs and loads a
-    dataset end to end.
+    dataset end to end. (done: CI `package` job installs the wheel in a clean venv and runs
+    `scripts/smoke_test.py`; `release.yml` on `v*` tags)
 19. **M18 Docs site.** MkDocs site with guides (quick start, formats, packing, loaders, review,
     quality, dataset tools, labelling), a CLI reference generated from Typer and an API
     reference from docstrings, built with `--strict` in CI. Done when: the site builds strictly
     in CI and every CLI command and public class has a page entry. (done: `mkdocs build --strict` in
-    CI; `tests/test_docs.py` fails if a CLI command or public name lacks a page entry) (done: CI `package` job installs
-    the wheel in a clean venv and runs `scripts/smoke_test.py`; `release.yml` on `v*` tags)
+    CI; `tests/test_docs.py` fails if a CLI command or public name lacks a page entry)
+
+## Roadmap v0.3 (M19 to M28)
+
+Agreed 2026-12-15. One PR per milestone; each branch merges `main` before its PR opens. Work
+runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M22 and M24
+(training inputs, sharing and recording); M25, M26 and M27 (curation and team review); M28
+(GPU). Each format change bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
+
+20. **M19 Depth and point clouds.** New stream kinds `depth` (`(T, H, W)`, uint16 in sensor
+    units or float metres) and `points` (fixed-size clouds, `(T, N, C)` with xyz first). Depth
+    packs with FFV1 16-bit grayscale: uint16 depth is lossless and bit-exact, float depth is
+    stored as uint16 at a unit chosen at pack time (1 mm by default, `--depth-unit`). Points
+    pack with byte-shuffle zstd. Readers: ROS `16UC1`/`32FC1` images, `PointCloud2` and
+    `CameraInfo` intrinsics, RLDS and HDF5 depth features, Zarr point clouds. The loader returns
+    depth in metres and can build fixed-size point clouds from depth and intrinsics (random or
+    farthest-point sampling, optional workspace crop and camera-to-base transform); the review
+    dashboard shows depth as a colour-mapped video. Shard format v2. Done when: a real RGB-D ROS
+    bag and a real RLDS dataset with depth pack with uint16 depth bit-exact and at least 2x
+    smaller than byte-shuffle zstd, and point clouds from the loader match a reference
+    back-projection of the source depth.
+21. **M20 Training-resolution renditions.** `pack --rendition 224x224` (height x width, like
+    the array shape) also stores a downscaled copy of each camera stream (area filter;
+    `stretch`, `pad` or `crop` to the target shape; nearest-neighbour for depth). The loaders
+    take `image_size=` and read the stored copy when one matches, else decode full frames and
+    resize on the fly. The dataset tools copy renditions, and `gripstream rendition` adds or
+    drops them on an existing dataset without touching the full-resolution chunks. Shard
+    format v3. Done when: on packed `lerobot/aloha_static_coffee` (4 cameras, 480x640) a
+    224x224 rendition makes global-shuffle loading at least 3x faster than decoding full
+    frames and resizing, for at most 25 percent more bytes.
+22. **M21 Language conditioning.** Per-frame language instructions in loader samples from
+    `labels.json` (the active step label, the episode caption) or the task string, chosen by a
+    `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass
+    them through as `task`. Done when: every sample of a labelled real dataset carries the step
+    label active at its timestamp (checked against the `labels.json` segment times), and the
+    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run.
+23. **M22 Hugging Face Hub.** `gripstream push <dataset> <repo>` uploads a packed dataset
+    (shards, manifest, sidecars) to a Hub dataset repo, `gripstream pull` downloads it with
+    resume and hash checks, and `hf://datasets/<repo>` URLs stream through the M14 remote
+    layer. Needs a Hub write token from Deep. Done when: a dataset pushed to a private Hub repo
+    pulls back with the same fingerprint, and streaming it over `hf://` yields samples
+    identical to the local copy.
+24. **M23 Export to HDF5, Zarr and RLDS.** `gripstream export --to hdf5|zarr|rlds` from any
+    packed dataset or readable source: robomimic and ALOHA HDF5 layouts, Diffusion Policy Zarr
+    replay buffers, and RLDS TFDS folders written without TensorFlow; depth and point clouds
+    included. Done when: each export reads back through gripstream's own readers with
+    low-dim streams bit-exact, robomimic's `SequenceDataset` loads the HDF5 export, and
+    `tensorflow_datasets` loads the RLDS export with the same values.
+25. **M24 Live recording.** `gripstream record` writes ROS 2 topics straight into shards (and a
+    Python `Recorder` API for teleop loops such as LeRobot's): episodes start and stop on a key,
+    a ROS service or a Python call, encoding runs while recording, quality checks run as each
+    episode closes, and a crash loses at most the open episode. Done when: replaying a real ROS 2
+    bag in real time through `gripstream record` gives the same episodes as packing the bag
+    offline, with no dropped frames on 4 cores.
+26. **M25 Embedding search and dedupe.** `gripstream embed` computes image embeddings per
+    episode and per segment with a small local model (SigLIP class) into a sidecar;
+    `gripstream dedupe` reports near-duplicate episodes; the dashboard gets "similar episodes"
+    and text search. Done when: re-encoded copies injected into a real dataset are all found
+    as duplicates with no false pairs among the originals, and a text query for an object
+    ranks episodes showing it first.
+27. **M26 Learned quality score.** Train a small model on the user's `annotations.json`
+    ratings plus rule-check metrics, VLM success guesses and embeddings, then score unrated
+    episodes into `quality.json` and the dashboard. Done when: on a real dataset with held-out
+    ratings or injected faults, the learned score ranks bad episodes above good ones better
+    (higher ROC AUC) than the rule-based score alone.
+28. **M27 Multi-user review server.** `gripstream review` for a team on a shared machine:
+    reviewer accounts with tokens, per-reviewer annotations merged into `annotations.json`,
+    review queues (unreviewed, flagged, disputed) and reviewer agreement stats, with an
+    explicit flag to bind beyond 127.0.0.1. Done when: two reviewers annotate one dataset at
+    the same time with no lost writes, and the agreement report counts their disagreements
+    exactly.
+29. **M28 Multi-GPU training and GPU decode.** Verify DDP across GPUs with `torchrun` (sampler
+    sharding with no repeated samples per epoch) and add NVDEC decode of camera chunks. Needs a
+    rented GPU machine, which is Deep's call. Done when: a 2-GPU DDP run sees every sample
+    exactly once per epoch, and NVDEC decode matches CPU decode within the PSNR floor at higher
+    throughput.
 
 ## Risks
 
@@ -146,3 +221,5 @@ Agreed 2026-12-14. One PR per milestone; each branch merges `main` before its PR
 - LeRobot format churn: pin tested versions, keep the reader thin.
 - HDF5 layouts vary: mapping config plus presets.
 - Licensing undecided (Apache-2.0 or closed); codec terms differ (H.264 patents, AV1 royalty-free).
+- Depth from different sensors comes in different units and invalid-value conventions: keep
+  the source unit in the manifest and convert to metres only in the loader.
