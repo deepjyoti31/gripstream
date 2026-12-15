@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -16,7 +17,9 @@ import numpy.typing as npt
 from gripstream.format.codecs import decode_array
 from gripstream.format.shard import read_footer_ranged
 from gripstream.format.storage import DEFAULT_BLOCK, open_store
-from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.schema import IMAGE_KINDS, Episode, Stream, StreamKind
+
+_U32 = struct.Struct("<I")
 
 
 class _Frames:
@@ -25,7 +28,7 @@ class _Frames:
     def __init__(self, frames: list[Any], complete: bool) -> None:
         self.frames = frames
         self.complete = complete
-        self.nbytes = sum(int(f.width) * int(f.height) * 3 // 2 for f in frames)
+        self.nbytes = sum(sum(int(pl.buffer_size) for pl in f.planes) for f in frames)
 
 
 class _LRU:
@@ -68,6 +71,17 @@ class _StreamIndex:
     container: str  # "packets" (v1) or "file" (v0: one MP4/MKV per chunk)
     chunks: list[tuple[int, int, int, int]]  # offset, length, start, count
     timestamps: tuple[int, int]
+    intra: bool = False  # every packet a keyframe: frames decode on their own
+    depth_step: float = 1.0  # float depth: source units per stored step
+    depth_invalid: str = "zero"  # float depth: what stored 0 reads back as
+
+    @property
+    def coded_size(self) -> tuple[int, int]:
+        """(height, width) of the coded frames: 4:2:0 codecs were edge-padded to even sizes."""
+        h, w = self.shape[0], self.shape[1]
+        if self.kind is StreamKind.CAMERA and self.codec != "ffv1":
+            h, w = h + h % 2, w + w % 2
+        return h, w
 
 
 class GsxDataset:
@@ -176,6 +190,9 @@ class GsxDataset:
             container=m.get("container", "file"),
             chunks=[(int(c[0]), int(c[1]), int(c[2]), int(c[3])) for c in m.get("chunks", [])],
             timestamps=(int(m["timestamps"][0]), int(m["timestamps"][1])),
+            intra=bool(m.get("intra", False)),
+            depth_step=float(m.get("depth_step", 1.0)),
+            depth_invalid=str(m.get("depth_invalid", "zero")),
         )
         self._index[key] = idx
         return idx
@@ -218,28 +235,96 @@ class GsxDataset:
         idx = self._stream(ep, name)
         off, ln, _, count = idx.chunks[ci]
         shard = int(self.manifest["episodes"][ep]["shard"])
-        h, w = idx.shape[0], idx.shape[1]
-        if idx.codec != "ffv1":  # 4:2:0 codecs were edge-padded to even sizes
-            h, w = h + h % 2, w + w % 2
         if cached is not None:  # second miss on this chunk: decode all of it this time
             need = count
-        frames = self._decoder.decode(self._pread(shard, off, ln), idx.codec, (h, w), need)
+        frames = self._decoder.decode(self._pread(shard, off, ln), idx.codec, idx.coded_size, need)
         self._cache.put(key, _Frames(frames, complete=need >= count))
         return list(frames)
 
+    def _intra_frames(
+        self, ep: int, idx: _StreamIndex, name: str, ci: int, lo: int, hi: int
+    ) -> list[npt.NDArray[Any]]:
+        """Frames lo..hi-1 (chunk-relative) of an all-keyframe chunk as numpy arrays.
+
+        Reads the chunk's packet table, then only the bytes of the packets asked for, so a
+        random read of one depth frame costs one frame of I/O and decode.
+        """
+        keys = [(ep, name, ci, "f", k) for k in range(lo, hi)]
+        got = [self._cache.get(key) for key in keys]
+        missing = [k for k, g in zip(range(lo, hi), got, strict=True) if g is None]
+        if missing:
+            if self._decoder is None:
+                from gripstream.video import PacketDecoder
+
+                self._decoder = PacketDecoder()
+            off, ln, _, count = idx.chunks[ci]
+            shard = int(self.manifest["episodes"][ep]["shard"])
+            head = self._pread(shard, off, min(ln, 4096))
+
+            def need(n: int) -> None:
+                nonlocal head
+                if n > len(head):
+                    head = self._pread(shard, off, max(n, min(ln, 2 * len(head))))
+
+            values = None
+            base = 0
+            if idx.kind is StreamKind.DEPTH:  # u32 table bytes | value table | packets
+                (n_table,) = _U32.unpack_from(head, 0)
+                base = 4 + n_table
+                need(base + 4)
+                if n_table:
+                    values = decode_array(bytes(head[4:base]), idx.dtype, (-1,))
+            (n_extra,) = _U32.unpack_from(head, base)
+            table = base + 8 + n_extra + 4 * count
+            need(table)
+            extradata = bytes(head[base + 4 : base + 4 + n_extra])
+            sizes = struct.unpack_from(f"<{count}I", head, base + 8 + n_extra)
+            starts = np.concatenate([[0], np.cumsum(sizes, dtype=np.int64)]) + table
+            a, b = missing[0], missing[-1] + 1
+            span = self._pread(shard, off + int(starts[a]), int(starts[b] - starts[a]))
+            packets = [
+                span[int(starts[k] - starts[a]) : int(starts[k + 1] - starts[a])] for k in missing
+            ]
+            frames = self._decoder.decode_keyframes(idx.codec, extradata, idx.coded_size, packets)
+            for k, fr in zip(missing, frames, strict=True):
+                arr = self._frame_array(idx, fr, values)
+                self._cache.put((ep, name, ci, "f", k), arr)
+                got[k - lo] = arr
+        return [g for g in got if g is not None]
+
+    @staticmethod
+    def _frame_array(
+        idx: _StreamIndex, frame: Any, values: npt.NDArray[Any] | None = None
+    ) -> npt.NDArray[Any]:
+        """One decoded frame as stored samples: RGB uint8 for cameras, the source dtype for
+        depth (through the chunk's value table if it has one)."""
+        h, w = idx.shape[0], idx.shape[1]
+        if idx.kind is StreamKind.DEPTH:
+            from gripstream.depth import dequantize, from_table
+
+            q = frame.to_ndarray()[:h, :w]
+            if values is not None:
+                return from_table(q, values)
+            return dequantize(q, idx.depth_step, idx.dtype, idx.depth_invalid)
+        out: npt.NDArray[Any] = frame.to_ndarray(format="rgb24")[:h, :w]
+        return out
+
     def _read_camera(
         self, ep: int, idx: _StreamIndex, name: str, start: int, stop: int
-    ) -> npt.NDArray[np.uint8]:
-        h, w = idx.shape[0], idx.shape[1]
-        out = np.empty((stop - start, *idx.shape), dtype=np.uint8)
+    ) -> npt.NDArray[Any]:
+        out = np.empty((stop - start, *idx.shape), dtype=np.dtype(idx.dtype))
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
             cend = cstart + count
             if cend <= start or cstart >= stop:
                 continue
             lo, hi = max(start, cstart), min(stop, cend)
+            if idx.intra:
+                arrays = self._intra_frames(ep, idx, name, ci, lo - cstart, hi - cstart)
+                out[lo - start : hi - start] = np.stack(arrays)
+                continue
             frames = self._video(ep, name, ci, hi - cstart)
             for k in range(lo, hi):
-                out[k - start] = frames[k - cstart].to_ndarray(format="rgb24")[:h, :w]
+                out[k - start] = self._frame_array(idx, frames[k - cstart])
         return out
 
     # -- public reads ------------------------------------------------------------------------
@@ -263,7 +348,7 @@ class GsxDataset:
         start = max(0, start)
         if stop <= start:
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
-        if idx.kind is StreamKind.CAMERA and idx.container == "packets":
+        if idx.kind in IMAGE_KINDS and idx.container == "packets":
             return self._read_camera(ep, idx, name, start, stop)
         parts = []
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
@@ -280,7 +365,7 @@ class GsxDataset:
             idx = self._stream(ep, name)
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
         idx = self._stream(ep, name)
-        if idx.kind is StreamKind.CAMERA and idx.container == "packets":
+        if idx.kind in IMAGE_KINDS and idx.container == "packets":
             uniq, inverse = np.unique(indices, return_inverse=True)
             frames = [self.read(ep, name, int(i), int(i) + 1)[0] for i in uniq]
             return np.stack(frames)[inverse.reshape(-1)]

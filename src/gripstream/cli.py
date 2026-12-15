@@ -144,6 +144,19 @@ def pack(
     shard_mb: int = typer.Option(
         256, "--shard-mb", help="Close a shard (and checkpoint) once it passes this size."
     ),
+    depth_resolution: float | None = typer.Option(
+        None,
+        help="Float depth: metres per stored step (default: lossless when the values allow, "
+        "else 0.001).",
+    ),
+    depth_unit: float | None = typer.Option(
+        None,
+        help="Metres per depth value when the source does not say (default: 0.001 for "
+        "integers, guessed for floats).",
+    ),
+    depth_codec: str | None = typer.Option(
+        None, help="Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger)."
+    ),
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats.
 
@@ -162,7 +175,9 @@ def pack(
     n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
     source_bytes = 0
     t0 = time.perf_counter()
-    given = profile is not None or codec is not None or crf is not None
+    given = any(
+        v is not None for v in (profile, codec, crf, depth_resolution, depth_unit, depth_codec)
+    )
     opts = (
         None  # keep the existing dataset's settings
         if (append or resume) and not given
@@ -171,6 +186,9 @@ def pack(
             codec=codec or "h264",
             crf=23 if crf is None else crf,
             shard_bytes=shard_mb * 1024 * 1024,
+            depth_codec=depth_codec or "ffv1",
+            depth_resolution=depth_resolution,
+            depth_unit=depth_unit,
         )
     )
     collector = None
@@ -423,7 +441,15 @@ def export(
                 yield ep
                 prog.advance(task)
 
-        result = export_lerobot(tracked(), out, fps=out_fps, codec=codec, robot_type=robot_type)
+        skipped: list[str] = []
+        result = export_lerobot(
+            tracked(), out, fps=out_fps, codec=codec, robot_type=robot_type, skipped=skipped
+        )
+    if skipped:
+        console.print(
+            f"[yellow]note[/yellow]: left out {', '.join(skipped)} (LeRobot has no depth or "
+            "point cloud features)"
+        )
     console.print(
         f"[green]exported[/green] {result['total_episodes']} episodes, "
         f"{result['total_frames']} frames at {result['fps']} fps to {out} (LeRobot v3.0) in "

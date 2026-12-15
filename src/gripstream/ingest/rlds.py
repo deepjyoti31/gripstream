@@ -168,6 +168,27 @@ def _leaves(feature: dict[str, Any], prefix: str = "") -> list[_Leaf]:
     raise ValueError(f"unsupported TFDS feature at {prefix!r}: {cls}")
 
 
+def _is_depth(step_path: str, leaf: _Leaf) -> bool:
+    """Depth images: 16-bit image features, or image-shaped tensors named like depth."""
+    last = step_path.split("/")[-1].lower()
+    if leaf.kind == "image":
+        return leaf.dtype == "uint16" or ("depth" in last and leaf.shape[-1:] == (1,))
+    if leaf.kind != "tensor" or "depth" not in last:
+        return False
+    shape = leaf.shape[:-1] if leaf.shape[-1:] == (1,) else leaf.shape
+    return len(shape) == 2 and min(shape) >= 8
+
+
+def _is_points(step_path: str, leaf: _Leaf) -> bool:
+    last = step_path.split("/")[-1].lower()
+    return (
+        leaf.kind == "tensor"
+        and ("point" in last or "pcd" in last or "cloud" in last)
+        and len(leaf.shape) == 2
+        and 3 <= leaf.shape[1] <= 9
+    )
+
+
 def _stream_name(step_path: str, leaf: _Leaf) -> str | None:
     parts = step_path.split("/")
     last = parts[-1]
@@ -175,12 +196,21 @@ def _stream_name(step_path: str, leaf: _Leaf) -> str | None:
         return None
     if len(parts) == 1 and last in _RENAME:
         return _RENAME[last]
-    if leaf.kind == "image" and parts[0] == "observation":
-        return "observation.images." + ".".join(parts[1:])
+    if parts[0] == "observation" and len(parts) > 1:
+        if _is_depth(step_path, leaf):
+            return "observation.depth." + ".".join(parts[1:])
+        if _is_points(step_path, leaf):
+            return "observation.points." + ".".join(parts[1:])
+        if leaf.kind == "image":
+            return "observation.images." + ".".join(parts[1:])
     return ".".join(parts)
 
 
 def _stream_kind(name: str, leaf: _Leaf) -> StreamKind:
+    if name.startswith("observation.depth."):
+        return StreamKind.DEPTH
+    if name.startswith("observation.points."):
+        return StreamKind.POINTS
     if leaf.kind == "image":
         return StreamKind.CAMERA
     if name == "action" or name.startswith("action."):
@@ -190,13 +220,29 @@ def _stream_kind(name: str, leaf: _Leaf) -> StreamKind:
     return StreamKind.OTHER
 
 
-def _decode_images(rows: list[bytes]) -> npt.NDArray[np.uint8]:
+def _pil() -> Any:
     try:
         from PIL import Image
     except ImportError as e:  # pragma: no cover
         raise ImportError("RLDS images need Pillow: pip install 'gripstream[rlds]'") from e
-    frames = [np.asarray(Image.open(io.BytesIO(r)).convert("RGB")) for r in rows]
+    return Image
+
+
+def _decode_images(rows: list[bytes]) -> npt.NDArray[np.uint8]:
+    image = _pil()
+    frames = [np.asarray(image.open(io.BytesIO(r)).convert("RGB")) for r in rows]
     return np.stack(frames) if frames else np.zeros((0, 0, 0, 3), dtype=np.uint8)
+
+
+def _decode_depth_images(rows: list[bytes], dtype: str) -> npt.NDArray[Any]:
+    """16-bit (or 8-bit) single-channel PNGs to (T, H, W) in the feature's dtype."""
+    image = _pil()
+    dt = np.dtype(dtype)
+    frames = []
+    for r in rows:
+        arr = np.asarray(image.open(io.BytesIO(r)))
+        frames.append((arr[..., 0] if arr.ndim == 3 else arr).astype(dt))
+    return np.stack(frames) if frames else np.zeros((0, 0, 0), dtype=dt)
 
 
 def _tensor(raw: list[bytes] | npt.NDArray[Any], leaf: _Leaf, n: int) -> npt.NDArray[Any]:
@@ -310,9 +356,20 @@ class RLDSReader(Reader):
             if name is None:
                 continue
             kind = _stream_kind(name, leaf)
-            if leaf.kind == "image":
+            if leaf.kind == "image" and kind is StreamKind.DEPTH:
                 assert isinstance(raw, list)
-                data: npt.NDArray[Any] = _decode_images(raw)
+                data: npt.NDArray[Any] = _decode_depth_images(raw, leaf.dtype)
+            elif leaf.kind == "image":
+                assert isinstance(raw, list)
+                data = _decode_images(raw)
+            elif kind is StreamKind.DEPTH:
+                data = _tensor(raw, leaf, n)
+                if data.ndim == 4:
+                    data = data[..., 0]
+                if data.dtype.kind == "f":
+                    data = data.astype(np.float32, copy=False)
+            elif kind is StreamKind.POINTS:
+                data = _tensor(raw, leaf, n).astype(np.float32, copy=False)
             else:
                 data = _tensor(raw, leaf, n)
                 if data.dtype == np.bool_:

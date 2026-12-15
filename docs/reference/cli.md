@@ -84,6 +84,9 @@ gripstream pack [OPTIONS] SOURCE
 | `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
 | `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
 | `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
+| `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
+| `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
+| `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
 
 ## check
 

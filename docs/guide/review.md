@@ -13,6 +13,8 @@ datasets and episodes, play every camera in sync, scrub plots of state and actio
 (`quality.json`) show in the episode list, on the timeline and in a side panel. Everything is
 served from the package and bound to localhost: no CDN, account or upload. H.264 and AV1 camera
 streams are remuxed for the browser without re-encoding; FFV1 is transcoded once and cached.
+Depth streams play next to the cameras in false colour (Turbo, near blue and far red, invalid
+black), with their range in metres.
 
 Keys: Space play, Left and Right step a frame, j and k next and previous episode, g good,
 b bad, m mark, t tag, n notes, / search, ? all shortcuts.

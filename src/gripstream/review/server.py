@@ -193,11 +193,12 @@ class _Dataset:
             for name, meta in footer["streams"].items():
                 kind = StreamKind(meta["kind"])
                 ts = self.gsx.timestamps(pos, name)
-                if kind is StreamKind.CAMERA:
-                    from gripstream.review.media import camera_fps
+                if kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+                    from gripstream.review.media import camera_fps, depth_display_range
 
                     shape = meta["shape"]
                     cameras[name] = {
+                        "kind": kind.value,
                         "height": shape[0],
                         "width": shape[1],
                         "length": meta["length"],
@@ -205,6 +206,10 @@ class _Dataset:
                         "fps": camera_fps(self.gsx, pos, name),
                         "timestamps": _b64(ts, "float64"),
                     }
+                    if kind is StreamKind.DEPTH:
+                        cameras[name]["range"] = list(depth_display_range(self.gsx, pos, name))
+                elif kind is StreamKind.POINTS:
+                    continue  # point clouds are not plotted
                 else:
                     data = self.gsx.read(pos, name)
                     flat = data.reshape(data.shape[0], -1) if data.ndim != 2 else data
