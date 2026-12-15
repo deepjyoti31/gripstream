@@ -16,7 +16,8 @@ import numpy as np
 
 from gripstream.format.codecs import encode_array
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
-from gripstream.schema import DatasetSpec, Episode, StreamKind
+from gripstream.renditions import rendition_meta, rendition_shape
+from gripstream.schema import IMAGE_KINDS, DatasetSpec, Episode, StreamKind
 from gripstream.stats import StatsAccumulator
 from gripstream.versioning import (
     HASH_ALGO,
@@ -34,11 +35,15 @@ class PackOptions:
     profile: "compact" (long GOP, smallest files) or "random_access" (short GOP, faster seeks).
     codec:   "h264" (default), "av1", or "ffv1" (lossless).
     depth_codec: "ffv1" (default: 16-bit lossless video) or "zstd" (byte-shuffle zstd, keeps
-             any dtype bit-exact, larger). Integer depth outside 0..65535 always uses zstd.
+             any dtype bit-exact, larger). Integer depth outside 0..65535 uses FFV1 through
+             value tables when it can, else zstd.
     depth_resolution: metres per stored step for float depth. None finds a step that stores
              the first episode without loss, else uses 1 mm (see `gripstream.depth`).
     depth_unit: metres per depth value, for depth streams whose reader does not give a unit
              (None: 1 mm for integers, guessed from the values for floats).
+    renditions: sizes ("224x224", height x width) to also store every camera and depth stream
+             at, for loaders that train at that size (see `gripstream.renditions`).
+    rendition_mode: how frames fit a rendition size: "stretch", "pad" or "crop".
     """
 
     profile: str = "compact"
@@ -52,6 +57,15 @@ class PackOptions:
     depth_codec: str = "ffv1"
     depth_resolution: float | None = None
     depth_unit: float | None = None
+    renditions: tuple[str, ...] = ()
+    rendition_mode: str = "stretch"
+
+    def __post_init__(self) -> None:
+        from gripstream.renditions import MODES, size_key
+
+        self.renditions = tuple(dict.fromkeys(size_key(r) for r in self.renditions))
+        if self.rendition_mode not in MODES:
+            raise ValueError(f"rendition_mode must be one of {MODES}")
 
     def gop_frames(self, fps: float) -> int:
         seconds = self.gop_seconds
@@ -308,6 +322,15 @@ class DatasetWriter:
                 }
                 for n, sp in spec.streams.items()
             }
+            for sp in self._streams.values():
+                if self.opts.renditions and StreamKind(sp["kind"]) in IMAGE_KINDS:
+                    sp["renditions"] = {
+                        key: {
+                            "shape": rendition_shape(sp["shape"], key),
+                            "mode": self.opts.rendition_mode,
+                        }
+                        for key in self.opts.renditions
+                    }
         elif self._episodes or self._shard_eps:
             self._check_streams(episode)
         if self._op is None:
@@ -327,6 +350,7 @@ class DatasetWriter:
             if s.kind is StreamKind.CAMERA and s.num_samples
         }
         depth_meta: dict[str, dict[str, Any]] = {}
+        depth_plans: dict[str, _DepthPlan] = {}
         for name, s in episode.streams.items():
             if s.kind is StreamKind.DEPTH and s.num_samples:
                 data = np.asarray(s.data)
@@ -334,9 +358,16 @@ class DatasetWriter:
                 planned = self._plan_depth(episode, name, data, rate)
                 if planned is not None:
                     plan, depth_meta[name] = planned
+                    depth_plans[name] = plan
                     encoded[name] = _encode_depth(data, plan, rate, self.opts, self._pool)
+        renditions = {
+            name: self._encode_renditions(name, s, depth_plans.get(name))
+            for name, s in episode.streams.items()
+            if s.num_samples and self._streams[name].get("renditions")
+        }
         streams_meta: dict[str, Any] = {}
         hashes: dict[str, str] = {}
+        rendition_hashes: dict[str, str] = {}
         for name, s in episode.streams.items():
             hasher = StreamHasher()
 
@@ -383,6 +414,21 @@ class DatasetWriter:
                     off, ln = put(encode_array(part, self.opts.zstd_level))
                     chunks.append([off, ln, start, int(part.shape[0])])
                 meta.update({"codec": "zstd-shuffle", "chunks": chunks})
+            if name in renditions:
+                meta["renditions"] = {}
+                for key, (mode, futs) in renditions[name].items():
+                    rh = StreamHasher()
+                    rchunks = []
+                    for fut, start, count in futs:
+                        blob = fut.result()
+                        rh.update(blob)
+                        off, ln = shard.append(blob)
+                        rchunks.append([off, ln, start, count])
+                    meta["renditions"][key] = {
+                        **rendition_meta(meta, key, mode),
+                        "chunks": rchunks,
+                    }
+                    rendition_hashes[f"{name}@{key}"] = rh.hexdigest()
             streams_meta[name] = meta
             hashes[name] = hasher.hexdigest()
         length = max((s.num_samples for s in episode.streams.values()), default=0)
@@ -404,6 +450,7 @@ class DatasetWriter:
                 "task": episode.task,
                 "hash": episode_hash(hashes),
                 "stream_hashes": hashes,
+                **({"rendition_hashes": rendition_hashes} if rendition_hashes else {}),
             }
         )
         self._op["episodes"] = int(self._op["episodes"]) + 1
@@ -411,6 +458,43 @@ class DatasetWriter:
         if shard.size >= self.opts.shard_bytes:
             self._close_shard()
             self._write(in_progress=True)
+
+    def _encode_renditions(
+        self, name: str, s: Any, plan: _DepthPlan | None
+    ) -> dict[str, tuple[str, list[tuple[Future[Any], int, int]]]]:
+        """Start encoding every rendition of one stream, chunk for chunk with the full one."""
+        from gripstream.renditions import encode_chunk
+
+        assert self._streams is not None and self._pool is not None
+        data = np.asarray(s.data)
+        rate = s.rate_hz or 30.0
+        if s.kind is StreamKind.CAMERA:
+            codec, step = self.opts.codec, self.opts.gop_frames(rate)
+        elif plan is not None:
+            codec, step = "ffv1", self.opts.gop_frames(rate)
+        else:
+            codec = "zstd-shuffle"
+            step = lowdim_step(tuple(data.shape[1:]), data.dtype, self.opts.lowdim_chunk)
+        out = {}
+        for key, r in self._streams[name]["renditions"].items():
+            futs: list[tuple[Future[Any], int, int]] = []
+            for start in range(0, data.shape[0], step):
+                chunk = data[start : start + step]
+                fut = self._pool.submit(
+                    encode_chunk,
+                    chunk,
+                    s.kind,
+                    codec,
+                    key,
+                    r["mode"],
+                    rate,
+                    crf=self.opts.crf,
+                    plan=plan,
+                    zstd_level=self.opts.zstd_level,
+                )
+                futs.append((fut, start, len(chunk)))
+            out[key] = (str(r["mode"]), futs)
+        return out
 
     def _depth_unit(self, episode: Episode, name: str, data: np.ndarray[Any, Any]) -> float:
         """Metres per depth value: from the reader, else the dataset, else the pack option,
@@ -564,6 +648,9 @@ def _pack_dict(opts: PackOptions) -> dict[str, Any]:
         d["depth_resolution"] = opts.depth_resolution
     if opts.depth_unit is not None:
         d["depth_unit"] = opts.depth_unit
+    if opts.renditions:
+        d["renditions"] = list(opts.renditions)
+        d["rendition_mode"] = opts.rendition_mode
     return d
 
 
@@ -582,6 +669,9 @@ def _options_dict(opts: PackOptions) -> dict[str, Any]:
         d["depth_resolution"] = opts.depth_resolution
     if opts.depth_unit is not None:
         d["depth_unit"] = opts.depth_unit
+    if opts.renditions:
+        d["renditions"] = list(opts.renditions)
+        d["rendition_mode"] = opts.rendition_mode
     return d
 
 
@@ -603,6 +693,8 @@ def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = No
         opts.depth_resolution = float(p["depth_resolution"])
     if p.get("depth_unit") is not None:
         opts.depth_unit = float(p["depth_unit"])
+    opts.renditions = tuple(p.get("renditions", ()))
+    opts.rendition_mode = str(p.get("rendition_mode", "stretch"))
     return opts
 
 

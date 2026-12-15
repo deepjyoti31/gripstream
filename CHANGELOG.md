@@ -5,7 +5,7 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased
 
-Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v2; 0.2 datasets (v1) read
+Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 datasets (v1) read
 as before.
 
 ### Added
@@ -23,9 +23,22 @@ as before.
   dashboard gets visual search with thumbnails, similar episodes, "find moments like this
   frame" and duplicate badges.
 
+- Training-resolution renditions (M20): `pack --rendition 224x224` and
+  `gripstream rendition add|drop|list` store smaller copies of camera and depth streams;
+  loaders take `image_size=` and `resize_mode=` (stretch, pad or crop) and read a matching
+  copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
+  `bench --image-size`; `LeRobotAdapter(image_size=...)`.
+
+- Language conditioning: `language=` on every loader (and `LanguageConfig`) gives each sample
+  a text instruction from the episode task or the `labels.json` caption and timed steps, with
+  fallback order or weighted mixing, paraphrases, optional imperative rewriting, tokens and
+  text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
+  through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
+  as `task`; `gripstream instructions` previews it (M21).
+
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
-  data.
+  data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 
 ### Fixed
 - LeRobot v3 datasets whose episode metadata has no task list (LIBERO) take each episode's

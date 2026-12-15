@@ -144,6 +144,11 @@ class GsxDataset:
     def stream_names(self) -> list[str]:
         return list(self.manifest["streams"])
 
+    def renditions(self, name: str) -> dict[str, dict[str, Any]]:
+        """Stored renditions of a stream: `{"224x224": {"shape": [...], "mode": ...}}`. Read
+        one as the stream `"<name>@224x224"`."""
+        return dict(self.manifest["streams"][name].get("renditions") or {})
+
     def episode_length(self, ep: int) -> int:
         return int(self.manifest["episodes"][ep]["length"])
 
@@ -178,9 +183,15 @@ class GsxDataset:
         idx = self._index.get(key)
         if idx is not None:
             return idx
-        m = self._episode_footer(ep)["streams"].get(name)
+        base, _, rkey = name.partition("@")
+        m = self._episode_footer(ep)["streams"].get(base)
         if m is None:
-            raise KeyError(f"episode {ep} has no stream {name!r}")
+            raise KeyError(f"episode {ep} has no stream {base!r}")
+        if rkey:  # a rendition: its own shape, codec and chunks; the stream's timestamps
+            r = (m.get("renditions") or {}).get(rkey)
+            if r is None:
+                raise KeyError(f"episode {ep}: stream {base!r} has no {rkey} rendition")
+            m = {k: v for k, v in m.items() if k not in ("container", "renditions")} | r
         idx = _StreamIndex(
             kind=StreamKind(m["kind"]),
             dtype=m["dtype"],

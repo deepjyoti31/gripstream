@@ -38,21 +38,27 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 OBS_ENV_STATE = "observation.environment_state"
 
 
-def feature_specs(manifest: dict[str, Any]) -> dict[str, tuple[str, tuple[int, ...]]]:
+def feature_specs(
+    manifest: dict[str, Any], image_size: Any = None
+) -> dict[str, tuple[str, tuple[int, ...]]]:
     """LeRobot feature type and shape per stream: ("VISUAL", (C, H, W)), ("STATE", (D,)), ...
 
     Mirrors LeRobot's `dataset_to_policy_features`: cameras are VISUAL (channel first),
     `observation.environment_state` is ENV, other `observation.*` streams are STATE and
     `action*` streams are ACTION. Streams with other names are left out, and so are depth
-    and point cloud streams, which LeRobot policies do not take.
+    and point cloud streams, which LeRobot policies do not take. `image_size` (height,
+    width) gives cameras that size, as the loader's `image_size` does.
     """
+    from gripstream.renditions import parse_size
+
+    size = parse_size(image_size) if image_size is not None else None
     out: dict[str, tuple[str, tuple[int, ...]]] = {}
     for key, s in manifest["streams"].items():
         shape = tuple(int(x) for x in s["shape"])
         if s["kind"] in (StreamKind.DEPTH.value, StreamKind.POINTS.value):
             continue
         if s["kind"] == StreamKind.CAMERA.value:
-            h, w = shape[:2]
+            h, w = size or shape[:2]
             c = shape[2] if len(shape) > 2 else 1
             out[key] = ("VISUAL", (c, h, w))
         elif key == OBS_ENV_STATE:
@@ -84,7 +90,13 @@ def delta_timestamps(
 class LeRobotAdapter:
     """Features, stats, delta timestamps and a DataLoader for one packed dataset."""
 
-    def __init__(self, root: str | Path, rename_map: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        root: str | Path,
+        rename_map: dict[str, str] | None = None,
+        image_size: Any = None,
+        resize_mode: str = "stretch",
+    ) -> None:
         self.root = Path(root)
         self.manifest: dict[str, Any] = json.loads((self.root / "manifest.json").read_text())
         stats_path = self.root / "norm_stats.json"
@@ -92,7 +104,9 @@ class LeRobotAdapter:
             json.loads(stats_path.read_text()) if stats_path.exists() else {}
         )
         self.rename_map = dict(rename_map or {})
-        self.specs = feature_specs(self.manifest)
+        self.image_size = image_size
+        self.resize_mode = resize_mode
+        self.specs = feature_specs(self.manifest, image_size)
 
     @property
     def fps(self) -> float:
@@ -174,17 +188,30 @@ class LeRobotAdapter:
             specs = {k: v for k, v in specs.items() if self._key(k) in used}
         return delta_timestamps(config, self.fps, specs)
 
-    def dataset(self, config: Any, **kwargs: Any) -> Any:
-        """A `GsxTorchDataset` that yields what the configured policy reads."""
+    def dataset(self, config: Any, language: Any = None, **kwargs: Any) -> Any:
+        """A `GsxTorchDataset` that yields what the configured policy reads.
+
+        language: build each sample's `task` from the dataset's task and `labels.json`
+            instead of the task alone (a `LanguageConfig` or templates, as for
+            `GsxFrameDataset`). Language-conditioned policies such as SmolVLA and pi0 read
+            their instruction from `task`; the original task stays in `dataset_task`.
+        """
         from gripstream.loader.torch import GsxTorchDataset
 
         delta: dict[str, Sequence[float]] = dict(self.delta_timestamps(config))
         used = {*getattr(config, "input_features", {}), *getattr(config, "output_features", {})}
         streams = [k for k in self.specs if not used or self._key(k) in used]
-        return _Renamed(
-            GsxTorchDataset(self.root, delta_timestamps=delta, streams=streams, **kwargs),
-            self.rename_map,
+        inner = GsxTorchDataset(
+            self.root,
+            delta_timestamps=delta,
+            streams=streams,
+            image_size=self.image_size,
+            resize_mode=self.resize_mode,
+            language=language,
+            **kwargs,
         )
+        task_key = inner.language.key if inner.language is not None else None
+        return _Renamed(inner, self.rename_map, task_key)
 
     def dataloader(
         self,
@@ -194,12 +221,14 @@ class LeRobotAdapter:
         num_workers: int = 2,
         seed: int = 0,
         dataset_kwargs: dict[str, Any] | None = None,
+        language: Any = None,
         **kwargs: Any,
     ) -> Any:
-        """`make_dataloader` over `dataset(config)`; uniform shuffling by default, as LeRobot."""
+        """`make_dataloader` over `dataset(config, language)`; uniform shuffling by default, as
+        LeRobot."""
         from gripstream.loader.torch import make_dataloader
 
-        ds = self.dataset(config, **(dataset_kwargs or {}))
+        ds = self.dataset(config, language=language, **(dataset_kwargs or {}))
         return make_dataloader(
             ds, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers, seed=seed, **kwargs
         )
@@ -208,20 +237,24 @@ class LeRobotAdapter:
 class _Renamed:
     """Wraps a GsxTorchDataset and renames keys of every item (and their `_is_pad` masks)."""
 
-    def __init__(self, inner: Any, rename_map: dict[str, str]) -> None:
+    def __init__(self, inner: Any, rename_map: dict[str, str], task_key: str | None = None) -> None:
         self.inner = inner
         self.rename_map = rename_map
+        self.task_key = task_key
 
     def __len__(self) -> int:
         return len(self.inner)
 
     def __getattr__(self, name: str) -> Any:
-        if name == "inner":  # not set yet (during unpickling)
+        if name in ("inner", "task_key"):  # not set yet (during unpickling)
             raise AttributeError(name)
         return getattr(self.inner, name)
 
     def __getitem__(self, i: int) -> dict[str, Any]:
         item: dict[str, Any] = self.inner[i]
+        if self.task_key is not None:
+            item["dataset_task"] = item["task"]
+            item["task"] = item[self.task_key]
         if not self.rename_map:
             return item
         out: dict[str, Any] = {}

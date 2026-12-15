@@ -3,6 +3,8 @@
 - `GsxFrameDataset` builds samples as numpy arrays; `NumpyLoader` batches them with worker
   processes and prefetch (no framework needed); `gripstream.loader.jax` puts batches on device.
 - `GsxTorchDataset`, the torch samplers and `make_dataloader` need PyTorch.
+- `LanguageConfig` adds a text instruction per sample (task, `labels.json` caption or step)
+  through the loaders' `language=` argument, for VLA training.
 
 Everything is imported lazily, so `import gripstream.loader` stays light.
 """
@@ -28,6 +30,8 @@ __all__ = [
     "FrameIndex",
     "GsxFrameDataset",
     "GsxTorchDataset",
+    "LanguageConfig",
+    "LanguageTable",
     "MixtureDataset",
     "MixtureSampler",
     "NumpyLoader",
@@ -43,6 +47,8 @@ _LAZY = {
     "GsxFrameDataset": "frames",
     "collate": "frames",
     "NumpyLoader": "numpy",
+    "LanguageConfig": "language",
+    "LanguageTable": "language",
     "MixtureDataset": "mixture",
     "MixtureSampler": "mixture",
     "TorchMixtureDataset": "torch",

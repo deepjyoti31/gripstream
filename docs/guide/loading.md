@@ -26,6 +26,9 @@ with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
             params, loss = train_step(params, batch)
 ```
 
+To train at a smaller size, pass `image_size=(224, 224)`: the loader reads a stored
+[rendition](renditions.md) of that size when the dataset has one, else resizes full frames.
+
 ## Choosing a profile and shuffle
 
 Pick the profile and shuffle by camera load:
@@ -77,4 +80,47 @@ ds = GsxTorchDataset(
     storage_options={"anon": False},
 )
 ds.ds.store.warm()  # optional: fetch every shard up front
+```
+
+## Language instructions
+
+Vision-language-action policies (SmolVLA, pi0, OpenVLA, Octo) condition every sample on a text
+instruction. `language=` builds one per sample from the episode's task and the caption and
+timed steps that `gripstream label` writes to `labels.json`:
+
+```python
+from gripstream.loader import GsxTorchDataset, LanguageConfig
+
+ds = GsxTorchDataset(
+    "data/so101_gsx",
+    chunk_len=50,
+    language=LanguageConfig(
+        instruction=[
+            "{task}",
+            "{step}",
+        ],  # templates: task, caption, step, prev_step, next_step, steps
+        weights=[0.5, 0.5],  # draw per sample; without weights the first that applies wins
+        imperative=True,  # "grasps the brick" -> "grasp the brick"
+    ),
+)
+item = ds[0]
+item["language"], item["subtask"], item["subtask_index"], item["subtask_progress"]
+```
+
+A template applies to a sample when all of its fields are non-empty there, so
+`["step", "task"]` gives the current step where the episode has labels and the task elsewhere.
+`step` is the label of the step whose time span holds the sample's timestamp. Draws are a hash
+of the seed, episode and frame: the same in every epoch and worker. `paraphrases=` maps an
+instruction to other wordings drawn with it. With `tokenizer=` (a Hugging Face tokenizer or any
+callable) each sample also gets `language_tokens` and `language_mask`, and with `embed=` (a
+callable or a dict) `language_embedding`; both are computed once, for every instruction the
+dataset can produce, when the dataset is built.
+
+For LeRobot policies, `LeRobotAdapter.dataloader(cfg, language=...)` puts the instruction in
+`task` (what SmolVLA and pi0 read) and keeps the original in `dataset_task`. Mixtures pass the
+text through (`""` for sources without it). Check what the loader will produce before
+training:
+
+```bash
+gripstream instructions data/so101_gsx -i step -i task --imperative -e 0
 ```

@@ -33,6 +33,31 @@ def _default(p: Any) -> str:
     return f"`{d}`"
 
 
+def _command(lines: list[str], c: Any, path: str, parent: Any) -> None:
+    """Section for one command; a command group gets one section per subcommand too."""
+    sub = c.context_class(c, info_name=path.split()[-1], parent=parent)
+    lines += ["", f"{'#' * (path.count(' ') + 2)} {path}", ""]
+    if c.help:
+        lines += [c.help.strip(), ""]
+    usage = " ".join(c.collect_usage_pieces(sub)).replace("{", "").replace("}", "").upper()
+    lines += ["```", f"gripstream {path} {usage}", "```"]
+    args = [p for p in c.params if p.param_type_name == "argument"]
+    opts = [p for p in c.params if p.param_type_name == "option" and p.name != "help"]
+    if args:
+        lines += ["", "| Argument | Description |", "| --- | --- |"]
+        for a in args:
+            help_text = getattr(a, "help", None) or ""
+            lines.append(f"| `{(a.name or '').upper()}` | {_cell(help_text)} |")
+    if opts:
+        lines += ["", "| Option | Default | Description |", "| --- | --- | --- |"]
+        for o in opts:
+            flags = ", ".join(f"`{x}`" for x in [*o.opts, *o.secondary_opts])
+            lines.append(f"| {flags} | {_default(o)} | {_cell(o.help or '')} |")
+    if hasattr(c, "list_commands"):
+        for n in c.list_commands(sub):
+            _command(lines, c.get_command(sub, n), f"{path} {n}", sub)
+
+
 def render() -> str:
     # duck-typed: recent Typer ships its own copy of click
     group: Any = typer.main.get_command(app)
@@ -55,25 +80,7 @@ def render() -> str:
     for n in names:
         c = cmds[n]
         assert c is not None
-        sub = c.context_class(c, info_name=n, parent=ctx)
-        lines += ["", f"## {n}", ""]
-        if c.help:
-            lines += [c.help.strip(), ""]
-        usage = " ".join(c.collect_usage_pieces(sub)).replace("{", "").replace("}", "").upper()
-        usage = usage.replace("[OPTIONS]", "[OPTIONS]")
-        lines += ["```", f"gripstream {n} {usage}", "```"]
-        args = [p for p in c.params if p.param_type_name == "argument"]
-        opts = [p for p in c.params if p.param_type_name == "option" and p.name != "help"]
-        if args:
-            lines += ["", "| Argument | Description |", "| --- | --- |"]
-            for a in args:
-                help_text = getattr(a, "help", None) or ""
-                lines.append(f"| `{(a.name or '').upper()}` | {_cell(help_text)} |")
-        if opts:
-            lines += ["", "| Option | Default | Description |", "| --- | --- | --- |"]
-            for o in opts:
-                flags = ", ".join(f"`{x}`" for x in [*o.opts, *o.secondary_opts])
-                lines.append(f"| {flags} | {_default(o)} | {_cell(o.help or '')} |")
+        _command(lines, c, n, ctx)
     return "\n".join(lines) + "\n"
 
 

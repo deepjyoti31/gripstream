@@ -206,7 +206,18 @@ def _check_compatible(
                         f"stream {n!r}: {key} {a[key]} in {sources[0].name} "
                         f"but {b[key]} in {sources[i].name}"
                     )
-    return {n: specs[0][n] for n in names}
+    out = {n: specs[0][n] for n in names}
+    for n, sp in out.items():  # keep the renditions every source has, in the same mode
+        common_r = {
+            k: v
+            for k, v in (sp.get("renditions") or {}).items()
+            if all((other[n].get("renditions") or {}).get(k) == v for other in specs[1:])
+        }
+        if common_r:
+            sp["renditions"] = common_r
+        else:
+            sp.pop("renditions", None)
+    return out
 
 
 def _pack_info(sources: Sequence[Source]) -> dict[str, Any]:
@@ -286,6 +297,7 @@ def write_episodes(
             shard_eps = []
         metas: dict[str, Any] = {}
         hashes: dict[str, str] = {}
+        rhashes: dict[str, str] = {}
         for out_name in spec:
             m = dict(footer["streams"][inverse[si][out_name]])
             hasher = StreamHasher()
@@ -300,6 +312,23 @@ def write_episodes(
                 new_off, new_len = shard.append(data)
                 chunks.append([new_off, new_len, start, count])
             m["chunks"] = chunks
+            keep_r = spec[out_name].get("renditions") or {}
+            copied = {}
+            for key, r in (m.get("renditions") or {}).items():
+                if key not in keep_r:
+                    continue
+                rh = StreamHasher()
+                rchunks = []
+                for off, ln, start, count in r["chunks"]:
+                    data = ds._pread(src_shard, off, ln)
+                    rh.update(data)
+                    new_off, new_len = shard.append(data)
+                    rchunks.append([new_off, new_len, start, count])
+                copied[key] = {**r, "chunks": rchunks}
+                rhashes[f"{out_name}@{key}"] = rh.hexdigest()
+            m.pop("renditions", None)
+            if copied:
+                m["renditions"] = copied
             metas[out_name] = m
             hashes[out_name] = hasher.hexdigest()
         for out_name in stat_streams:
@@ -326,6 +355,8 @@ def write_episodes(
         }
         entry["hash"] = episode_hash(hashes)
         entry["stream_hashes"] = hashes
+        if rhashes:
+            entry["rendition_hashes"] = rhashes
         episodes.append(entry)
         if shard.size >= shard_bytes:
             close_shard()

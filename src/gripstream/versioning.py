@@ -110,6 +110,20 @@ def stream_hashes(ds: Any, ep: int) -> dict[str, str]:
     return out
 
 
+def rendition_hashes(ds: Any, ep: int) -> dict[str, str]:
+    """Hash every stored rendition of one episode: `{"<stream>@<size>": hex}`."""
+    footer = ds._episode_footer(ep)
+    shard = int(ds.manifest["episodes"][ep]["shard"])
+    out = {}
+    for name, m in footer["streams"].items():
+        for key, r in (m.get("renditions") or {}).items():
+            h = StreamHasher()
+            for off, ln, _, _ in r["chunks"]:
+                h.update(ds._pread(shard, int(off), int(ln)))
+            out[f"{name}@{key}"] = h.hexdigest()
+    return out
+
+
 def hash_dataset(
     root: str | Path, *, progress: Callable[[int], None] | None = None
 ) -> dict[str, Any]:
@@ -122,6 +136,9 @@ def hash_dataset(
         sh = stream_hashes(ds, ep)
         info["stream_hashes"] = sh
         info["hash"] = episode_hash(sh)
+        rh = rendition_hashes(ds, ep)
+        if rh:
+            info["rendition_hashes"] = rh
         if progress:
             progress(ep + 1)
     manifest["hash_algo"] = HASH_ALGO
@@ -161,6 +178,13 @@ def verify_hashes(
                     problems.append(f"episode {ep} {name}: content hash mismatch")
             if got and episode_hash(want) != info.get("hash"):
                 problems.append(f"episode {ep}: episode hash does not match its streams")
+            want_r = info.get("rendition_hashes") or {}
+            if want_r:
+                got_r = rendition_hashes(ds, ep) if got else {}
+                for name, h in want_r.items():
+                    if got and got_r.get(name) != h:
+                        what = "missing from shard" if name not in got_r else "hash mismatch"
+                        problems.append(f"episode {ep} rendition {name}: {what}")
         if progress:
             progress(ep + 1)
     fp = ds.manifest.get("fingerprint")

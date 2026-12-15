@@ -98,3 +98,23 @@ episodes each):
   (float32 rounding) where depth is exact, and within half a step for RoboCook. The loader
   builds about 28 samples per second per worker with a 1024-point farthest-point-sampled
   cloud at 480x640 and 43 to 60 at 128x128 and 256x256.
+
+## Training-resolution renditions (M20)
+
+`benchmarks/m20_renditions.py` packs the first 10 episodes of `lerobot/aloha_static_coffee`
+(4 cameras at 480x640, 50 Hz, 11,000 frames) with the `random_access` profile, adds a
+224x224 rendition with `gripstream rendition add`, and times the PyTorch loader (4 workers,
+batch 8, uint8 images, 16-step action chunks; results in
+`benchmarks/results/m20_renditions.json`; 4 cores, no GPU):
+
+| Loader input | Global shuffle | Chunk shuffle |
+|---|---|---|
+| 224x224 from the stored rendition | 389 samples/s | 509 samples/s |
+| 224x224 by decoding 480x640 and resizing | 72 samples/s | 149 samples/s |
+| 480x640, no resize | 108 samples/s | 305 samples/s |
+
+- The rendition is 5.4x faster than resizing on the fly under a global shuffle (3.4x under
+  the chunk shuffle), for 20.7% more bytes (71.2 MB to 86.0 MB).
+- Rendition frames are at least 35.8 dB PSNR against full frames resized the same way: the
+  difference is the H.264 encode of the small copy.
+- Adding the rendition to the packed dataset took 56 s (the pack itself 83 s).
