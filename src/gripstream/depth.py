@@ -148,7 +148,8 @@ def _exact_at(v64: npt.NDArray[np.float64], step: float, dtype: Any, v: Any) -> 
 
 def _valid_values(arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
     a = np.asarray(arr)
-    return a[np.isfinite(a) & (a > 0)]
+    out: npt.NDArray[Any] = a[np.isfinite(a) & (a > 0)]
+    return out
 
 
 def find_exact_step(arr: npt.NDArray[Any], unit: float = 1.0) -> float | None:
@@ -220,7 +221,8 @@ def value_table(
 def from_table(q: npt.NDArray[np.uint16], table: npt.NDArray[Any]) -> npt.NDArray[Any]:
     """Positions written by `value_table` back to values (0 reads as NaN, or 0 for integers)."""
     first = np.array([np.nan if table.dtype.kind == "f" else 0], dtype=table.dtype)
-    return np.concatenate([first, table])[np.asarray(q)]
+    out: npt.NDArray[Any] = np.concatenate([first, table])[np.asarray(q)]
+    return out
 
 
 def quantize(
@@ -504,7 +506,7 @@ def depth_to_cloud(
         elif spec.sampling == "random":
             idx = np.sort(rng.choice(n, size=k, replace=False))
         else:
-            cand = np.arange(n)
+            cand: npt.NDArray[Any] = np.arange(n)
             if n > spec.presample:
                 cand = np.sort(rng.choice(n, size=spec.presample, replace=False))
             start = int(rng.integers(cand.size))
