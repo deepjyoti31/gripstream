@@ -54,6 +54,7 @@ nav:
       - Dataset tools and versioning: guide/dataset-tools.md
       - Hugging Face Hub: guide/hub.md
       - Live recording: guide/recording.md
+      - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
@@ -72,6 +73,7 @@ nav:
           - Episode edits: reference/api/edits.md
           - Hugging Face Hub: reference/api/hub.md
           - Live recording: reference/api/record.md
+          - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
           - Auto-labelling: reference/api/labels.md

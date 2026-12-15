@@ -400,6 +400,15 @@ open episode. From Python, `Recorder` takes samples from any teleop loop and `re
 runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
 [docs/guide/recording.md](docs/guide/recording.md).
 
+## ARM64 and NVIDIA Jetson
+
+gripstream installs and passes its tests on aarch64, so it runs on the robot's own Jetson
+board. On JetPack 5 (Python 3.8) it runs on a uv-managed Python 3.10 and leaves the system
+Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and extras, the
+default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
+hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
+reference. See [docs/guide/jetson.md](docs/guide/jetson.md).
+
 ## Packing large datasets
 
 `pack` keeps memory to about one decoded episode plus 0.5 GB (frames are decoded straight
