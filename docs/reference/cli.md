@@ -36,6 +36,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
+| [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 
 ## version
 
@@ -468,12 +469,12 @@ reviewer logs in and keeps their own reviews (reviews.json); annotations.json ge
 consensus.
 
 ```
-gripstream review [OPTIONS] PATHS...
+gripstream review [OPTIONS] [PATHS]...
 ```
 
 | Argument | Description |
 | --- | --- |
-| `PATHS` | Packed dataset folders, or folders that contain them (searched 2 levels deep). |
+| `PATHS` | Packed dataset folders, or folders that contain them (searched 2 levels deep). With --catalog and no paths: the catalog's local datasets. |
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -486,6 +487,7 @@ gripstream review [OPTIONS] PATHS...
 | `--blind`, `--no-blind` |  | Team mode: hide other reviewers' ratings of an episode until you rate it. |
 | `--min-votes` | `1` | Team mode: ratings an episode needs before the majority counts. |
 | `--secure-cookie`, `--no-secure-cookie` |  | Team mode: mark the login cookie Secure (when served over HTTPS). |
+| `--catalog` |  | Catalog file (gripstream catalog): adds the catalog page at /catalog. |
 
 ## review-users
 
@@ -784,3 +786,121 @@ gripstream rendition list [OPTIONS] PATH
 | Argument | Description |
 | --- | --- |
 | `PATH` | Packed dataset folder. |
+
+## catalog
+
+Index many packed datasets into one SQLite catalog and search across them.
+
+```
+gripstream catalog [OPTIONS] COMMAND [ARGS]...
+```
+
+### catalog add
+
+Index datasets into the catalog (only the ones that changed are read again).
+
+```
+gripstream catalog add [OPTIONS] PATHS...
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATHS` | Dataset folders (or folders holding them, two levels deep), s3://, gs://, az:// or https:// URLs, or hf://datasets/<repo> Hub datasets. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--robot` |  | Robot name to record for these datasets. |
+| `--storage-options` |  | JSON object passed to fsspec for URLs (endpoint, credentials). |
+| `--force`, `--no-force` |  | Re-index even if nothing changed. |
+
+### catalog update
+
+Re-index the catalogued datasets whose manifest or sidecars changed.
+
+```
+gripstream catalog update [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--force`, `--no-force` |  | Re-index every dataset. |
+
+### catalog remove
+
+Drop a dataset from the catalog (its files are not touched).
+
+```
+gripstream catalog remove [OPTIONS] LOCATION
+```
+
+| Argument | Description |
+| --- | --- |
+| `LOCATION` | Dataset folder or URL as catalogued. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+
+### catalog list
+
+The catalogued datasets.
+
+```
+gripstream catalog list [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--json` |  | Print JSON. |
+
+### catalog search
+
+Search every catalogued dataset; optionally save the result as a mixture or subset.
+
+```
+gripstream catalog search [OPTIONS] [TEXT]
+```
+
+| Argument | Description |
+| --- | --- |
+| `TEXT` | Words to find (task, caption, steps, notes). |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--task` |  | Regular expression on the task. |
+| `--robot` |  | Robot name. |
+| `--camera` |  | Datasets with this camera (or substring). |
+| `--dataset` |  | Dataset name, or part of its location. |
+| `--source-format` |  | lerobot, hdf5, zarr, ros, rlds, ... |
+| `--min-length` |  | At least this many frames. |
+| `--max-length` |  | At most this many frames. |
+| `--select` |  | Review selection: good, bad, unreviewed, not-bad, tag:<name> (join with +). |
+| `--quality` |  | pass or warn: worst quality status to keep. |
+| `--min-score` |  | Learned P(good) at least this. |
+| `--drop-duplicates`, `--no-drop-duplicates` |  | Keep one episode per duplicate group. |
+| `--visual`, `--no-visual` |  | Rank by what the cameras show (embeddings) instead of matching words. |
+| `--top-k` | `50` | Visual search: episodes to return. |
+| `--device` |  | Visual search: torch device for the model. |
+| `--json` |  | Print the hits as JSON. |
+| `--mixture` |  | Write a mixture file of the result (load with gripstream.catalog.load_mixture). |
+| `--weighting` | `frames` | Mixture weights: frames, episodes or equal. |
+| `--subset` |  | Copy the result into a new dataset here. |
+| `--overwrite`, `--no-overwrite` |  | Replace a non-empty --subset folder. |
+| `--common-streams` |  | With --subset: keep only the streams every hit dataset has (else they must match). |
+
+### catalog lineage
+
+How the catalogued datasets were made from each other.
+
+```
+gripstream catalog lineage [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--dot`, `--no-dot` |  | Print Graphviz DOT instead of a list. |

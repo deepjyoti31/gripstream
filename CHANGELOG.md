@@ -7,6 +7,15 @@ its own version (see `docs/FORMAT.md`).
 
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
+### Added
+- Dataset catalog (M38): `gripstream catalog add|update|remove|list|search|lineage` indexes
+  many packed datasets (local, object storage, Hub) into one SQLite file with episodes,
+  robots, tasks, cameras, stats, quality, ratings, scores, labels, embeddings and lineage.
+  Re-indexing reads only datasets whose manifest or sidecars changed. Search by words (same
+  matching as the dashboard), the `subset` filters, robot, camera and visual search; save a
+  result as a mixture file (`load_mixture`) or a subset. `gripstream review --catalog` adds
+  a catalog page with search, mixture download, subset build and the lineage graph.
+
 ## 0.3.0
 
 Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`) plus M30 (ARM64 and Jetson) and M37 (episode
