@@ -709,7 +709,12 @@ Topics become streams as `gripstream pack` does for a ROS bag (same names, same 
 file). Episodes start and stop on keys, on the node's ~/start, ~/stop and ~/discard
 services (std_srvs/Trigger), or by --auto-start with --idle-stop or --max-duration. Each
 closed episode is packed in the background and checkpointed; after a crash, run the same
-command again and closed episodes are packed first. Needs rclpy from a ROS 2 install.
+command again and closed episodes are packed first. Needs rclpy from a ROS 2 install
+(here, or in the Python that --ros-python names).
+
+On a robot, --service runs it unattended; --systemd-unit prints the unit that starts it
+at boot. Commands also arrive as text on the node's ~/command topic, and with
+--status-port the node publishes its status as JSON on ~/status.
 
 ```
 gripstream record [OPTIONS] OUT
@@ -742,6 +747,22 @@ gripstream record [OPTIONS] OUT
 | `--episodes-per-shard` | `1` | Episodes per shard; each closed shard is a checkpoint. |
 | `--salvage`, `--no-salvage` |  | After a crash, also pack what the interrupted episode had recorded. |
 | `--status-every` | `5.0` | Seconds between status lines while recording (0: none). |
+| `--service` |  | Run unattended (robot boot): no keys, SIGTERM or SIGINT finish cleanly, uploads, buttons and the status page below. |
+| `--ros-python` |  | Run the ROS 2 node in this Python (JetPack 5: python3, whose rclpy is for Python 3.8) and pass messages over a pipe. |
+| `--upload` |  | Copy packed episodes here in the background, resuming after network drops (folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat). |
+| `--hold-takes` |  | Keep stopped episodes as unsaved takes; save (or a long button press) keeps one. |
+| `--take-budget` |  | Disk for unsaved takes before the oldest go, e.g. 20GB (with --hold-takes). |
+| `--min-free` | `2GB` | Refuse new episodes below this much free disk; stop below half (none: off). |
+| `--status-port` |  | Serve a status page, GET /status and POST /command on this port. |
+| `--status-host` | `127.0.0.1` | Address for the status page (0.0.0.0: the whole network). |
+| `--status-token` |  | Token that commands from other machines must send. |
+| `--status-file` |  | Write the status as JSON to this file once a second. |
+| `--gpio-button` |  | Start/stop button on a GPIO value file (/sys/class/gpio/gpioN/value, pressed reads 0). Hold 2 s: save the newest take, or discard while recording. |
+| `--usb-button` |  | Start/stop button, pedal or keyboard: a /dev/input/event* device. |
+| `--button-key` |  | Key code for --usb-button (default: any key; 57 space, 28 enter). |
+| `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
+| `--unit-user` |  | User for --systemd-unit. |
+| `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
 
 ## rendition
 

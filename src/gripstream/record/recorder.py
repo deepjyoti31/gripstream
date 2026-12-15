@@ -49,6 +49,7 @@ import numpy.typing as npt
 from gripstream.schema import Episode, Stream, StreamKind
 
 SPILL_DIR = ".recording"
+TAKES_DIR = "takes"  # unsaved takes, under SPILL_DIR
 FLUSH_SECONDS = 0.5  # spill files of the open episode reach the OS at least this often
 _EP_RE = re.compile(r"^episode-(\d{6,})$")
 
@@ -59,7 +60,7 @@ class EpisodeInfo:
 
     index: int
     task: str | None
-    status: str  # recording, closed, packed, discarded, rejected, failed
+    status: str  # recording, closed, held, saved, evicted, packed, discarded, rejected, failed
     samples: dict[str, int] = field(default_factory=dict)
     duration_s: float = 0.0
     position: int | None = None  # position in the dataset once packed
@@ -345,6 +346,17 @@ def _write_json(path: Path, data: Any, sync: bool = False) -> None:
     tmp.replace(path)
 
 
+def _folder_bytes(folder: Path) -> int:
+    total = 0
+    for p in folder.rglob("*"):
+        try:
+            if p.is_file():
+                total += p.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def _merged(base: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
     """`base` updated with `extra`; dict values are merged one level deep."""
     out = dict(base)
@@ -424,6 +436,10 @@ class Recorder:
         space) and packing stores those chunks as they are. If the encoder fails mid-episode,
         the rest of that camera is spilled raw and encoded on the CPU when it packs.
     camera_fps: nominal camera rate for live encoding (sets the GOP length in frames).
+    hold_takes: keep stopped episodes as unsaved takes in `.recording/takes/` instead of
+        packing them; `save_take()` packs one, and the oldest unsaved takes are deleted once
+        the takes pass `take_budget_bytes` (a ring buffer: record all day, keep what the
+        operator saves).
     """
 
     def __init__(
@@ -444,6 +460,8 @@ class Recorder:
         clock: Callable[[], int] = time.monotonic_ns,
         encoder: str | None = None,
         camera_fps: float = 30.0,
+        hold_takes: bool = False,
+        take_budget_bytes: int | None = None,
     ) -> None:
         from gripstream.format.writer import DatasetWriter, PackOptions
 
@@ -474,6 +492,9 @@ class Recorder:
         if encoder is not None:
             self.writer.opts.encoder = encoder
         self.camera_fps = float(camera_fps)
+        self.hold_takes = bool(hold_takes)
+        self.take_budget_bytes = take_budget_bytes
+        self.takes_dir = self.spill / TAKES_DIR
         self.live_encoder = self._live_encoder()
         self.encoder_errors: list[str] = []
         self._quality = self._make_quality(quality, quality_video)
@@ -531,6 +552,11 @@ class Recorder:
             (p for p in self.spill.iterdir() if p.is_dir() and _EP_RE.match(p.name)),
             key=lambda p: int(_EP_RE.match(p.name).group(1)),  # type: ignore[union-attr]
         )
+        if (self.spill / TAKES_DIR).is_dir():
+            for f in (self.spill / TAKES_DIR).iterdir():
+                m = _EP_RE.match(f.name)
+                if m:
+                    self._next = max(self._next, int(m.group(1)) + 1)
         for f in folders:
             idx = int(_EP_RE.match(f.name).group(1))  # type: ignore[union-attr]
             self._next = max(self._next, idx + 1)
@@ -725,8 +751,90 @@ class Recorder:
                 return info
             ep.write_meta("closed", sync=True)
             self._emit(info)
+            if self.hold_takes:
+                self.takes_dir.mkdir(parents=True, exist_ok=True)
+                ep.folder.replace(self.takes_dir / ep.folder.name)
+                held = replace(info, status="held")
+                self._emit(held)
+                self._evict_takes()
+                return held
             self._enqueue(ep.folder)
             return info
+
+    # -- unsaved takes (hold_takes) ------------------------------------------------------------
+
+    def takes(self) -> list[dict[str, Any]]:
+        """Unsaved takes, oldest first: index, task, duration, bytes on disk."""
+        out: list[dict[str, Any]] = []
+        if not self.takes_dir.is_dir():
+            return out
+        for f in sorted(self.takes_dir.iterdir(), key=lambda p: p.name):
+            m = _EP_RE.match(f.name)
+            if not m or not f.is_dir():
+                continue
+            try:
+                meta = json.loads((f / "meta.json").read_text())
+            except (OSError, ValueError):
+                meta = {}
+            out.append(
+                {
+                    "index": int(m.group(1)),
+                    "task": meta.get("task"),
+                    "started": meta.get("started"),
+                    "bytes": _folder_bytes(f),
+                    "samples": {n: s.get("count") for n, s in meta.get("streams", {}).items()},
+                }
+            )
+        return out
+
+    def save_take(self, index: int | None = None) -> EpisodeInfo | None:
+        """Pack an unsaved take (default: the newest). Returns its info, None if there is none."""
+        with self._lock:
+            takes = self.takes()
+            if not takes:
+                return None
+            pick = (
+                takes[-1]
+                if index is None
+                else next((t for t in takes if t["index"] == index), None)
+            )
+            if pick is None:
+                return None
+            src = self.takes_dir / f"episode-{pick['index']:06d}"
+            dest = self.spill / src.name
+            src.replace(dest)
+            info = EpisodeInfo(int(pick["index"]), pick["task"], "saved", dict(pick["samples"]))
+            self._emit(info)
+            self._enqueue(dest)
+            return info
+
+    def drop_take(self, index: int | None = None) -> bool:
+        """Delete an unsaved take (default: the newest)."""
+        with self._lock:
+            takes = self.takes()
+            if not takes:
+                return False
+            pick = (
+                takes[-1]
+                if index is None
+                else next((t for t in takes if t["index"] == index), None)
+            )
+            if pick is None:
+                return False
+            shutil.rmtree(self.takes_dir / f"episode-{pick['index']:06d}", ignore_errors=True)
+            self._emit(EpisodeInfo(int(pick["index"]), pick["task"], "discarded"))
+            return True
+
+    def _evict_takes(self) -> None:
+        if self.take_budget_bytes is None:
+            return
+        takes = self.takes()
+        total = sum(t["bytes"] for t in takes)
+        while takes and total > self.take_budget_bytes and len(takes) > 1:
+            old = takes.pop(0)  # the newest take always stays, whatever its size
+            shutil.rmtree(self.takes_dir / f"episode-{old['index']:06d}", ignore_errors=True)
+            total -= old["bytes"]
+            self._emit(EpisodeInfo(int(old["index"]), old["task"], "evicted"))
 
     def discard_episode(self) -> EpisodeInfo | None:
         """Drop the current episode without packing it."""
@@ -762,6 +870,7 @@ class Recorder:
             "duration_s": cur.duration_s if cur else 0.0,
             "pending": self._pending,
             "packed": self.writer.num_episodes,
+            "takes": len(self.takes()) if self.hold_takes else 0,
         }
 
     # -- packing ------------------------------------------------------------------------------

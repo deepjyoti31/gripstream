@@ -29,6 +29,17 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   file (S3 multipart parts, GCS resumable sessions, Azure staged blocks). Pulls are
   resumable and hash checked; `gripstream info` reads bucket URLs.
   Check: `benchmarks/m35_object_store.py` against a local MinIO server.
+- Recording service on the robot (M32): `gripstream record --service` runs unattended
+  (SIGTERM/SIGINT pack the open episode and exit cleanly) and `--systemd-unit` prints a unit
+  that starts it at boot. Commands from the `~/command` topic, the status page (`--status-port`,
+  `POST /command`, optional token), a GPIO or USB button (`--gpio-button`, `--usb-button`),
+  or Python (`gripstream.record.run_command`); status as JSON on `~/status`, `GET /status` and
+  `--status-file`. `--hold-takes` keeps stopped episodes as unsaved takes until `save`, with
+  `--take-budget` dropping the oldest; `--min-free` guards the disk. `--upload` (folder, fsspec
+  URL, object storage or `hf://`) copies packed episodes in the background, verifies SHA-256,
+  writes the manifest last and resumes after drops. `--ros-python python3` runs the ROS node
+  in JetPack 5's Python 3.8 and passes messages over a pipe.
+  `benchmarks/record_service_soak.py` is the 8 hour soak with kills and link cuts.
 
 ## 0.3.0
 

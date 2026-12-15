@@ -126,6 +126,13 @@ across CPUs:
 - The libraries that write the bytes must be the same versions (PyAV with its FFmpeg,
   zstandard, numpy); `uv sync` from the lock file gives the same versions on both machines.
 
+## Recording on the robot
+
+`gripstream record` needs `rclpy`, which JetPack 5's ROS 2 builds for the system Python 3.8.
+Add `--ros-python python3` and the ROS node runs in that Python while gripstream records in its
+own; `--service` with `--systemd-unit` sets it up to start at boot. See
+[Running on the robot](recording.md#running-on-the-robot-record-service).
+
 ## Checking a board
 
 `benchmarks/jetson_check.py` checks a board against a reference made on x86:

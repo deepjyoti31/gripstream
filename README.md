@@ -417,8 +417,11 @@ same topics. Episodes start and stop on a key, a ROS service (`~/start`, `~/stop
 `~/discard`) or data arriving and stopping (`--auto-start --idle-stop 3`); each one is encoded
 and quality-checked in the background while the next records, and a crash loses at most the
 open episode. From Python, `Recorder` takes samples from any teleop loop and `record_lerobot`
-runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
-[docs/guide/recording.md](docs/guide/recording.md).
+runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). On a robot,
+`record --service` runs from systemd at boot: start and stop from a ROS topic or service, a
+GPIO or USB button or a small status page, unsaved takes in a size-capped ring, and a
+background uploader to a lab server, object storage or the Hub that resumes after network
+drops. See [docs/guide/recording.md](docs/guide/recording.md).
 
 ## ARM64 and NVIDIA Jetson
 
