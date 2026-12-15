@@ -79,7 +79,8 @@ testpaths = ["tests"]
 "src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults
 "src/gripstream/labels/cli.py" = ["B008"]
 "src/gripstream/hub/cli.py" = ["B008"]
+"src/gripstream/record/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "std_srvs.*"]
 ignore_missing_imports = true

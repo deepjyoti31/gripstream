@@ -357,6 +357,22 @@ request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the rem
 cache, pinned to the commit that was current when the dataset opened. See
 [docs/guide/hub.md](docs/guide/hub.md).
 
+## Live recording
+
+```bash
+source /opt/ros/jazzy/setup.bash                 # rclpy from any ROS 2 distro
+gripstream record data/kitchen_gsx --task "load the dishwasher"   # space starts and stops
+```
+
+`gripstream record` subscribes to ROS 2 topics and writes episodes straight into a packed
+dataset: streams, depth and intrinsics come out as `gripstream pack` would read a bag of the
+same topics. Episodes start and stop on a key, a ROS service (`~/start`, `~/stop`,
+`~/discard`) or data arriving and stopping (`--auto-start --idle-stop 3`); each one is encoded
+and quality-checked in the background while the next records, and a crash loses at most the
+open episode. From Python, `Recorder` takes samples from any teleop loop and `record_lerobot`
+runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). See
+[docs/guide/recording.md](docs/guide/recording.md).
+
 ## Packing large datasets
 
 `pack` keeps memory to about one decoded episode plus 0.5 GB (frames are decoded straight
