@@ -17,7 +17,6 @@ Layout written (the same as LeRobot 0.4 and later):
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -26,6 +25,9 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.export.common import anchor_stream as _anchor
+from gripstream.export.common import episode_grid, resample_hold
+from gripstream.export.common import iter_episodes as _iter_episodes
 from gripstream.schema import Episode, Stream, StreamKind
 from gripstream.stats import StatsAccumulator
 
@@ -41,42 +43,6 @@ def _pa() -> Any:
     except ImportError as e:  # pragma: no cover
         raise ImportError("LeRobot export needs pyarrow: pip install 'gripstream[lerobot]'") from e
     return pa
-
-
-def _iter_episodes(source: Any) -> Iterator[Episode]:
-    """Episodes from a Reader, a GsxDataset or any iterable of Episode."""
-    if hasattr(source, "episode") and hasattr(source, "num_episodes"):  # GsxDataset
-        for i in range(int(source.num_episodes)):
-            yield source.episode(i)
-    else:
-        yield from source
-
-
-def _anchor(ep: Episode) -> Stream:
-    cams = [s for s in ep.streams.values() if s.kind is StreamKind.CAMERA and s.num_samples]
-    if cams:
-        return cams[0]
-    if "action" in ep.streams and ep.streams["action"].num_samples:
-        return ep.streams["action"]
-    return max(ep.streams.values(), key=lambda s: s.num_samples)
-
-
-def resample_hold(
-    ts: npt.NDArray[np.float64], data: npt.NDArray[Any], grid: npt.NDArray[np.float64]
-) -> npt.NDArray[Any]:
-    """Zero-order hold: for each grid time, the last sample at or before it (or the first)."""
-    if ts.shape[0] == grid.shape[0] and np.allclose(ts, grid, atol=1e-6):
-        return data
-    idx = np.searchsorted(ts, grid + 1e-6, side="right") - 1
-    return data[np.clip(idx, 0, ts.shape[0] - 1)]
-
-
-def episode_grid(ep: Episode, fps: float) -> npt.NDArray[np.float64]:
-    """Frame times (seconds from episode start) on the anchor stream's span at `fps`."""
-    a = _anchor(ep)
-    t0, t1 = float(a.timestamps[0]), float(a.timestamps[-1])
-    n = int(round((t1 - t0) * fps)) + 1
-    return t0 + np.arange(n, dtype=np.float64) / fps
 
 
 def _feature_dtype(arr: npt.NDArray[Any]) -> str:
@@ -343,6 +309,7 @@ def export_lerobot(
         ep_rows.append(row)
         total += n
         eps_in_file += 1
+        del ep, held, cols  # free this episode before the next one is decoded
         if eps_in_file >= episodes_per_file:
             flush()
     flush(final=True)

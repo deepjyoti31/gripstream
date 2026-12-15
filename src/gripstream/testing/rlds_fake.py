@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import io
 import json
-import struct
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from gripstream.export.tfrecord import encode_example, write_tfrecord
 from gripstream.testing.synthetic import make_episode
 
 _TFDS = "tensorflow_datasets.core.features."
@@ -18,65 +18,6 @@ _TEXT = _TFDS + "text_feature.Text"
 _DATASET = _TFDS + "dataset_feature.Dataset"
 _IMAGE = _TFDS + "image_feature.Image"
 _TENSOR = _TFDS + "tensor_feature.Tensor"
-
-# -- minimal protobuf and TFRecord encoding ---------------------------------------------------
-
-
-def _varint(n: int) -> bytes:
-    n &= (1 << 64) - 1
-    out = bytearray()
-    while True:
-        b = n & 0x7F
-        n >>= 7
-        if n:
-            out.append(b | 0x80)
-        else:
-            out.append(b)
-            return bytes(out)
-
-
-def _ld(num: int, payload: bytes) -> bytes:
-    return _varint(num << 3 | 2) + _varint(len(payload)) + payload
-
-
-def _feature(value: Any) -> bytes:
-    if isinstance(value, list):  # bytes list
-        return _ld(1, b"".join(_ld(1, v) for v in value))
-    arr = np.asarray(value)
-    if arr.dtype.kind == "f":
-        return _ld(2, _ld(1, arr.astype("<f4").tobytes()))
-    packed = b"".join(_varint(int(x)) for x in arr.ravel())
-    return _ld(3, _ld(1, packed))
-
-
-def encode_example(features: dict[str, Any]) -> bytes:
-    """Serialize {key: list of bytes | numeric array} as a `tf.train.Example`."""
-    entries = b"".join(
-        _ld(1, _ld(1, k.encode()) + _ld(2, _feature(v))) for k, v in features.items()
-    )
-    return _ld(1, entries)
-
-
-def _crc32c(data: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for b in data:
-        crc ^= b
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0x82F63B78 & -(crc & 1))
-    return crc ^ 0xFFFFFFFF
-
-
-def _masked(data: bytes) -> int:
-    c = _crc32c(data)
-    return (((c >> 15) | (c << 17)) + 0xA282EAD8) & 0xFFFFFFFF
-
-
-def write_tfrecord(path: Path, records: list[bytes]) -> None:
-    with open(path, "wb") as f:
-        for r in records:
-            head = struct.pack("<Q", len(r))
-            f.write(head + struct.pack("<I", _masked(head)) + r + struct.pack("<I", _masked(r)))
-
 
 # -- dataset -----------------------------------------------------------------------------------
 

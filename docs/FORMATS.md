@@ -131,6 +131,58 @@ streams are sampled by zero-order hold. Streams already on that grid are copied 
 frame sizes are padded by one edge pixel (yuv420p needs even sizes). `--codec av1` matches
 LeRobot's own default and is smaller; `h264` is faster to encode.
 
+## Export to HDF5, Zarr and RLDS
+
+```bash
+gripstream export data/aloha_gsx --to hdf5 --out data/aloha.hdf5              # robomimic
+gripstream export data/aloha_gsx --to hdf5 --hdf5-layout aloha --out data/aloha_h5
+gripstream export data/pusht_gsx --to zarr --out data/pusht.zarr               # Diffusion Policy
+gripstream export data/run_gsx --to rlds --out data/run_rlds/1.0.0 --name my_robot
+```
+
+```python
+from gripstream.export import export, export_hdf5, export_rlds, export_zarr
+
+export_hdf5(gsx_dataset, "out.hdf5", layout="robomimic", compression="gzip")
+export(reader, "out.zarr", "zarr", fps=10)
+```
+
+All three work from a packed dataset or straight from any source, and keep depth and point
+clouds. Like the LeRobot export they store one row per step, so each episode goes on its
+anchor stream's step grid (`--out-fps` sets the rate; the default is the source rate) and other
+streams are sampled by zero-order hold.
+
+| Target | Layout | Cameras | Depth | Point clouds |
+|---|---|---|---|---|
+| `hdf5` robomimic | one file: `data/demo_<i>/{actions, rewards, dones, obs/<key>, next_obs/<key>}`, `num_samples` and `env_args` attributes | `obs/<cam>_image` (T, H, W, 3) uint8 | `obs/<cam>_depth` (T, H, W, 1) | `obs/<name>` (T, N, C) |
+| `hdf5` ALOHA | `episode_<i>.hdf5`: `action`, `observations/{qpos, qvel, effort}`, `sim`, `compress` | `observations/images/<cam>` | `observations/depth/<cam>` | `observations/points/<name>` |
+| `zarr` | `data/<key>` (episodes concatenated) and `meta/episode_ends`, Zarr format 2, Blosc zstd | `data/<cam>` | `data/<cam>_depth` | `data/<name>` |
+| `rlds` | TFDS folder: `features.json`, `dataset_info.json`, `<name>-train.tfrecord-*`; `steps` with `is_first`, `is_last`, `is_terminal`, `language_instruction`, `action`, `observation/<key>` | `Image`, JPEG (default) or PNG | uint16 as 16-bit PNG `Image`, else zlib `Tensor` | zlib `Tensor` |
+
+Details:
+
+- **robomimic**: `next_obs/` is written as HDF5 virtual datasets over `obs/` shifted by one
+  step, so robomimic's default config (`hdf5_load_next_obs`) works at no extra size. `rewards`
+  and `dones` come from `next.reward` and `next.done`, else zeros and a 1 on the last step.
+  Images are chunked one frame per chunk; with `--compression gzip` (default) frames are
+  compressed on all cores and written as raw chunks, `lzf` and `none` are the alternatives.
+- **ALOHA**: `observation.state`, `observation.qvel` and `observation.effort` become `qpos`,
+  `qvel` and `effort`, as the ACT code reads them.
+- **Zarr**: keys follow the Diffusion Policy datasets (`action`, `state`, the camera name). The
+  store is Zarr format 2 even under zarr-python 3, so Diffusion Policy's `ReplayBuffer`, which
+  pins zarr 2, opens it.
+- **RLDS**: written without TensorFlow; `tfds.builder_from_directory(out)` loads it. `reward`,
+  `discount` and `is_terminal` come from `next.reward`, `discount` and `next.done` when the
+  source has them. float64 and other dtypes a TFRecord cannot hold exactly are stored as raw
+  bytes. Shards roll over at 256 MiB. CRC32C uses `google-crc32c` (in the `rlds` extra).
+
+Every export also embeds a *stream map* (the root attribute `gripstream` in HDF5 and Zarr,
+`gripstream.json` in an RLDS folder) with each stream's original name, kind, dtype and shape,
+the step rate, per-episode tasks, column names, depth units and camera intrinsics. The HDF5,
+Zarr and RLDS readers use it, so an export reads back with the same streams, bit for bit for
+everything except JPEG cameras. Other tools ignore it, and without it the readers fall back to
+their usual names (`observation.images.<cam>_image` for a robomimic export, for example).
+
 ## Real-data checks
 
 `benchmarks/formats_real_data.py` downloads public data and checks every reader and the
@@ -145,5 +197,8 @@ exporter; results in `benchmarks/results/formats_real_data.json`. Last run (4 co
 
 - The ROS1 TUM bag and its MCAP conversion (`rosbags-convert`) read identically.
 - The Zarr Push-T buffer has the same 206 episodes and 25,650 frames as `lerobot/pusht`.
+- HDF5, Zarr and RLDS exports of ALOHA coffee, the TUM RGB-D bag and two Open X-Embodiment
+  datasets load in robomimic, TensorFlow Datasets and zarr-python 2 with the same values
+  (`benchmarks/m23_exports.py`; numbers in [Benchmarks](benchmarks.md)).
 - LeRobot export: 30 packed Push-T episodes exported to LeRobot v3.0 load with LeRobot 0.7.1's
   `LeRobotDataset`; actions are bit-exact and a sampled frame is 45.6 dB against the gsx copy.

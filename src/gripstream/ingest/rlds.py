@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from gripstream.ingest.base import Reader
+from gripstream.ingest.base import ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
 # RLDS step fields that do not become streams: they only mark episode boundaries
@@ -287,13 +287,16 @@ class RLDSReader(Reader):
     """Read an RLDS (TFDS) dataset folder, one `Episode` per TFRecord record.
 
     RLDS stores no timestamps, so `fps` sets the step rate (look it up in the dataset card;
-    Open X-Embodiment datasets range from 3 to 30 Hz). `split` picks the TFDS split.
+    Open X-Embodiment datasets range from 3 to 30 Hz; default 10). `split` picks the TFDS
+    split. Folders written by `gripstream export` hold a `gripstream.json` stream map that
+    restores the original names, kinds, dtypes and rate.
     """
 
     path: Path
     split: str = "train"
-    fps: float = 10.0
+    fps: float | None = None
     _dir: Path = field(init=False, repr=False)
+    _export: ExportMap | None = field(default=None, init=False, repr=False)
     _info: dict[str, Any] = field(init=False, repr=False)
     _step_leaves: list[tuple[str, _Leaf]] = field(init=False, repr=False)
     _records: list[_RecordRef] = field(init=False, repr=False)
@@ -307,6 +310,11 @@ class RLDSReader(Reader):
             raise FileNotFoundError(f"{self.path}: no features.json and dataset_info.json")
         self._dir = found
         self._info = json.loads((found / "dataset_info.json").read_text())
+        map_file = found / "gripstream.json"
+        if map_file.exists():
+            self._export = ExportMap.parse(map_file.read_text())
+        if self.fps is None:
+            self.fps = (self._export.fps if self._export is not None else 0.0) or 10.0
         features = json.loads((found / "features.json").read_text())
         leaves = _leaves(features)
         self._step_leaves = [
@@ -340,9 +348,11 @@ class RLDSReader(Reader):
     def read_episode(self, index: int) -> Episode:
         ex = self.read_raw(index)
         n = self._num_steps(ex)
-        t = np.arange(n, dtype=np.float64) / self.fps
+        t = np.arange(n, dtype=np.float64) / float(self.fps or 10.0)
         streams: dict[str, Stream] = {}
         task: str | None = None
+        m = self._export
+        mapped = m.by_key() if m is not None else {}
         for step_path, leaf in self._step_leaves:
             raw = ex.get(leaf.path)
             if raw is None:
@@ -352,13 +362,21 @@ class RLDSReader(Reader):
                 if task is None:
                     task = next((s for s in texts if s), None)
                 continue
-            name = _stream_name(step_path, leaf)
-            if name is None:
-                continue
-            kind = _stream_kind(name, leaf)
-            if leaf.kind == "image" and kind is StreamKind.DEPTH:
+            if m is not None:
+                if leaf.path not in mapped:
+                    continue
+                name = mapped[leaf.path]
+                kind = m.kind(name)
+            else:
+                found_name = _stream_name(step_path, leaf)
+                if found_name is None:
+                    continue
+                name, kind = found_name, _stream_kind(found_name, leaf)
+            if m is not None:
+                data: npt.NDArray[Any] = m.restore(name, self._decode_leaf(raw, leaf, kind, n))
+            elif leaf.kind == "image" and kind is StreamKind.DEPTH:
                 assert isinstance(raw, list)
-                data: npt.NDArray[Any] = _decode_depth_images(raw, leaf.dtype)
+                data = _decode_depth_images(raw, leaf.dtype)
             elif leaf.kind == "image":
                 assert isinstance(raw, list)
                 data = _decode_images(raw)
@@ -382,6 +400,8 @@ class RLDSReader(Reader):
                 raise ValueError(f"episode {index}, {name}: {data.shape[0]} steps, expected {n}")
             streams[name] = Stream(name, kind, data, t.copy())
         metadata: dict[str, object] = {"source_file": str(self._records[index].file)}
+        if m is not None:
+            metadata.update(m.metadata())
         for key, raw in ex.items():
             if key.startswith("episode_metadata/"):
                 short = key.removeprefix("episode_metadata/")
@@ -390,6 +410,18 @@ class RLDSReader(Reader):
                 elif raw.size == 1:
                     metadata[short] = raw.item()
         return Episode(index=index, streams=streams, task=task, metadata=metadata)
+
+    @staticmethod
+    def _decode_leaf(
+        raw: list[bytes] | npt.NDArray[Any], leaf: _Leaf, kind: StreamKind, n: int
+    ) -> npt.NDArray[Any]:
+        """One feature's per-step values as an array, without renaming or dtype changes."""
+        if leaf.kind == "image":
+            assert isinstance(raw, list)
+            if kind is StreamKind.CAMERA:
+                return _decode_images(raw)
+            return _decode_depth_images(raw, leaf.dtype)
+        return _tensor(raw, leaf, n)
 
     def _num_steps(self, ex: dict[str, list[bytes] | npt.NDArray[Any]]) -> int:
         for marker in ("steps/is_first", "steps/is_last", "steps/reward"):

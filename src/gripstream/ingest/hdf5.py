@@ -14,7 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.depth import as_depth
-from gripstream.ingest.base import Reader
+from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
 
@@ -141,7 +141,9 @@ class HDF5Reader(Reader):
     """Read an HDF5 dataset.
 
     `path` is a single `.hdf5`/`.h5` file or a folder of them. `layout` is `"auto"`, `"aloha"`,
-    `"robomimic"` or `"mapping"` (requires `mapping`).
+    `"robomimic"` or `"mapping"` (requires `mapping`). With `layout="auto"`, files written by
+    `gripstream export` are read through their embedded stream map, which restores the
+    original stream names, kinds, dtypes and rate.
     """
 
     path: Path
@@ -149,6 +151,7 @@ class HDF5Reader(Reader):
     mapping: HDF5Mapping | None = None
     fps: float | None = None
     _refs: list[_EpisodeRef] = field(default_factory=list, init=False, repr=False)
+    _export: ExportMap | None = field(default=None, init=False, repr=False)
 
     format_name = "hdf5"
 
@@ -160,7 +163,9 @@ class HDF5Reader(Reader):
         if not files:
             raise FileNotFoundError(f"no .hdf5/.h5 files under {self.path}")
         if self.layout == "auto":
-            self.layout = self._detect(files[0])
+            self._export = _export_map(files[0])
+            stored = self._export.extra.get("layout") if self._export is not None else None
+            self.layout = stored if stored in ("aloha", "robomimic") else self._detect(files[0])
         if self.layout == "mapping" and self.mapping is None:
             raise ValueError("layout='mapping' needs a mapping")
         self._refs = self._index(files)
@@ -222,7 +227,9 @@ class HDF5Reader(Reader):
         h5py = _h5py()
         with h5py.File(ref.file, "r") as f:
             g = f[ref.group]
-            if self.layout == "aloha":
+            if self._export is not None:
+                ep = self._read_exported(f, g, index, self._export)
+            elif self.layout == "aloha":
                 ep = self._read_aloha(f, g, index)
             elif self.layout == "robomimic":
                 ep = self._read_robomimic(f, g, index)
@@ -230,6 +237,24 @@ class HDF5Reader(Reader):
                 ep = self._read_mapping(g, index)
         ep.metadata.update({"source_file": str(ref.file), "source_group": ref.group})
         return ep
+
+    def _read_exported(self, f: Any, g: Any, index: int, m: ExportMap) -> Episode:
+        fps = self.fps or m.fps or (ROBOMIMIC_FPS if self.layout == "robomimic" else 50.0)
+        streams: dict[str, Stream] = {}
+        for name, spec in m.streams.items():
+            key = str(spec["key"])
+            if key not in g:
+                raise KeyError(f"episode {index}: missing dataset {key!r} for stream {name!r}")
+            raw = g[key][()]
+            kind = m.kind(name)
+            if kind is StreamKind.CAMERA and raw.ndim == 2:
+                raw = _decode_jpeg_rows(raw)
+            data = m.restore(name, raw)
+            streams[name] = Stream(name, kind, data, _uniform_timestamps(data.shape[0], fps))
+        task = _as_str(g.attrs.get("task"))
+        if task is None:
+            task = m.task(index)
+        return Episode(index=index, streams=streams, task=task, metadata=m.metadata())
 
     def _read_aloha(self, f: Any, g: Any, index: int) -> Episode:
         fps = self.fps or ALOHA_MAPPING_FPS
@@ -322,6 +347,13 @@ class HDF5Reader(Reader):
         if m.task_attr is not None and m.task_attr in g.attrs:
             task = _as_str(g.attrs[m.task_attr])
         return Episode(index=index, streams=streams, task=task)
+
+
+def _export_map(file: Path) -> ExportMap | None:
+    """The stream map `gripstream export` stores in the root attributes, if any."""
+    h5py = _h5py()
+    with h5py.File(file, "r") as f:
+        return ExportMap.parse(f.attrs.get(EXPORT_MAP_KEY))
 
 
 def _as_str(v: object) -> str | None:

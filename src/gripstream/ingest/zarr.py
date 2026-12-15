@@ -20,7 +20,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.depth import as_depth
-from gripstream.ingest.base import Reader
+from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
 # keys that diffusion-policy datasets use for actions and robot state
@@ -110,15 +110,17 @@ class ZarrReader(Reader):
     `streams` optionally maps output stream names to `{"key": <data key>, "kind": <kind>}`;
     by default every array under `data/` becomes a stream, with kinds guessed from names and
     shapes. Replay buffers carry no timestamps, so `fps` sets the sample rate (default 10,
-    the rate of the diffusion-policy Push-T data).
+    the rate of the diffusion-policy Push-T data). Stores written by `gripstream export` carry
+    a stream map that restores the original names, kinds, dtypes, rate and tasks.
     """
 
     path: Path
-    fps: float = 10.0
+    fps: float | None = None
     streams: dict[str, dict[str, str]] | None = None
     task: str | None = None
     _ends: npt.NDArray[np.int64] = field(init=False, repr=False)
     _plan: dict[str, tuple[str, StreamKind]] = field(init=False, repr=False)
+    _export: ExportMap | None = field(default=None, init=False, repr=False)
 
     format_name = "zarr"
 
@@ -129,6 +131,8 @@ class ZarrReader(Reader):
             if "meta" not in root or "episode_ends" not in root["meta"]:
                 raise ValueError(f"{self.path}: no meta/episode_ends; not a replay buffer")
             self._ends = np.asarray(root["meta"]["episode_ends"][:], dtype=np.int64)
+            if self.streams is None:
+                self._export = ExportMap.parse(root.attrs.get(EXPORT_MAP_KEY))
             data = root["data"]
             shapes = {k: tuple(int(d) for d in data[k].shape) for k in _array_keys(data)}
         finally:
@@ -142,11 +146,19 @@ class ZarrReader(Reader):
             missing = [k for k, _ in self._plan.values() if k not in shapes]
             if missing:
                 raise KeyError(f"{self.path}: data has no arrays {missing}")
+        elif self._export is not None:
+            m = self._export
+            self._plan = {n: (str(spec["key"]), m.kind(n)) for n, spec in m.streams.items()}
+            missing = [k for k, _ in self._plan.values() if k not in shapes]
+            if missing:
+                raise KeyError(f"{self.path}: data has no arrays {missing}")
         else:
             self._plan = {}
             for key in sorted(shapes):
                 kind = _default_kind(key, shapes[key])
                 self._plan[_default_name(key, kind)] = (key, kind)
+        if self.fps is None:
+            self.fps = (self._export.fps if self._export is not None else 0.0) or 10.0
         total = int(self._ends[-1]) if self._ends.size else 0
         for name, (key, _) in self._plan.items():
             if shapes[key][0] < total:
@@ -173,15 +185,18 @@ class ZarrReader(Reader):
             raise IndexError(index)
         start = int(self._ends[index - 1]) if index > 0 else 0
         end = int(self._ends[index])
-        t = np.arange(end - start, dtype=np.float64) / self.fps
+        t = np.arange(end - start, dtype=np.float64) / float(self.fps or 10.0)
+        m = self._export
         root, store = _open_store(self.path)
         try:
             data = root["data"]
             streams: dict[str, Stream] = {}
             for name, (key, kind) in self._plan.items():
                 raw = np.asarray(data[key][start:end])
-                if kind is StreamKind.CAMERA:
-                    arr: npt.NDArray[Any] = to_uint8_frames(raw)
+                if m is not None:
+                    arr: npt.NDArray[Any] = m.restore(name, raw)
+                elif kind is StreamKind.CAMERA:
+                    arr = to_uint8_frames(raw)
                 elif kind is StreamKind.DEPTH:
                     arr = as_depth(raw)
                 elif raw.dtype.kind == "f":
@@ -192,12 +207,12 @@ class ZarrReader(Reader):
         finally:
             if store is not None:
                 store.close()
-        return Episode(
-            index=index,
-            streams=streams,
-            task=self.task,
-            metadata={"source_rows": [start, end]},
-        )
+        meta: dict[str, object] = {"source_rows": [start, end]}
+        task = self.task
+        if m is not None:
+            meta.update(m.metadata())
+            task = task or m.task(index)
+        return Episode(index=index, streams=streams, task=task, metadata=meta)
 
 
 def _array_keys(group: Any) -> list[str]:

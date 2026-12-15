@@ -42,6 +42,7 @@ gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle chunk
 gripstream check data/pusht_gsx                   # quality flags -> data/pusht_gsx/quality.json
 gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
+gripstream export data/pusht_gsx --to zarr --out data/pusht.zarr   # or hdf5, rlds
 gripstream split data/pusht_gsx --out data/pusht_splits      # train/val datasets, no re-encode
 ```
 
@@ -57,6 +58,10 @@ Sources (format detected from the path, or pass `--format`):
 | Video | folder of videos, optional `.npz` sidecars | `video` |
 
 Details, topic and key mappings, and real-data checks: [docs/FORMATS.md](docs/FORMATS.md).
+
+`gripstream export --to` writes any of these back out: `lerobot` (LeRobot v3.0), `hdf5`
+(robomimic or ALOHA layout), `zarr` (Diffusion Policy replay buffer) or `rlds` (TFDS folder,
+no TensorFlow needed), depth and point clouds included.
 
 ```python
 from gripstream.loader import GsxTorchDataset, make_dataloader

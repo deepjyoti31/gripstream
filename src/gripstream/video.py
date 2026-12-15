@@ -197,9 +197,21 @@ def decode_time_range(
 
 
 def psnr(a: npt.NDArray[np.uint8], b: npt.NDArray[np.uint8]) -> float:
-    """Peak signal-to-noise ratio in dB between two uint8 arrays."""
-    mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
-    return float("inf") if mse == 0 else 10 * np.log10(255.0**2 / mse)
+    """Peak signal-to-noise ratio in dB between two uint8 arrays (summed in blocks, so whole
+    episodes of frames need little extra memory)."""
+    fa = np.asarray(a).reshape(-1)
+    fb = np.asarray(b).reshape(-1)
+    if fa.shape != fb.shape:
+        raise ValueError(f"shapes differ: {np.shape(a)} and {np.shape(b)}")
+    if fa.size == 0:
+        return float("inf")
+    total = 0
+    block = 1 << 24
+    for i in range(0, fa.size, block):
+        d = fa[i : i + block].astype(np.int32) - fb[i : i + block].astype(np.int32)
+        total += int(np.square(d, dtype=np.int64).sum())
+    mse = total / fa.size
+    return float("inf") if mse == 0 else float(10 * np.log10(255.0**2 / mse))
 
 
 def write_video_file(

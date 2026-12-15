@@ -319,15 +319,19 @@ gripstream export [OPTIONS] SOURCE
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--out`, `-o` |  | Output folder. |
-| `--to` | `lerobot` | Target format (lerobot: LeRobot v3.0). |
+| `--out`, `-o` |  | Output folder (or .hdf5 file for robomimic). |
+| `--to` | `lerobot` | Target format: lerobot (LeRobot v3.0), hdf5 (robomimic or ALOHA), zarr (Diffusion Policy replay buffer) or rlds (TFDS folder). |
 | `--format`, `-f` | `auto` | auto, lerobot, hdf5, zarr, ros, rlds or video. |
 | `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Source sample rate override (as for pack). |
 | `--out-fps` |  | Frame rate of the export (default: source). |
-| `--codec` | `h264` | Video codec for cameras: h264 or av1. |
-| `--robot-type` |  | robot_type written to info.json. |
+| `--codec` | `h264` | LeRobot: video codec for cameras, h264 or av1. |
+| `--robot-type` |  | LeRobot: robot_type written to info.json. |
+| `--hdf5-layout` | `robomimic` | HDF5: robomimic (one file) or aloha. |
+| `--compression` | `gzip` | HDF5: gzip, lzf or none. |
+| `--image-format` | `jpeg` | RLDS: camera images as jpeg or png. |
+| `--name` |  | RLDS: dataset name (default: from --out). |
 | `--max-episodes` |  | Only export the first N episodes. |
 
 ## info

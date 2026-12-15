@@ -1,0 +1,1473 @@
+{
+  "episodes_per_source": 2,
+  "sources": {
+    "aloha_static_coffee": {
+      "source": "/home/user/data/aloha",
+      "episodes": 2,
+      "gsx_bytes": 12340018,
+      "streams": {
+        "observation.images.cam_high": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            480,
+            640,
+            3
+          ]
+        },
+        "observation.images.cam_left_wrist": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            480,
+            640,
+            3
+          ]
+        },
+        "observation.images.cam_low": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            480,
+            640,
+            3
+          ]
+        },
+        "observation.images.cam_right_wrist": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            480,
+            640,
+            3
+          ]
+        },
+        "observation.state": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            14
+          ]
+        },
+        "observation.effort": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            14
+          ]
+        },
+        "action": {
+          "kind": "action",
+          "dtype": "float32",
+          "shape": [
+            14
+          ]
+        },
+        "next.done": {
+          "kind": "other",
+          "dtype": "bool",
+          "shape": []
+        }
+      },
+      "targets": {
+        "robomimic": {
+          "seconds": 37.4,
+          "bytes": 2162608933,
+          "fps": 50.0,
+          "steps": 2200,
+          "keys": {
+            "observation.images.cam_high": "obs/cam_high_image",
+            "observation.images.cam_left_wrist": "obs/cam_left_wrist_image",
+            "observation.images.cam_low": "obs/cam_low_image",
+            "observation.images.cam_right_wrist": "obs/cam_right_wrist_image",
+            "observation.state": "obs/state",
+            "observation.effort": "obs/effort",
+            "action": "actions",
+            "next.done": "dones"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "robomimic": {
+            "samples": 2200,
+            "modalities": {
+              "low_dim": [
+                "effort",
+                "state"
+              ],
+              "rgb": [
+                "cam_high_image",
+                "cam_left_wrist_image",
+                "cam_low_image",
+                "cam_right_wrist_image"
+              ],
+              "depth": []
+            },
+            "batch": {
+              "cam_high_image": [
+                8,
+                1,
+                480,
+                640,
+                3
+              ],
+              "cam_left_wrist_image": [
+                8,
+                1,
+                480,
+                640,
+                3
+              ],
+              "cam_low_image": [
+                8,
+                1,
+                480,
+                640,
+                3
+              ],
+              "cam_right_wrist_image": [
+                8,
+                1,
+                480,
+                640,
+                3
+              ],
+              "effort": [
+                8,
+                1,
+                14
+              ],
+              "state": [
+                8,
+                1,
+                14
+              ],
+              "actions": [
+                8,
+                1,
+                14
+              ]
+            },
+            "seconds": 71.0,
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "aloha": {
+          "seconds": 36.0,
+          "bytes": 2162597061,
+          "fps": 50.0,
+          "steps": 2200,
+          "keys": {
+            "observation.images.cam_high": "observations/images/cam_high",
+            "observation.images.cam_left_wrist": "observations/images/cam_left_wrist",
+            "observation.images.cam_low": "observations/images/cam_low",
+            "observation.images.cam_right_wrist": "observations/images/cam_right_wrist",
+            "observation.state": "observations/qpos",
+            "observation.effort": "observations/effort",
+            "action": "action",
+            "next.done": "next_done"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          }
+        },
+        "zarr": {
+          "seconds": 48.0,
+          "bytes": 2169058316,
+          "fps": 50.0,
+          "steps": 2200,
+          "keys": {
+            "observation.images.cam_high": "cam_high",
+            "observation.images.cam_left_wrist": "cam_left_wrist",
+            "observation.images.cam_low": "cam_low",
+            "observation.images.cam_right_wrist": "cam_right_wrist",
+            "observation.state": "state",
+            "observation.effort": "effort",
+            "action": "action",
+            "next.done": "next_done"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "zarr2": {
+            "zarr": "2.18.3",
+            "n_episodes": 2,
+            "arrays": {
+              "action": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  37449,
+                  14
+                ]
+              },
+              "cam_high": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640,
+                  3
+                ]
+              },
+              "cam_left_wrist": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640,
+                  3
+                ]
+              },
+              "cam_low": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640,
+                  3
+                ]
+              },
+              "cam_right_wrist": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640,
+                  3
+                ]
+              },
+              "effort": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  37449,
+                  14
+                ]
+              },
+              "next_done": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536
+                ]
+              },
+              "state": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  37449,
+                  14
+                ]
+              }
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "rlds": {
+          "seconds": 19.0,
+          "bytes": 465461935,
+          "fps": 50.0,
+          "steps": 2200,
+          "keys": {
+            "observation.images.cam_high": "steps/observation/cam_high",
+            "observation.images.cam_left_wrist": "steps/observation/cam_left_wrist",
+            "observation.images.cam_low": "steps/observation/cam_low",
+            "observation.images.cam_right_wrist": "steps/observation/cam_right_wrist",
+            "observation.state": "steps/observation/state",
+            "observation.effort": "steps/observation/effort",
+            "action": "steps/action",
+            "next.done": "steps/is_terminal"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {
+              "observation.images.cam_high": 47.87,
+              "observation.images.cam_left_wrist": 48.74,
+              "observation.images.cam_low": 48.39,
+              "observation.images.cam_right_wrist": 49.03
+            },
+            "exact": true
+          },
+          "tfds": {
+            "name": "aloha_static_coffee",
+            "num_examples": 2,
+            "seconds": 7.3,
+            "camera_psnr_vs_source": {
+              "observation.images.cam_high": 43.39,
+              "observation.images.cam_left_wrist": 44.22,
+              "observation.images.cam_low": 43.38,
+              "observation.images.cam_right_wrist": 44.58
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        }
+      }
+    },
+    "tum_fr1_xyz": {
+      "source": "/home/user/data/ros/fr1_xyz.bag",
+      "episodes": 1,
+      "gsx_bytes": 37909442,
+      "streams": {
+        "observation.depth.camera": {
+          "kind": "depth",
+          "dtype": "float32",
+          "shape": [
+            480,
+            640
+          ]
+        },
+        "observation.images.camera_rgb": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            480,
+            640,
+            3
+          ]
+        },
+        "observation.imu": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            10
+          ]
+        }
+      },
+      "targets": {
+        "robomimic": {
+          "seconds": 11.0,
+          "bytes": 430673368,
+          "fps": 31.145684,
+          "steps": 829,
+          "keys": {
+            "observation.depth.camera": "obs/camera_depth",
+            "observation.images.camera_rgb": "obs/camera_rgb_image",
+            "observation.imu": "obs/imu"
+          },
+          "readback": {
+            "episodes": 1,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "robomimic": {
+            "samples": 829,
+            "modalities": {
+              "low_dim": [
+                "imu"
+              ],
+              "rgb": [
+                "camera_rgb_image"
+              ],
+              "depth": [
+                "camera_depth"
+              ]
+            },
+            "batch": {
+              "camera_depth": [
+                8,
+                1,
+                480,
+                640,
+                1
+              ],
+              "camera_rgb_image": [
+                8,
+                1,
+                480,
+                640,
+                3
+              ],
+              "imu": [
+                8,
+                1,
+                10
+              ],
+              "actions": [
+                8,
+                1,
+                1
+              ]
+            },
+            "seconds": 13.8,
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "aloha": {
+          "skipped": "no action stream (ALOHA files need one)"
+        },
+        "zarr": {
+          "seconds": 14.9,
+          "bytes": 523623847,
+          "fps": 31.145684,
+          "steps": 829,
+          "keys": {
+            "observation.depth.camera": "camera_depth",
+            "observation.images.camera_rgb": "camera_rgb",
+            "observation.imu": "imu"
+          },
+          "readback": {
+            "episodes": 1,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "zarr2": {
+            "zarr": "2.18.3",
+            "n_episodes": 1,
+            "arrays": {
+              "camera_depth": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640
+                ]
+              },
+              "camera_rgb": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1,
+                  480,
+                  640,
+                  3
+                ]
+              },
+              "imu": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  52428,
+                  10
+                ]
+              }
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "rlds": {
+          "seconds": 12.5,
+          "bytes": 136088501,
+          "fps": 31.145684,
+          "steps": 829,
+          "keys": {
+            "observation.depth.camera": "steps/observation/camera_depth",
+            "observation.images.camera_rgb": "steps/observation/camera_rgb",
+            "observation.imu": "steps/observation/imu"
+          },
+          "readback": {
+            "episodes": 1,
+            "mismatches": [],
+            "camera_psnr": {
+              "observation.images.camera_rgb": 43.66
+            },
+            "exact": true
+          },
+          "tfds": {
+            "name": "tum_fr1_xyz",
+            "num_examples": 1,
+            "seconds": 4.0,
+            "camera_psnr_vs_source": {
+              "observation.images.camera_rgb": 40.46
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        }
+      }
+    },
+    "maniskill": {
+      "source": "/home/user/data/oxe/maniskill_dataset_converted_externally_to_rlds",
+      "episodes": 2,
+      "gsx_bytes": 1948478,
+      "streams": {
+        "next.done": {
+          "kind": "other",
+          "dtype": "uint8",
+          "shape": [
+            1
+          ]
+        },
+        "observation.images.image": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            256,
+            256,
+            3
+          ]
+        },
+        "observation.main_camera_cam2world_gl": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            4,
+            4
+          ]
+        },
+        "observation.target_object_or_part_final_pose": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            7
+          ]
+        },
+        "observation.base_pose": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            7
+          ]
+        },
+        "observation.tcp_pose": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            7
+          ]
+        },
+        "observation.depth.depth": {
+          "kind": "depth",
+          "dtype": "uint16",
+          "shape": [
+            256,
+            256
+          ]
+        },
+        "observation.main_camera_extrinsic_cv": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            4,
+            4
+          ]
+        },
+        "observation.wrist_camera_extrinsic_cv": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            4,
+            4
+          ]
+        },
+        "observation.wrist_camera_intrinsic_cv": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            3,
+            3
+          ]
+        },
+        "observation.target_object_or_part_final_pose_valid": {
+          "kind": "state",
+          "dtype": "uint8",
+          "shape": [
+            7
+          ]
+        },
+        "observation.images.wrist_image": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            256,
+            256,
+            3
+          ]
+        },
+        "observation.target_object_or_part_initial_pose_valid": {
+          "kind": "state",
+          "dtype": "uint8",
+          "shape": [
+            7
+          ]
+        },
+        "observation.depth.wrist_depth": {
+          "kind": "depth",
+          "dtype": "uint16",
+          "shape": [
+            256,
+            256
+          ]
+        },
+        "observation.main_camera_intrinsic_cv": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            3,
+            3
+          ]
+        },
+        "observation.target_object_or_part_initial_pose": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            7
+          ]
+        },
+        "observation.state": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            18
+          ]
+        },
+        "observation.wrist_camera_cam2world_gl": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            4,
+            4
+          ]
+        },
+        "next.reward": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            1
+          ]
+        },
+        "discount": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            1
+          ]
+        },
+        "action": {
+          "kind": "action",
+          "dtype": "float32",
+          "shape": [
+            7
+          ]
+        },
+        "language_embedding": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            512
+          ]
+        }
+      },
+      "targets": {
+        "robomimic": {
+          "seconds": 1.1,
+          "bytes": 10784110,
+          "fps": 10.0,
+          "steps": 292,
+          "keys": {
+            "next.done": "dones",
+            "observation.images.image": "obs/image",
+            "observation.main_camera_cam2world_gl": "obs/main_camera_cam2world_gl",
+            "observation.target_object_or_part_final_pose": "obs/target_object_or_part_final_pose",
+            "observation.base_pose": "obs/base_pose",
+            "observation.tcp_pose": "obs/tcp_pose",
+            "observation.depth.depth": "obs/depth",
+            "observation.main_camera_extrinsic_cv": "obs/main_camera_extrinsic_cv",
+            "observation.wrist_camera_extrinsic_cv": "obs/wrist_camera_extrinsic_cv",
+            "observation.wrist_camera_intrinsic_cv": "obs/wrist_camera_intrinsic_cv",
+            "observation.target_object_or_part_final_pose_valid": "obs/target_object_or_part_final_pose_valid",
+            "observation.images.wrist_image": "obs/wrist_image",
+            "observation.target_object_or_part_initial_pose_valid": "obs/target_object_or_part_initial_pose_valid",
+            "observation.depth.wrist_depth": "obs/wrist_depth",
+            "observation.main_camera_intrinsic_cv": "obs/main_camera_intrinsic_cv",
+            "observation.target_object_or_part_initial_pose": "obs/target_object_or_part_initial_pose",
+            "observation.state": "obs/state",
+            "observation.wrist_camera_cam2world_gl": "obs/wrist_camera_cam2world_gl",
+            "next.reward": "rewards",
+            "discount": "discount",
+            "action": "actions",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "robomimic": {
+            "samples": 292,
+            "modalities": {
+              "low_dim": [
+                "base_pose",
+                "main_camera_cam2world_gl",
+                "main_camera_extrinsic_cv",
+                "main_camera_intrinsic_cv",
+                "state",
+                "target_object_or_part_final_pose",
+                "target_object_or_part_final_pose_valid",
+                "target_object_or_part_initial_pose",
+                "target_object_or_part_initial_pose_valid",
+                "tcp_pose",
+                "wrist_camera_cam2world_gl",
+                "wrist_camera_extrinsic_cv",
+                "wrist_camera_intrinsic_cv"
+              ],
+              "rgb": [
+                "image",
+                "wrist_image"
+              ],
+              "depth": [
+                "depth",
+                "wrist_depth"
+              ]
+            },
+            "batch": {
+              "base_pose": [
+                8,
+                1,
+                7
+              ],
+              "depth": [
+                8,
+                1,
+                256,
+                256,
+                1
+              ],
+              "image": [
+                8,
+                1,
+                256,
+                256,
+                3
+              ],
+              "main_camera_cam2world_gl": [
+                8,
+                1,
+                4,
+                4
+              ],
+              "main_camera_extrinsic_cv": [
+                8,
+                1,
+                4,
+                4
+              ],
+              "main_camera_intrinsic_cv": [
+                8,
+                1,
+                3,
+                3
+              ],
+              "state": [
+                8,
+                1,
+                18
+              ],
+              "target_object_or_part_final_pose": [
+                8,
+                1,
+                7
+              ],
+              "target_object_or_part_final_pose_valid": [
+                8,
+                1,
+                7
+              ],
+              "target_object_or_part_initial_pose": [
+                8,
+                1,
+                7
+              ],
+              "target_object_or_part_initial_pose_valid": [
+                8,
+                1,
+                7
+              ],
+              "tcp_pose": [
+                8,
+                1,
+                7
+              ],
+              "wrist_camera_cam2world_gl": [
+                8,
+                1,
+                4,
+                4
+              ],
+              "wrist_camera_extrinsic_cv": [
+                8,
+                1,
+                4,
+                4
+              ],
+              "wrist_camera_intrinsic_cv": [
+                8,
+                1,
+                3,
+                3
+              ],
+              "wrist_depth": [
+                8,
+                1,
+                256,
+                256,
+                1
+              ],
+              "wrist_image": [
+                8,
+                1,
+                256,
+                256,
+                3
+              ],
+              "actions": [
+                8,
+                1,
+                7
+              ]
+            },
+            "seconds": 1.8,
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "aloha": {
+          "seconds": 0.4,
+          "bytes": 10757743,
+          "fps": 10.0,
+          "steps": 292,
+          "keys": {
+            "next.done": "next_done",
+            "observation.images.image": "observations/images/image",
+            "observation.main_camera_cam2world_gl": "observations/main_camera_cam2world_gl",
+            "observation.target_object_or_part_final_pose": "observations/target_object_or_part_final_pose",
+            "observation.base_pose": "observations/base_pose",
+            "observation.tcp_pose": "observations/tcp_pose",
+            "observation.depth.depth": "observations/depth/depth",
+            "observation.main_camera_extrinsic_cv": "observations/main_camera_extrinsic_cv",
+            "observation.wrist_camera_extrinsic_cv": "observations/wrist_camera_extrinsic_cv",
+            "observation.wrist_camera_intrinsic_cv": "observations/wrist_camera_intrinsic_cv",
+            "observation.target_object_or_part_final_pose_valid": "observations/target_object_or_part_final_pose_valid",
+            "observation.images.wrist_image": "observations/images/wrist_image",
+            "observation.target_object_or_part_initial_pose_valid": "observations/target_object_or_part_initial_pose_valid",
+            "observation.depth.wrist_depth": "observations/depth/wrist_depth",
+            "observation.main_camera_intrinsic_cv": "observations/main_camera_intrinsic_cv",
+            "observation.target_object_or_part_initial_pose": "observations/target_object_or_part_initial_pose",
+            "observation.state": "observations/qpos",
+            "observation.wrist_camera_cam2world_gl": "observations/wrist_camera_cam2world_gl",
+            "next.reward": "next_reward",
+            "discount": "discount",
+            "action": "action",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          }
+        },
+        "zarr": {
+          "seconds": 0.9,
+          "bytes": 8390346,
+          "fps": 10.0,
+          "steps": 292,
+          "keys": {
+            "next.done": "next_done",
+            "observation.images.image": "image",
+            "observation.main_camera_cam2world_gl": "main_camera_cam2world_gl",
+            "observation.target_object_or_part_final_pose": "target_object_or_part_final_pose",
+            "observation.base_pose": "base_pose",
+            "observation.tcp_pose": "tcp_pose",
+            "observation.depth.depth": "depth",
+            "observation.main_camera_extrinsic_cv": "main_camera_extrinsic_cv",
+            "observation.wrist_camera_extrinsic_cv": "wrist_camera_extrinsic_cv",
+            "observation.wrist_camera_intrinsic_cv": "wrist_camera_intrinsic_cv",
+            "observation.target_object_or_part_final_pose_valid": "target_object_or_part_final_pose_valid",
+            "observation.images.wrist_image": "wrist_image",
+            "observation.target_object_or_part_initial_pose_valid": "target_object_or_part_initial_pose_valid",
+            "observation.depth.wrist_depth": "wrist_depth",
+            "observation.main_camera_intrinsic_cv": "main_camera_intrinsic_cv",
+            "observation.target_object_or_part_initial_pose": "target_object_or_part_initial_pose",
+            "observation.state": "state",
+            "observation.wrist_camera_cam2world_gl": "wrist_camera_cam2world_gl",
+            "next.reward": "next_reward",
+            "discount": "discount",
+            "action": "action",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "zarr2": {
+            "zarr": "2.18.3",
+            "n_episodes": 2,
+            "arrays": {
+              "action": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "base_pose": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "depth": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  16,
+                  256,
+                  256
+                ]
+              },
+              "discount": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "image": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  10,
+                  256,
+                  256,
+                  3
+                ]
+              },
+              "language_embedding": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1024,
+                  512
+                ]
+              },
+              "main_camera_cam2world_gl": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32768,
+                  4,
+                  4
+                ]
+              },
+              "main_camera_extrinsic_cv": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32768,
+                  4,
+                  4
+                ]
+              },
+              "main_camera_intrinsic_cv": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  58254,
+                  3,
+                  3
+                ]
+              },
+              "next_done": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "next_reward": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "state": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  29127,
+                  18
+                ]
+              },
+              "target_object_or_part_final_pose": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "target_object_or_part_final_pose_valid": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "target_object_or_part_initial_pose": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "target_object_or_part_initial_pose_valid": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "tcp_pose": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  7
+                ]
+              },
+              "wrist_camera_cam2world_gl": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32768,
+                  4,
+                  4
+                ]
+              },
+              "wrist_camera_extrinsic_cv": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32768,
+                  4,
+                  4
+                ]
+              },
+              "wrist_camera_intrinsic_cv": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  58254,
+                  3,
+                  3
+                ]
+              },
+              "wrist_depth": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  16,
+                  256,
+                  256
+                ]
+              },
+              "wrist_image": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  10,
+                  256,
+                  256,
+                  3
+                ]
+              }
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "rlds": {
+          "seconds": 0.5,
+          "bytes": 8036873,
+          "fps": 10.0,
+          "steps": 292,
+          "keys": {
+            "next.done": "steps/is_terminal",
+            "observation.images.image": "steps/observation/image",
+            "observation.main_camera_cam2world_gl": "steps/observation/main_camera_cam2world_gl",
+            "observation.target_object_or_part_final_pose": "steps/observation/target_object_or_part_final_pose",
+            "observation.base_pose": "steps/observation/base_pose",
+            "observation.tcp_pose": "steps/observation/tcp_pose",
+            "observation.depth.depth": "steps/observation/depth",
+            "observation.main_camera_extrinsic_cv": "steps/observation/main_camera_extrinsic_cv",
+            "observation.wrist_camera_extrinsic_cv": "steps/observation/wrist_camera_extrinsic_cv",
+            "observation.wrist_camera_intrinsic_cv": "steps/observation/wrist_camera_intrinsic_cv",
+            "observation.target_object_or_part_final_pose_valid": "steps/observation/target_object_or_part_final_pose_valid",
+            "observation.images.wrist_image": "steps/observation/wrist_image",
+            "observation.target_object_or_part_initial_pose_valid": "steps/observation/target_object_or_part_initial_pose_valid",
+            "observation.depth.wrist_depth": "steps/observation/wrist_depth",
+            "observation.main_camera_intrinsic_cv": "steps/observation/main_camera_intrinsic_cv",
+            "observation.target_object_or_part_initial_pose": "steps/observation/target_object_or_part_initial_pose",
+            "observation.state": "steps/observation/state",
+            "observation.wrist_camera_cam2world_gl": "steps/observation/wrist_camera_cam2world_gl",
+            "next.reward": "steps/reward",
+            "discount": "steps/discount",
+            "action": "steps/action",
+            "language_embedding": "steps/language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {
+              "observation.images.image": 49.31,
+              "observation.images.wrist_image": 48.92
+            },
+            "exact": true
+          },
+          "tfds": {
+            "name": "maniskill",
+            "num_examples": 2,
+            "seconds": 1.9,
+            "camera_psnr_vs_source": {
+              "observation.images.image": 45.64,
+              "observation.images.wrist_image": 45.23
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        }
+      }
+    },
+    "nyu_franka_play": {
+      "source": "/home/user/data/oxe/nyu_franka_play_dataset_converted_externally_to_rlds",
+      "episodes": 2,
+      "gsx_bytes": 4557607,
+      "streams": {
+        "next.done": {
+          "kind": "other",
+          "dtype": "uint8",
+          "shape": [
+            1
+          ]
+        },
+        "action": {
+          "kind": "action",
+          "dtype": "float32",
+          "shape": [
+            15
+          ]
+        },
+        "next.reward": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            1
+          ]
+        },
+        "observation.depth.depth_additional_view": {
+          "kind": "depth",
+          "dtype": "int32",
+          "shape": [
+            128,
+            128
+          ]
+        },
+        "observation.state": {
+          "kind": "state",
+          "dtype": "float32",
+          "shape": [
+            13
+          ]
+        },
+        "observation.images.image": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            128,
+            128,
+            3
+          ]
+        },
+        "observation.depth.depth": {
+          "kind": "depth",
+          "dtype": "int32",
+          "shape": [
+            128,
+            128
+          ]
+        },
+        "observation.images.image_additional_view": {
+          "kind": "camera",
+          "dtype": "uint8",
+          "shape": [
+            128,
+            128,
+            3
+          ]
+        },
+        "discount": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            1
+          ]
+        },
+        "language_embedding": {
+          "kind": "other",
+          "dtype": "float32",
+          "shape": [
+            512
+          ]
+        }
+      },
+      "targets": {
+        "robomimic": {
+          "seconds": 0.7,
+          "bytes": 23018874,
+          "fps": 10.0,
+          "steps": 202,
+          "keys": {
+            "next.done": "dones",
+            "action": "actions",
+            "next.reward": "rewards",
+            "observation.depth.depth_additional_view": "obs/depth_additional_view",
+            "observation.state": "obs/state",
+            "observation.images.image": "obs/image",
+            "observation.depth.depth": "obs/depth",
+            "observation.images.image_additional_view": "obs/image_additional_view_image",
+            "discount": "discount",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "robomimic": {
+            "samples": 202,
+            "modalities": {
+              "low_dim": [
+                "depth_additional_view",
+                "state"
+              ],
+              "rgb": [
+                "image",
+                "image_additional_view_image"
+              ],
+              "depth": [
+                "depth"
+              ]
+            },
+            "batch": {
+              "depth": [
+                8,
+                1,
+                128,
+                128,
+                1
+              ],
+              "depth_additional_view": [
+                8,
+                1,
+                128,
+                128,
+                1
+              ],
+              "image": [
+                8,
+                1,
+                128,
+                128,
+                3
+              ],
+              "image_additional_view_image": [
+                8,
+                1,
+                128,
+                128,
+                3
+              ],
+              "state": [
+                8,
+                1,
+                13
+              ],
+              "actions": [
+                8,
+                1,
+                15
+              ]
+            },
+            "seconds": 0.8,
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "aloha": {
+          "seconds": 0.3,
+          "bytes": 23012412,
+          "fps": 10.0,
+          "steps": 202,
+          "keys": {
+            "next.done": "next_done",
+            "action": "action",
+            "next.reward": "next_reward",
+            "observation.depth.depth_additional_view": "observations/depth/depth_additional_view",
+            "observation.state": "observations/qpos",
+            "observation.images.image": "observations/images/image",
+            "observation.depth.depth": "observations/depth/depth",
+            "observation.images.image_additional_view": "observations/images/image_additional_view",
+            "discount": "discount",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          }
+        },
+        "zarr": {
+          "seconds": 0.4,
+          "bytes": 13414855,
+          "fps": 10.0,
+          "steps": 202,
+          "keys": {
+            "next.done": "next_done",
+            "action": "action",
+            "next.reward": "next_reward",
+            "observation.depth.depth_additional_view": "depth_additional_view",
+            "observation.state": "state",
+            "observation.images.image": "image",
+            "observation.depth.depth": "depth",
+            "observation.images.image_additional_view": "image_additional_view",
+            "discount": "discount",
+            "language_embedding": "language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {},
+            "exact": true
+          },
+          "zarr2": {
+            "zarr": "2.18.3",
+            "n_episodes": 2,
+            "arrays": {
+              "action": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  34952,
+                  15
+                ]
+              },
+              "depth": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32,
+                  128,
+                  128
+                ]
+              },
+              "depth_additional_view": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  32,
+                  128,
+                  128
+                ]
+              },
+              "discount": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "image": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  42,
+                  128,
+                  128,
+                  3
+                ]
+              },
+              "image_additional_view": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  42,
+                  128,
+                  128,
+                  3
+                ]
+              },
+              "language_embedding": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  1024,
+                  512
+                ]
+              },
+              "next_done": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "next_reward": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  65536,
+                  1
+                ]
+              },
+              "state": {
+                "compressor": "Blosc(cname='zstd', clevel=5, shuffle=SHUFFLE, blocksize=0)",
+                "chunks": [
+                  40329,
+                  13
+                ]
+              }
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        },
+        "rlds": {
+          "seconds": 0.7,
+          "bytes": 13647667,
+          "fps": 10.0,
+          "steps": 202,
+          "keys": {
+            "next.done": "steps/is_terminal",
+            "action": "steps/action",
+            "next.reward": "steps/reward",
+            "observation.depth.depth_additional_view": "steps/observation/depth_additional_view",
+            "observation.state": "steps/observation/state",
+            "observation.images.image": "steps/observation/image",
+            "observation.depth.depth": "steps/observation/depth",
+            "observation.images.image_additional_view": "steps/observation/image_additional_view",
+            "discount": "steps/discount",
+            "language_embedding": "steps/language_embedding"
+          },
+          "readback": {
+            "episodes": 2,
+            "mismatches": [],
+            "camera_psnr": {
+              "observation.images.image": 41.49,
+              "observation.images.image_additional_view": 40.64
+            },
+            "exact": true
+          },
+          "tfds": {
+            "name": "nyu_franka_play",
+            "num_examples": 2,
+            "seconds": 1.9,
+            "camera_psnr_vs_source": {
+              "observation.images.image": 38.62,
+              "observation.images.image_additional_view": 38.73
+            },
+            "mismatches": [],
+            "same_values": true
+          }
+        }
+      }
+    }
+  }
+}

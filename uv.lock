@@ -1506,6 +1506,7 @@ all = [
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "fsspec" },
+    { name = "google-crc32c" },
     { name = "h5py" },
     { name = "huggingface-hub" },
     { name = "msgpack" },
@@ -1574,6 +1575,7 @@ remote = [
     { name = "fsspec" },
 ]
 rlds = [
+    { name = "google-crc32c" },
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
@@ -1619,6 +1621,8 @@ requires-dist = [
     { name = "av", marker = "extra == 'video'", specifier = ">=12" },
     { name = "fsspec", marker = "extra == 'all'", specifier = ">=2023.6" },
     { name = "fsspec", marker = "extra == 'remote'", specifier = ">=2023.6" },
+    { name = "google-crc32c", marker = "extra == 'all'", specifier = ">=1.5" },
+    { name = "google-crc32c", marker = "extra == 'rlds'", specifier = ">=1.5" },
     { name = "h5py", marker = "extra == 'all'", specifier = ">=3.9" },
     { name = "h5py", marker = "extra == 'hdf5'", specifier = ">=3.9" },
     { name = "huggingface-hub", marker = "extra == 'all'", specifier = ">=0.23" },

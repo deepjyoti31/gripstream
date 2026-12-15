@@ -49,6 +49,12 @@ as before.
   check that re-fetches damaged shards, `gripstream info hf://...` shows one without
   downloading, and loaders stream `hf://datasets/...` URLs through the remote block cache,
   pinned to one commit per run (M22).
+- Export to HDF5, Zarr and RLDS (M23): `gripstream export --to hdf5|zarr|rlds` (and
+  `export_hdf5`, `export_zarr`, `export_rlds`, `export`) from a packed dataset or any source,
+  depth and point clouds included. HDF5 in the robomimic layout (with `next_obs` as virtual
+  datasets) or the ALOHA layout; Zarr as a Diffusion Policy replay buffer (Zarr format 2);
+  RLDS as a TFDS folder written without TensorFlow. Exports embed a stream map that the
+  HDF5, Zarr and RLDS readers use to restore the original streams.
 - Live recording (M24): `gripstream record` writes ROS 2 topics straight into a packed dataset
   (topics, stream names, depth, point clouds and intrinsics as `pack` reads a bag; header
   stamps or node-clock times, `--use-sim-time` for bag replays), with episodes started and
@@ -80,6 +86,9 @@ as before.
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
 - `ChunkShuffleBatchSampler` with several ranks now gives each rank the same batch count
   (it could differ before, which hangs DDP).
+- `ZarrReader` and `RLDSReader` take `fps=None` (the default rate is still 10 Hz unless the
+  data carries a stream map). `GsxDataset.episode()` returns `intrinsics` and `depth_units`
+  in the episode metadata. The `rlds` extra adds `google-crc32c`.
 
 ### Fixed
 - Resized camera frames (renditions and `image_size`) keep full colour resolution: swscale
