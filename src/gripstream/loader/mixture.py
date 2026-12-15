@@ -105,6 +105,8 @@ class MixtureDataset:
     ) -> None:
         if not sources:
             raise ValueError("MixtureDataset needs at least one source")
+        if any(getattr(s, "video_decode", "worker") == "device" for s in sources):
+            raise ValueError("MixtureDataset sources must decode video in workers")
         self.sources = list(sources)
         w = np.asarray(weights if weights is not None else [1.0] * len(sources), dtype=np.float64)
         if w.shape != (len(sources),) or (w < 0).any() or w.sum() <= 0:

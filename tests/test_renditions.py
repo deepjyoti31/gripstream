@@ -88,6 +88,23 @@ def test_resize_frames() -> None:
     assert resize_frames(d, "48x64", "stretch", "depth") is d
 
 
+def _area(n_in: int, n_out: int) -> np.ndarray:
+    """(n_out, n_in) exact area-average weights."""
+    s = n_in / n_out
+    lo, hi = np.arange(n_out)[:, None] * s, (np.arange(n_out)[:, None] + 1) * s
+    j = np.arange(n_in)[None]
+    return np.clip(np.minimum(hi, j + 1) - np.maximum(lo, j), 0, None) / s
+
+
+def test_resize_keeps_full_colour_resolution() -> None:
+    # swscale averages RGB chroma over pixel pairs unless told not to, which blurs colour
+    # edges of even-width frames; the area filter must see every pixel's colour
+    img = np.random.default_rng(0).integers(0, 256, (1, 47, 56, 3), dtype=np.uint8)
+    out = resize_frames(img, "20x24", "stretch")[0].astype(np.float64)
+    ref = np.einsum("oh,hwc,pw->opc", _area(47, 20), img[0].astype(np.float64), _area(56, 24))
+    assert np.abs(out - ref).max() <= 1.5
+
+
 # -- packing and reading ---------------------------------------------------------------------
 
 

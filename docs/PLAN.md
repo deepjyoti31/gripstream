@@ -233,7 +233,11 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     sharding with no repeated samples per epoch) and add NVDEC decode of camera chunks. Needs a
     rented GPU machine, which is Deep's call. Done when: a 2-GPU DDP run sees every sample
     exactly once per epoch, and NVDEC decode matches CPU decode within the PSNR floor at higher
-    throughput.
+    throughput. (code done and checked on CPU: a 2-process `torchrun` run on gloo sees every
+    sample exactly once per epoch with equal step counts and weights in sync, and the GPU
+    decode path with a CPU stand-in for NVDEC matches worker decoding at 52 dB, FFV1
+    identical; Deep chose to run the GPU part later with `benchmarks/gpu_check.py`, which
+    checks both bars on real GPUs)
 
 ## Risks
 

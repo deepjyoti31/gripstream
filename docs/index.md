@@ -32,6 +32,7 @@ uv run gripstream --help
 - [Quick start](guide/quickstart.md): pack a dataset and train from it
 - [Source formats](FORMATS.md): what each reader expects
 - [Loading data](guide/loading.md): PyTorch, NumPy, JAX, mixing and remote datasets
+- [Multi-GPU and GPU decoding](guide/multi-gpu.md): `torchrun` and NVDEC
 - [Auto-labelling](guide/labelling.md) and [training examples](guide/training.md)
 - [CLI reference](reference/cli.md) and [Python API](reference/api/format.md)
 - [Shard format](FORMAT.md) and [roadmap](PLAN.md)

@@ -47,6 +47,7 @@ nav:
       - Loading data: guide/loading.md
       - Depth and point clouds: guide/depth.md
       - Training-resolution renditions: guide/renditions.md
+      - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md

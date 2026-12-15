@@ -40,6 +40,16 @@ class GsxFrameDataset:
     root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
         keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
+    video_decode: "worker" (default) decodes camera frames in the loader workers.
+        "device" leaves them encoded: each camera key holds frame references, int64
+        `[episode, frame]` pairs (shape `(2,)`, or `(len(offsets), 2)` with
+        `delta_timestamps`), and `DeviceLoader` (or `make_dataloader(device=...)`) decodes
+        them in the training process, with NVDEC on NVIDIA GPUs. Images come out the same,
+        to within video decoder rounding (PSNR above 45 dB), `image_size` included (a stored
+        rendition is decoded there, or full frames are resized on the device). Depth streams
+        and point clouds are still read in the workers.
+    device_cache_bytes: decoded-frame cache of the device decoder, in device memory
+        (default 1 GiB); also sizes the GOP pool of `shuffle="chunk"` in device mode.
     point_clouds: `{name: PointCloudSpec}` builds a fixed-size point cloud per sample from a
         depth stream (and optionally a registered camera for colour): `name` holds
         `(num_points, 3 or 6)` float32 and `<name>_valid` marks real (not repeated) points.
@@ -74,6 +84,8 @@ class GsxFrameDataset:
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
         image_layout: str = "chw",
+        video_decode: str = "worker",
+        device_cache_bytes: int = 1024 * 1024 * 1024,
         point_clouds: Mapping[str, PointCloudSpec] | None = None,
         image_size: Any = None,
         resize_mode: str = "stretch",
@@ -100,8 +112,12 @@ class GsxFrameDataset:
             raise ValueError("image_dtype must be 'float' or 'uint8'")
         if image_layout not in ("chw", "hwc"):
             raise ValueError("image_layout must be 'chw' or 'hwc'")
+        if video_decode not in ("worker", "device"):
+            raise ValueError("video_decode must be 'worker' or 'device'")
         self.image_dtype = image_dtype
         self.image_layout = image_layout
+        self.video_decode = video_decode
+        self.device_cache_bytes = int(device_cache_bytes)
         self.normalize = normalize
         self.anchor = anchor or next(
             (s for s in ("action", "observation.state") if s in meta),
@@ -243,10 +259,14 @@ class GsxFrameDataset:
             item.update(self.language.sample(ep, frame, t0))
         for name in self.streams:
             ts = self.ds.timestamps(ep, name)
+            refs = self.video_decode == "device" and self.kinds[name] is StreamKind.CAMERA
             if name in self.delta:
                 idx, pad = nearest_indices(ts, t0 + self.delta[name], self.tolerance)
-                src = self._src.get(name, name)
-                item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
+                if refs:
+                    item[name] = np.stack([np.full_like(idx, ep), idx], axis=-1)
+                else:
+                    src = self._src.get(name, name)
+                    item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
                 item[f"{name}_is_pad"] = pad
             else:
                 if self._is_aligned(ep, name, anchor_ts):
@@ -254,7 +274,9 @@ class GsxFrameDataset:
                 else:
                     (j,), _ = nearest_indices(ts, np.array([t0]), self.tolerance)
                     j = int(j)
-                if name == "action" and self.chunk_len is not None:
+                if refs:
+                    item[name] = np.array([ep, j], dtype=np.int64)
+                elif name == "action" and self.chunk_len is not None:
                     n = ts.shape[0]
                     block = self.ds.read(ep, name, j, j + self.chunk_len)
                     pad = np.arange(j, j + self.chunk_len) >= n
