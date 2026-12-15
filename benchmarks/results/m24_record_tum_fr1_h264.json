@@ -1,0 +1,86 @@
+{
+  "player_history_depth": 2000,
+  "bags": [
+    "fr1_rpy",
+    "fr1_xyz"
+  ],
+  "codec": "h264",
+  "cores": 4,
+  "offline_pack_s": 9.0,
+  "machine_cpu_busy_during_replay": 0.111,
+  "record_exit_code": 0,
+  "after_last_bag_s": 6.1,
+  "play_wall_s": [
+    31.5,
+    31.4
+  ],
+  "recorder_cpu_s_until_last_bag": 19.8,
+  "pack_seconds": [
+    2.9,
+    2.7
+  ],
+  "quality": [
+    "warn",
+    "warn"
+  ],
+  "record_log_tail": [
+    "episode 1 0.7 s: imu=327",
+    "episode 1 5.7 s: imu=2826, camera_rgb=56",
+    "episode 1 10.7 s: imu=5321, camera_rgb=206",
+    "episode 1 15.7 s: imu=7814, camera_rgb=356",
+    "episode 1 20.7 s: imu=10301, camera_rgb=506",
+    "episode 1 25.7 s: imu=12795, camera_rgb=656",
+    "episode 1 30.4 s: imu=15158, camera_rgb=798",
+    "episode 1 stopped: 30.4 s, packing",
+    "queue peak 238 messages, slowest message 17.0 ms",
+    "finishing: packing the last episodes",
+    "episode 1 packed in 2.7 s, quality warn (timestamp_gap, truncated_stream)",
+    "done: /tmp/m24tum/live has 2 episodes, 29228 frames"
+  ],
+  "compare": {
+    "episodes": [
+      2,
+      2
+    ],
+    "same_streams": true,
+    "fingerprint_equal": true,
+    "per_episode": [
+      {
+        "observation.images.camera_rgb": {
+          "samples": [
+            723,
+            723
+          ],
+          "timestamps_equal": true,
+          "min_psnr_db": 99.0
+        },
+        "observation.imu": {
+          "samples": [
+            14070,
+            14070
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        }
+      },
+      {
+        "observation.images.camera_rgb": {
+          "samples": [
+            798,
+            798
+          ],
+          "timestamps_equal": true,
+          "min_psnr_db": 99.0
+        },
+        "observation.imu": {
+          "samples": [
+            15158,
+            15158
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        }
+      }
+    ]
+  }
+}
