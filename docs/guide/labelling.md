@@ -32,3 +32,10 @@ up and put in the transparent tray with an orange border); step order and times 
 reach, grasp and place phases in all 10, though 2 merge reaching into "pick up". The success
 guess is a weak signal: all 10 episodes succeed, the model said yes for 8 (38 of 50 overall).
 Output: [`benchmarks/results/m15_labels_svla_so101_pickplace.json`](https://github.com/deepjyoti31/gripstream/blob/main/benchmarks/results/m15_labels_svla_so101_pickplace.json). The `labels.json` layout is in the [shard format spec](../FORMAT.md).
+
+## From labels to training instructions
+
+The loaders read `labels.json` to give every sample a language instruction (the current
+step, the caption or the task); see
+[Loading data: language instructions](loading.md#language-instructions). Preview it with
+`gripstream instructions <dataset>`.

@@ -10,6 +10,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
 | [`label`](#label) | Caption episodes, name their steps and guess success with a local vision-language model. |
 | [`labels`](#labels) | Show the labels written by `gripstream label`, or list episodes by success guess. |
+| [`instructions`](#instructions) | Preview the language instructions the loaders give each frame (`language=` option). |
 | [`export`](#export) | Export a packed .gsx dataset or any readable source to another format. |
 | [`info`](#info) | Show episodes, streams, rates and sizes of a packed dataset. |
 | [`stats`](#stats) | Print normalisation stats (mean, std, p01, p99 per column). |
@@ -165,6 +166,32 @@ gripstream labels [OPTIONS] PATH
 | Option | Default | Description |
 | --- | --- | --- |
 | `--select` |  | Print matching episode positions, comma separated: success, failure or unknown. |
+
+## instructions
+
+Preview the language instructions the loaders give each frame (`language=` option).
+
+Counts how many episodes have a task, a caption and steps, and how often each instruction
+is drawn over every frame, so gaps show up before training.
+
+```
+gripstream instructions [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder or URL. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--instruction`, `-i` | `['task', 'caption', 'step']` | Instruction template, repeatable, in fallback order: a field (task, caption, step, prev_step, next_step, steps) or text with fields in braces, e.g. '{task}. Now {step}'. |
+| `--weights` |  | Comma separated weight per template: draw among them instead of falling back. |
+| `--labels` |  | labels.json (or its folder) to use instead of the dataset's own. |
+| `--default` | `` | Instruction when no template applies. |
+| `--imperative`, `--no-imperative` |  | Rewrite step labels and captions as commands (picks up -> pick up). |
+| `--episodes` |  | Positions to count, e.g. 0-9,12. |
+| `--episode`, `-e` |  | Also print the instruction timeline of this episode. |
+| `--top` | `15` | How many of the most frequent instructions to print. |
 
 ## export
 

@@ -23,6 +23,13 @@ as before.
   copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
   `bench --image-size`; `LeRobotAdapter(image_size=...)`.
 
+- Language conditioning: `language=` on every loader (and `LanguageConfig`) gives each sample
+  a text instruction from the episode task or the `labels.json` caption and timed steps, with
+  fallback order or weighted mixing, paraphrases, optional imperative rewriting, tokens and
+  text embeddings, plus `subtask`, `subtask_index` and `subtask_progress`; mixtures pass text
+  through and `LeRobotAdapter(...).dataloader(cfg, language=...)` feeds it to LeRobot policies
+  as `task`; `gripstream instructions` previews it (M21).
+
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.

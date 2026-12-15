@@ -96,10 +96,15 @@ class Labels:
     @classmethod
     def load(cls, root: str | Path) -> Labels:
         """Read `labels.json` under `root`; an empty set when the file does not exist."""
+        path = Path(root) / LABELS_FILE
+        if not path.exists():
+            return cls(root)
+        return cls.from_json(json.loads(path.read_text()), root)
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any], root: str | Path = ".") -> Labels:
+        """Labels from the parsed contents of a `labels.json` (for files read over a URL)."""
         lab = cls(root)
-        if not lab.path.exists():
-            return lab
-        data = json.loads(lab.path.read_text())
         if data.get("format") != "gsx-labels":
             raise ValueError(f"{lab.path}: not a gripstream labels file")
         if int(data.get("version", 0)) > LABELS_VERSION:

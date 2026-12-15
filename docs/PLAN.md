@@ -178,7 +178,10 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     `language=` option with a fallback order; `MixtureDataset` and the LeRobot adapter pass
     them through as `task`. Done when: every sample of a labelled real dataset carries the step
     label active at its timestamp (checked against the `labels.json` segment times), and the
-    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run.
+    LeRobot adapter feeds them to a language-conditioned policy for a CPU training run. (done:
+    `benchmarks/language_real.py` on 12 `lerobot/svla_so101_pickplace` episodes labelled by
+    Qwen3-VL-4B: 2702 of 2702 frames carry their active step; `lerobot/smolvla_base` trained
+    80 CPU steps on adapter batches, all 640 instructions reach the model intact)
 23. **M22 Hugging Face Hub.** `gripstream push <dataset> <repo>` uploads a packed dataset
     (shards, manifest, sidecars) to a Hub dataset repo, `gripstream pull` downloads it with
     resume and hash checks, and `hf://datasets/<repo>` URLs stream through the M14 remote
