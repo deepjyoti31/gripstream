@@ -5,6 +5,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | Command | What it does |
 | --- | --- |
 | [`version`](#version) | Print the installed version. |
+| [`system`](#system) | Show the machine: CPU, memory, Jetson board and JetPack, extras and video codecs. |
 | [`inspect`](#inspect) | Show what a source dataset contains (reads the first episode). |
 | [`pack`](#pack) | Read a source dataset and write .gsx shards, manifest and norm stats. |
 | [`check`](#check) | Run rule-based quality checks on every episode and write flags to quality.json. |
@@ -44,6 +45,18 @@ Print the installed version.
 ```
 gripstream version [OPTIONS]
 ```
+
+## system
+
+Show the machine: CPU, memory, Jetson board and JetPack, extras and video codecs.
+
+```
+gripstream system [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print the report as JSON. |
 
 ## inspect
 
@@ -95,7 +108,7 @@ gripstream pack [OPTIONS] SOURCE
 | `--append` |  | Add the episodes after those already in --out. |
 | `--resume` |  | Continue an interrupted pack of the same source into --out. |
 | `--workers` | `auto` | Episodes read ahead in parallel, or auto (fits --memory-budget). |
-| `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM). |
+| `--memory-budget` |  | Memory to stay under with --workers auto, e.g. 6GB (default: 60% of RAM; on Jetson boards, whose GPU shares it, half of RAM or 3/4 of what is free). |
 | `--shard-mb` | `256` | Close a shard (and checkpoint) once it passes this size. |
 | `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
 | `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
