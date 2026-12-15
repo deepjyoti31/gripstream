@@ -49,6 +49,7 @@ nav:
       - Training-resolution renditions: guide/renditions.md
       - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
+      - Trimming and splitting episodes: guide/editing.md
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
       - Hugging Face Hub: guide/hub.md
@@ -68,6 +69,7 @@ nav:
           - Depth and point clouds: reference/api/depth.md
           - Renditions: reference/api/renditions.md
           - Dataset tools: reference/api/tools.md
+          - Episode edits: reference/api/edits.md
           - Hugging Face Hub: reference/api/hub.md
           - Live recording: reference/api/record.md
           - Quality: reference/api/quality.md

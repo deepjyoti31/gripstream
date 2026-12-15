@@ -193,6 +193,11 @@ streams are remuxed for the browser without re-encoding; FFV1 is transcoded once
 Keys: Space play, Left and Right step a frame, j and k next and previous episode, g good,
 b bad, m mark, t tag, n notes, / search, ? all shortcuts.
 
+The dashboard also trims (`[` and `]`), cuts sections out of (`x`) and splits (`s`) episodes,
+and marks subtask steps (`p`). Edits are time ranges in `edits.json` that the loaders and
+`export` apply without re-encoding; `gripstream apply-edits SRC OUT` writes a clean copy (see
+`docs/guide/editing.md`).
+
 ```python
 from gripstream.annotations import Annotations
 
