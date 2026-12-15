@@ -1,0 +1,103 @@
+{
+  "player_history_depth": 2000,
+  "bags": [
+    "fr1_rpy",
+    "fr1_xyz"
+  ],
+  "codec": "h264",
+  "cores": 4,
+  "offline_pack_s": 43.5,
+  "machine_cpu_busy_during_replay": 0.139,
+  "record_exit_code": 0,
+  "after_last_bag_s": 11.0,
+  "play_wall_s": [
+    28.9,
+    31.2
+  ],
+  "recorder_cpu_s_until_last_bag": 33.8,
+  "pack_seconds": [
+    7.3,
+    7.3
+  ],
+  "quality": [
+    "warn",
+    "warn"
+  ],
+  "record_log_tail": [
+    "episode 0 packed in 7.3 s, quality warn (timestamp_gap, truncated_stream)",
+    "episode 1 7.6 s: imu=3791, camera=114, camera_rgb=114",
+    "episode 1 12.6 s: imu=6285, camera=264, camera_rgb=264",
+    "episode 1 17.6 s: imu=8772, camera=414, camera_rgb=414",
+    "episode 1 22.6 s: imu=11265, camera=564, camera_rgb=564",
+    "episode 1 27.6 s: imu=13759, camera=714, camera_rgb=714",
+    "episode 1 30.4 s: imu=15158, camera=798, camera_rgb=798",
+    "episode 1 stopped: 30.4 s, packing",
+    "queue peak 88 messages, slowest message 9.5 ms",
+    "finishing: packing the last episodes",
+    "episode 1 packed in 7.3 s, quality warn (timestamp_gap, truncated_stream)",
+    "done: /tmp/m24tum/live has 2 episodes, 29228 frames"
+  ],
+  "compare": {
+    "episodes": [
+      2,
+      2
+    ],
+    "same_streams": true,
+    "same_stream_specs": true,
+    "fingerprint_equal": true,
+    "per_episode": [
+      {
+        "observation.depth.camera": {
+          "samples": [
+            722,
+            722
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        },
+        "observation.images.camera_rgb": {
+          "samples": [
+            723,
+            723
+          ],
+          "timestamps_equal": true,
+          "min_psnr_db": 99.0
+        },
+        "observation.imu": {
+          "samples": [
+            14070,
+            14070
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        }
+      },
+      {
+        "observation.depth.camera": {
+          "samples": [
+            798,
+            798
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        },
+        "observation.images.camera_rgb": {
+          "samples": [
+            798,
+            798
+          ],
+          "timestamps_equal": true,
+          "min_psnr_db": 99.0
+        },
+        "observation.imu": {
+          "samples": [
+            15158,
+            15158
+          ],
+          "timestamps_equal": true,
+          "bit_exact": true
+        }
+      }
+    ]
+  }
+}

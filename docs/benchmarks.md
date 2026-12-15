@@ -118,3 +118,27 @@ batch 8, uint8 images, 16-step action chunks; results in
 - Rendition frames are at least 35.8 dB PSNR against full frames resized the same way: the
   difference is the H.264 encode of the small copy.
 - Adding the rendition to the packed dataset took 56 s (the pack itself 83 s).
+
+## Live recording (M24)
+
+`benchmarks/record_ros2_replay.py` packs a folder of ROS 2 bags offline with `gripstream pack`,
+then plays each bag in real time with `ros2 bag play --clock` (ROS 2 Jazzy) while
+`gripstream record --auto-start --idle-stop 3 --use-sim-time` records it, and compares the two
+datasets stream by stream (results in `benchmarks/results/m24_record_tum_fr1_*.json`; 4 cores,
+no GPU). The bags are TUM RGB-D `freiburg1_xyz` and `freiburg1_rpy` converted to MCAP: about
+30 s each of 500 Hz IMU, 30 Hz RGB and 30 Hz 32FC1 depth with camera calibration.
+
+| Player QoS | Messages recorded | Samples and timestamps | Fingerprint | Machine busy | Pack per episode |
+|---|---|---|---|---|---|
+| default | 29,228 of 29,228 | all equal (RGB 99 dB, depth and IMU bit-exact) | equal | 15.7% | 7.6 s |
+| history depth 2000 | 29,228 of 29,228 | all equal | equal | 13.9% | 7.3 s |
+
+- Intrinsics and depth units in the manifest match the offline pack: the recorder learns
+  camera or depth from each `Image` topic's first message and subscribes to the `CameraInfo`
+  next to it.
+- The worker queue peaked at 14 to 88 messages and the slowest message took 10 to 21 ms to
+  decode and spill, well inside what the subscriptions buffer (5,000 messages, 300 for
+  images and point clouds: 10 s of this IMU or camera).
+- For comparison, `ros2 bag record` lost 3 of 15,158 IMU messages from the same replay
+  (`benchmarks/results/m24_ros2_bag_record_baseline.json`). Before the recorder moved to a
+  worker queue and the C++ events executor, it lost IMU messages the same way.
