@@ -1,0 +1,26 @@
+{
+  "dataset": "/tmp/data/so101_gsx",
+  "repo": "<user>/gripstream-m22-check",
+  "push": {
+    "seconds": 5.8,
+    "files": 5,
+    "bytes": 39528808,
+    "commit": "8a173cc30c3d0f03bc16bccdb20152810aca12df"
+  },
+  "repush_uploaded": 0,
+  "repush_commit_unchanged": true,
+  "pull": {
+    "seconds": 1.5,
+    "hashes_ok": true
+  },
+  "fingerprint_local": "def075991f2571169c9631e0950a1ccd0d4383238d62933689708b0cb7284834",
+  "fingerprint_pulled": "def075991f2571169c9631e0950a1ccd0d4383238d62933689708b0cb7284834",
+  "fingerprint_equal": true,
+  "stream_url": "hf://datasets/<user>/gripstream-m22-check@8a173cc30c3d0f03bc16bccdb20152810aca12df",
+  "stream": {
+    "samples": 400,
+    "mismatches": 0,
+    "cold_samples_per_s": 35.0,
+    "warm_samples_per_s": 96.5
+  }
+}

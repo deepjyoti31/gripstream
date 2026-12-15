@@ -187,7 +187,12 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     resume and hash checks, and `hf://datasets/<repo>` URLs stream through the M14 remote
     layer. Needs a Hub write token from Deep. Done when: a dataset pushed to a private Hub repo
     pulls back with the same fingerprint, and streaming it over `hf://` yields samples
-    identical to the local copy.
+    identical to the local copy. (done: `benchmarks/hub_real.py` with a packed
+    `lerobot/svla_so101_pickplace` (50 episodes, 11,939 frames, two 480x640 cameras, 37.7 MB)
+    and a new private dataset repo: pushed in one commit, a second push uploaded nothing and
+    made no commit, the pull passed every episode hash with the same fingerprint, and 400
+    samples streamed over `hf://` (pinned to the commit) equal the local copy; `gripstream
+    info hf://...` and `gripstream pull` work against it too)
 24. **M23 Export to HDF5, Zarr and RLDS.** `gripstream export --to hdf5|zarr|rlds` from any
     packed dataset or readable source: robomimic and ALOHA HDF5 layouts, Diffusion Policy Zarr
     replay buffers, and RLDS TFDS folders written without TensorFlow; depth and point clouds
