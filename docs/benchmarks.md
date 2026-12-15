@@ -142,3 +142,17 @@ no GPU). The bags are TUM RGB-D `freiburg1_xyz` and `freiburg1_rpy` converted to
 - For comparison, `ros2 bag record` lost 3 of 15,158 IMU messages from the same replay
   (`benchmarks/results/m24_ros2_bag_record_baseline.json`). Before the recorder moved to a
   worker queue and the C++ events executor, it lost IMU messages the same way.
+
+## Hugging Face Hub (M22)
+
+`benchmarks/hub_real.py` pushes a packed dataset to a new private Hub dataset repo, pushes it
+again, pulls it back and streams it over `hf://` (results in
+`benchmarks/results/m22_hub_so101.json`). With `lerobot/svla_so101_pickplace` packed by
+gripstream (50 episodes, 11,939 frames, two 480x640 cameras, 37.7 MB in one shard):
+
+| Step | Result |
+|---|---|
+| Push (5 files, one commit) | 5.8 s |
+| Second push | nothing uploaded, no new commit |
+| Pull with hash check | 1.5 s, all 50 episode hashes match, same fingerprint |
+| Stream over `hf://` pinned to the commit, 400 samples | identical to the local copy; 35 samples/s with a cold block cache, 97 warm |
