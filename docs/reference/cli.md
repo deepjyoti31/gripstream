@@ -100,7 +100,7 @@ gripstream pack [OPTIONS] SOURCE
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
 | `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), av1 or ffv1 (lossless). |
+| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
 | `--crf` |  | Video quality, lower is better (default 23). |
 | `--max-episodes` |  | Only pack the first N episodes. |
 | `--check` |  | Also run quality checks and write quality.json. |
@@ -115,6 +115,7 @@ gripstream pack [OPTIONS] SOURCE
 | `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
 | `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
 | `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
+| `--encoder` | `auto` | Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a Jetson with it, else the CPU), jetson or cpu. |
 
 ## check
 
@@ -733,8 +734,10 @@ gripstream record [OPTIONS] OUT
 | `--receive-time` |  | Stamp every message on arrival, ignoring header.stamp. |
 | `--discover` | `2.0` | Seconds to wait for publishers before subscribing. |
 | `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), av1 or ffv1 (lossless). |
+| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
 | `--crf` |  | Video quality, lower is better (default 23). |
+| `--encoder` | `auto` | auto (the Jetson's NVENC when there is one, encoding cameras while they record), jetson or cpu (raw spill, encoded after each episode). |
+| `--camera-fps` | `30.0` | Nominal camera rate for live hardware encoding (sets the GOP in frames). |
 | `--quality` | `standard` | Quality profile for the per-episode checks, or none. |
 | `--episodes-per-shard` | `1` | Episodes per shard; each closed shard is a checkpoint. |
 | `--salvage`, `--no-salvage` |  | After a crash, also pack what the interrupted episode had recorded. |

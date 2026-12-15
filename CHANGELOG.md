@@ -8,6 +8,12 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- Hardware video on Jetson (M31): `--encoder auto|jetson|cpu` on `pack` and `record` uses
+  NVENC through JetPack's GStreamer plugins (`gripstream.hwvideo`), falling back to the CPU
+  per stream. `record` encodes cameras live, so spill files hold H.264 instead of raw
+  frames and packing stores the chunks as they are. NVDEC decode helper. H.265 camera codec
+  (`--codec h265`, libx265 on the CPU), shard format v4; 0.3.0 cannot read v4 datasets.
+  `benchmarks/jetson_video_check.py` measures 3 cameras at 640x480 and 30 fps on the board.
 - Dataset catalog (M38): `gripstream catalog add|update|remove|list|search|lineage` indexes
   many packed datasets (local, object storage, Hub) into one SQLite file with episodes,
   robots, tasks, cameras, stats, quality, ratings, scores, labels, embeddings and lineage.

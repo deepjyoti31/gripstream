@@ -66,6 +66,49 @@ To leave more memory for packing on an 8 GB board:
 Datasets, spill files of live recording and the block cache of remote datasets belong on an
 NVMe drive rather than the SD card.
 
+## Hardware video (NVENC and NVDEC)
+
+Jetson boards have their own video engines. `gripstream pack` and `gripstream record` use the
+encoder through NVIDIA's GStreamer plugins from JetPack (`nvv4l2h264enc`, `nvv4l2h265enc`),
+run as a `gst-launch-1.0` child process, so the uv-managed Python needs no GStreamer bindings:
+
+```bash
+gripstream system                                   # lists the encoders it found
+gripstream pack data/raw -o data/gsx --encoder auto # NVENC on a Jetson, x264 elsewhere
+gripstream record data/kitchen_gsx --encoder jetson --camera-fps 30
+```
+
+- `--encoder auto` (the default) uses the hardware encoder when the codec is H.264 or H.265
+  and the plugins are there, else the CPU; `jetson` insists (and says why it cannot);
+  `cpu` never uses it. A stream the hardware encoder fails on is encoded on the CPU instead.
+- Shards stay standard H.264 (or H.265 with `--codec h265`): one keyframe with SPS and PPS
+  every GOP, no B-frames, the same packet chunks as the CPU encoders write, so any machine
+  decodes them. Quality is set with a constant QP equal to `--crf`.
+- RGB to YUV conversion stays on the CPU with the same bit-exact swscale path as the CPU
+  encoders, so colours match; frames go to the encoder as I420 (1.5 bytes per pixel).
+- While recording, cameras are encoded as they arrive: the spill files hold the encoded
+  stream instead of raw frames (3 cameras at 640x480 and 30 fps are about 80 MB/s raw, more
+  than many SD cards sustain), and packing stores those chunks as they are. If the encoder
+  dies mid-episode, the frames it had not returned and the rest of the episode are spilled
+  raw and encoded on the CPU when the episode packs; no frame is lost.
+- `gripstream.hwvideo.decode_chunk` decodes chunks with NVDEC (`nvv4l2decoder`); it returns
+  the same YUV planes as FFmpeg's decoder. Loading still decodes on the CPU (FFmpeg), which
+  is fast enough for small frames and needs no child process per chunk.
+
+`benchmarks/jetson_video_check.py` checks all of this on the board: it records 3 synthetic
+640x480 cameras at 30 fps for a minute through NVENC and again through x264, and reports
+whole-board CPU use, late frames, packing lag, PSNR against the frames that went in, and
+whether NVDEC decodes the chunks exactly as FFmpeg does:
+
+```bash
+uv run --no-sync python benchmarks/jetson_video_check.py --keep data/video_check_gsx
+# on an x86 machine, after copying the folder over:
+uv run python benchmarks/jetson_video_check.py --verify data/video_check_gsx
+```
+
+The pass conditions are those of M31 in the roadmap: real time with at most 30% CPU, PSNR
+of at least 30 dB, and at least 2x less CPU time than x264 for the same recording.
+
 ## Same bytes on every machine
 
 A pack's fingerprint (`gripstream info`, `gripstream verify`) hashes the stored bytes, so

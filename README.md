@@ -427,7 +427,8 @@ board. On JetPack 5 (Python 3.8) it runs on a uv-managed Python 3.10 and leaves 
 Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and extras, the
 default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
 hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
-reference. See [docs/guide/jetson.md](docs/guide/jetson.md).
+reference. `--encoder auto` on `pack` and `record` encodes cameras with the board's NVENC
+(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [docs/guide/jetson.md](docs/guide/jetson.md).
 
 ## Packing large datasets
 

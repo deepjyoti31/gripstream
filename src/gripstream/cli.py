@@ -88,6 +88,7 @@ def system(
         "default_memory_budget_bytes": default_memory_budget(),
         "extras": extras_status(),
         "video_codecs": video_codecs(),
+        "hardware_video": _hardware_video(),
     }
     if as_json:
         print(json.dumps(report, indent=1))
@@ -113,6 +114,15 @@ def system(
     codecs = report["video_codecs"]
     have = [n for n, ok in codecs.items() if ok]
     console.print(f"video codecs: {', '.join(have) if have else 'none (install the video extra)'}")
+    for codec, why in report["hardware_video"].items():
+        console.print(f"Jetson hardware encoder for {codec}: {why or 'ok'}")
+
+
+def _hardware_video() -> dict[str, str | None]:
+    """Per codec: None if NVENC can encode it here, else the reason it cannot."""
+    from gripstream.hwvideo import HW_CODECS, hw_support
+
+    return {c: hw_support(c) for c in HW_CODECS}
 
 
 SourceArg = typer.Argument(
@@ -151,6 +161,32 @@ def inspect(
     console.print(f"episode 0: {ep.duration_s:.2f} s, task: {ep.task!r}")
 
 
+EncoderOpt = typer.Option(
+    "auto",
+    help="Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a "
+    "Jetson with it, else the CPU), jetson or cpu.",
+)
+
+
+def _check_encoder(encoder: str, codec: str | None) -> None:
+    """Fail early on --encoder jetson where it cannot work; say which encoder runs."""
+    from gripstream.hwvideo import ENCODERS, HwVideoError, resolve_encoder
+
+    if encoder not in ENCODERS:
+        raise typer.BadParameter(f"--encoder takes one of {', '.join(ENCODERS)}")
+    if encoder == "cpu" or (codec or "h264") not in ("h264", "h265"):
+        if encoder == "jetson":
+            raise typer.BadParameter("--encoder jetson needs --codec h264 or h265")
+        return
+    try:
+        used = resolve_encoder(encoder, codec or "h264")
+    except HwVideoError as e:
+        console.print(f"[red]error[/red]: {escape(str(e))}")
+        raise typer.Exit(code=2) from e
+    if used == "jetson":
+        console.print("encoding cameras with the Jetson's hardware encoder (NVENC)")
+
+
 @app.command()
 def pack(
     source: str = SourceArg,
@@ -163,7 +199,7 @@ def pack(
         None, help="compact (default, smallest) or random_access (faster seeks)."
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), av1 or ffv1 (lossless)."
+        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
@@ -211,6 +247,7 @@ def pack(
     rendition_mode: str | None = typer.Option(
         None, help="How frames fit a rendition size: stretch (default), pad or crop."
     ),
+    encoder: str = EncoderOpt,
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats.
 
@@ -224,6 +261,7 @@ def pack(
         raise typer.BadParameter("use --append or --resume, not both")
     if workers != "auto" and not workers.isdigit():
         raise typer.BadParameter("--workers takes a number or auto")
+    _check_encoder(encoder, codec)
     budget = parse_bytes(memory_budget) if memory_budget else _default_budget()
     reader = _open(source, fmt, layout, mapping, fps)
     n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
@@ -288,6 +326,7 @@ def pack(
                 on_episode=seen,
                 shard_bytes=shard_mb * 1024 * 1024,
                 on_plan=plan,
+                encoder=encoder,
             )
         except (ValueError, FileNotFoundError) as e:
             console.print(f"[red]error[/red]: {escape(str(e))}")

@@ -30,6 +30,7 @@ episode in which one of them got no samples is not packed: its spill folder move
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import queue
@@ -124,13 +125,184 @@ class _SpillStream:
         }
 
 
+class _LiveVideoStream:
+    """A camera encoded while it records, by the hardware encoder (`gripstream.hwvideo`).
+
+    Spill files: `<file>.ts` (int64 ns per frame, as for raw streams), `<file>.<codec>` (the
+    access units, one per frame, in order) and `<file>.aus` (u32 size of each). If the
+    encoder fails, the frames it had not returned and every later frame go raw to
+    `<file>.bin`, so the stream is the encoded frames followed by the raw ones.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        sid: int,
+        sample: npt.NDArray[Any],
+        codec: str,
+        crf: int,
+        gop: int,
+        fps: float,
+        on_error: Callable[[str], None] | None = None,
+    ) -> None:
+        from gripstream.hwvideo import HwEncoder, qp_for_crf
+
+        self.kind = StreamKind.CAMERA
+        self.shape = tuple(int(d) for d in sample.shape)
+        self.dtype = sample.dtype
+        self.nbytes = int(sample.nbytes)
+        self.file = f"s{sid:03d}"
+        self.codec, self.gop = codec, gop
+        self.count = 0
+        self.encoded = 0
+        self.raw = 0
+        self.error: str | None = None
+        self.first_ns: int | None = None
+        self.last_ns: int | None = None
+        self._folder = folder
+        self._on_error = on_error
+        self._flushed = time.monotonic()
+        h, w = self.shape[:2]
+        self._enc: Any = HwEncoder(w, h, fps, codec, qp_for_crf(crf), gop)
+        self._ts = open(folder / f"{self.file}.ts", "ab", buffering=1 << 16)  # noqa: SIM115
+        self._aus = open(folder / f"{self.file}.{codec}", "ab", buffering=1 << 20)  # noqa: SIM115
+        self._sizes = open(folder / f"{self.file}.aus", "ab", buffering=1 << 12)  # noqa: SIM115
+        self._raw: Any = None
+
+    def write(self, value: npt.NDArray[Any], t_ns: int) -> None:
+        from gripstream.hwvideo import HwVideoError
+
+        self._ts.write(int(t_ns).to_bytes(8, "little", signed=True))
+        self.count += 1
+        if self.first_ns is None:
+            self.first_ns = t_ns
+        self.last_ns = t_ns
+        if self._enc is not None:
+            try:
+                self._enc.put(value)
+                self._drain(self._enc.poll())
+            except HwVideoError as e:
+                self._fail(str(e))
+                self._write_raw(value)
+        else:
+            self._write_raw(value)
+        now = time.monotonic()
+        if now - self._flushed > FLUSH_SECONDS:
+            self.flush()
+            self._flushed = now
+
+    def _drain(self, units: list[bytes]) -> None:
+        for au in units:
+            self._aus.write(au)
+            self._sizes.write(len(au).to_bytes(4, "little"))
+        self.encoded += len(units)
+
+    def _write_raw(self, value: npt.NDArray[Any]) -> None:
+        if self._raw is None:
+            self._raw = open(self._folder / f"{self.file}.bin", "ab", buffering=1 << 20)  # noqa: SIM115
+        self._raw.write(np.ascontiguousarray(value).data)
+        self.raw += 1
+
+    def _fail(self, why: str) -> None:
+        """The encoder died: keep what it returned, store the frames it held raw."""
+        from gripstream.hwvideo import i420_to_rgb
+
+        enc, self._enc = self._enc, None
+        self.error = why
+        units, frames = enc.abort()
+        self._drain(units)
+        h, w = self.shape[:2]
+        for data in frames:
+            self._write_raw(i420_to_rgb(data, w, h))
+        if self._on_error is not None:
+            self._on_error(why)
+
+    def flush(self) -> None:
+        if self._enc is not None:
+            self._drain(self._enc.poll())
+        for f in (self._ts, self._aus, self._sizes, self._raw):
+            if f is not None:
+                f.flush()
+
+    def close(self, sync: bool) -> None:
+        from gripstream.hwvideo import HwVideoError
+
+        if self._enc is not None:
+            try:
+                self._drain(self._enc.close())
+            except HwVideoError as e:
+                self._fail(str(e))
+            self._enc = None
+        for f in (self._ts, self._aus, self._sizes, self._raw):
+            if f is None:
+                continue
+            f.flush()
+            if sync:
+                os.fsync(f.fileno())
+            f.close()
+
+    def meta(self) -> dict[str, Any]:
+        return {
+            "file": self.file,
+            "kind": self.kind.value,
+            "shape": list(self.shape),
+            "dtype": str(self.dtype),
+            "count": self.count,
+            "codec": self.codec,
+            "gop": self.gop,
+            "encoded": self.encoded,
+            "raw": self.raw,
+            **({"encoder_error": self.error} if self.error else {}),
+        }
+
+
+def _load_live(
+    folder: Path, s: dict[str, Any], shape: tuple[int, ...], n_ts: int
+) -> tuple[Any, int]:
+    """A live-encoded camera's spill files as `EncodedFrames`, and how many frames it has."""
+    from gripstream.hwvideo import EncodedFrames, chunk_units
+
+    codec, gop = str(s["codec"]), int(s["gop"])
+    sizes = np.fromfile(folder / f"{s['file']}.aus", dtype="<u4")
+    data_path = folder / f"{s['file']}.{codec}"
+    have = data_path.stat().st_size if data_path.exists() else 0
+    ends = np.cumsum(sizes.astype(np.int64))
+    k = int(np.searchsorted(ends, have, side="right"))  # access units fully on disk
+    blob = data_path.read_bytes()[: int(ends[k - 1])] if k else b""
+    units = []
+    pos = 0
+    for size in sizes[:k]:
+        units.append(blob[pos : pos + int(size)])
+        pos += int(size)
+    raw_path = folder / f"{s['file']}.bin"
+    per = int(np.prod(shape, dtype=np.int64))
+    n_raw = raw_path.stat().st_size // per if raw_path.exists() and per else 0
+    if n_raw and k < int(s.get("encoded", k)):
+        # Frames between the units on disk and the raw ones are missing: keep only the
+        # encoded part, which stays in order with the timestamps.
+        n_raw = 0
+    total = min(n_ts, k + n_raw)
+    k = min(k, total)
+    n_raw = total - k
+    tail = None
+    if n_raw:
+        tail = np.memmap(raw_path, dtype=np.uint8, mode="r", shape=(n_raw, *shape))
+    units = units[:k]
+    chunks = chunk_units(codec, units, gop) if units else []
+    counts = [min(gop, k - i) for i in range(0, k, gop)]
+    frames = EncodedFrames(
+        chunks, counts, (int(shape[0]), int(shape[1]), int(shape[2])), codec, tail
+    )
+    return frames, total
+
+
 class _OpenEpisode:
     def __init__(self, folder: Path, index: int, task: str | None, metadata: dict[str, Any]):
         self.folder = folder
         self.index = index
         self.task = task
         self.metadata = metadata
-        self.streams: dict[str, _SpillStream] = {}
+        self.streams: dict[str, Any] = {}  # _SpillStream or _LiveVideoStream
         self.files = 0  # spill files made so far (names stay unique when a stream is dropped)
         self.started = time.time()
         folder.mkdir(parents=True, exist_ok=True)
@@ -199,6 +371,11 @@ def load_spilled(folder: str | Path, salvage: bool = False) -> Episode:
         per = int(np.prod(shape, dtype=np.int64)) * dtype.itemsize
         data_path = folder / f"{s['file']}.bin"
         ts = np.fromfile(folder / f"{s['file']}.ts", dtype="<i8")
+        if "codec" in s:  # encoded live by the hardware encoder
+            n_ts = min(int(s["count"]) if meta["state"] == "closed" else len(ts), len(ts))
+            live, n = _load_live(folder, s, shape, n_ts)
+            raw[name] = (StreamKind(s["kind"]), live, ts[:n].astype(np.int64))
+            continue
         n = min(int(s["count"]) if meta["state"] == "closed" else len(ts), len(ts))
         n = min(n, data_path.stat().st_size // per if per else n)
         ts = ts[:n]
@@ -241,6 +418,12 @@ class Recorder:
     on_event: called with an `EpisodeInfo` whenever an episode starts, stops, is discarded,
         packed, rejected or fails (from the recording thread or the packing thread).
     clock: time source for samples added without a timestamp (nanoseconds).
+    encoder: "cpu", "jetson" or "auto" (default: `options.encoder`, else "cpu"). With the
+        Jetson's hardware encoder, H.264/H.265 cameras are encoded while they record (the
+        spill files hold the encoded stream, not raw frames, which saves disk bandwidth and
+        space) and packing stores those chunks as they are. If the encoder fails mid-episode,
+        the rest of that camera is spilled raw and encoded on the CPU when it packs.
+    camera_fps: nominal camera rate for live encoding (sets the GOP length in frames).
     """
 
     def __init__(
@@ -259,6 +442,8 @@ class Recorder:
         source: str | None = None,
         on_event: Callable[[EpisodeInfo], None] | None = None,
         clock: Callable[[], int] = time.monotonic_ns,
+        encoder: str | None = None,
+        camera_fps: float = 30.0,
     ) -> None:
         from gripstream.format.writer import DatasetWriter, PackOptions
 
@@ -286,6 +471,11 @@ class Recorder:
             self.writer = DatasetWriter(self.out, opts, name or self.out.name)
             self.writer.source_format = "live"
         self.writer.source = source or "live recording"
+        if encoder is not None:
+            self.writer.opts.encoder = encoder
+        self.camera_fps = float(camera_fps)
+        self.live_encoder = self._live_encoder()
+        self.encoder_errors: list[str] = []
         self._quality = self._make_quality(quality, quality_video)
         self.spill.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -307,6 +497,17 @@ class Recorder:
         self._thread.start()
 
     # -- setup --------------------------------------------------------------------------------
+
+    def _live_encoder(self) -> str | None:
+        """The codec cameras are encoded with while recording, or None (raw spill)."""
+        opts = self.writer.opts
+        if opts.encoder == "cpu" or opts.codec not in ("h264", "h265"):
+            if opts.encoder == "jetson":
+                raise ValueError(f"the Jetson encoder does H.264 and H.265, not {opts.codec}")
+            return None
+        from gripstream.hwvideo import resolve_encoder
+
+        return opts.codec if resolve_encoder(opts.encoder, opts.codec) == "jetson" else None
 
     def _make_quality(self, quality: Any, video: bool) -> Any:
         if quality is None or quality is False:
@@ -406,8 +607,8 @@ class Recorder:
             if ep is None or s is None:
                 return
             s.close(sync=False)
-            for suffix in (".bin", ".ts"):
-                (ep.folder / f"{s.file}{suffix}").unlink(missing_ok=True)
+            for f in ep.folder.glob(f"{s.file}.*"):
+                f.unlink(missing_ok=True)
             ep.write_meta("open")
 
     def add(
@@ -448,7 +649,7 @@ class Recorder:
             for name, value in values.items():
                 self.add(name, value, t_ns=t_ns)
 
-    def _new_stream(self, ep: _OpenEpisode, name: str, arr: npt.NDArray[Any]) -> _SpillStream:
+    def _new_stream(self, ep: _OpenEpisode, name: str, arr: npt.NDArray[Any]) -> Any:
         spec = self._specs.get(name)
         if spec is not None:
             kind, shape, dtype = spec
@@ -465,11 +666,46 @@ class Recorder:
                 arr = arr.reshape(1)
             if kind in (StreamKind.STATE, StreamKind.ACTION):  # like every reader: float32
                 arr = arr.astype(np.float32)
-        s = _SpillStream(ep.folder, ep.files, kind, arr)
+        s = self._spill_stream(ep, name, kind, arr)
         ep.files += 1
         ep.streams[name] = s
         ep.write_meta("open")  # a crash now still knows the stream's layout (for salvage)
         return s
+
+    def _spill_stream(
+        self, ep: _OpenEpisode, name: str, kind: StreamKind, arr: npt.NDArray[Any]
+    ) -> Any:
+        h, w = arr.shape[:2] if arr.ndim == 3 else (1, 1)
+        live = (
+            self.live_encoder is not None
+            and kind is StreamKind.CAMERA
+            and arr.ndim == 3
+            and arr.shape[-1] == 3
+            and h % 2 == 0
+            and w % 2 == 0
+        )
+        if live:
+            from gripstream.hwvideo import HwVideoError
+
+            assert self.live_encoder is not None
+            opts = self.writer.opts
+            try:
+                return _LiveVideoStream(
+                    ep.folder,
+                    ep.files,
+                    arr,
+                    self.live_encoder,
+                    opts.crf,
+                    opts.gop_frames(self.camera_fps),
+                    self.camera_fps,
+                    on_error=functools.partial(self._encoder_failed, name),
+                )
+            except HwVideoError as e:
+                self._encoder_failed(name, str(e))
+        return _SpillStream(ep.folder, ep.files, kind, arr)
+
+    def _encoder_failed(self, stream: str, why: str) -> None:
+        self.encoder_errors.append(f"{stream}: {why}")
 
     def stop_episode(self) -> EpisodeInfo | None:
         """Close the current episode and queue it for packing. Returns its info."""

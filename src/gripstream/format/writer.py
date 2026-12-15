@@ -44,6 +44,10 @@ class PackOptions:
     renditions: sizes ("224x224", height x width) to also store every camera and depth stream
              at, for loaders that train at that size (see `gripstream.renditions`).
     rendition_mode: how frames fit a rendition size: "stretch", "pad" or "crop".
+    encoder: "cpu" (FFmpeg's encoders), "jetson" (the board's NVENC through GStreamer, see
+             `gripstream.hwvideo`) or "auto" (the Jetson encoder when it can encode `codec`
+             here). A chunk the hardware encoder fails on is encoded on the CPU instead. Not
+             stored with the dataset: it only says which machine part does the work.
     """
 
     profile: str = "compact"
@@ -59,6 +63,7 @@ class PackOptions:
     depth_unit: float | None = None
     renditions: tuple[str, ...] = ()
     rendition_mode: str = "stretch"
+    encoder: str = "cpu"  # auto, jetson or cpu: where H.264/H.265 cameras are encoded
 
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
@@ -160,7 +165,9 @@ def _encode_camera(
 
     Chunks are encoded in parallel on `pool`, one single-threaded encoder each: FFmpeg
     releases the GIL, and chunk-level parallelism scales better than x264's own threads on
-    short GOPs.
+    short GOPs. With the Jetson encoder one hardware session encodes the whole stream (an
+    IDR every GOP) on a pool thread and hands out its chunks; if it fails, those chunks are
+    encoded on the CPU.
     """
     from gripstream.video import encode_packets
 
@@ -168,11 +175,80 @@ def _encode_camera(
     if opts.codec != "ffv1" and (h % 2 or w % 2):
         frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
     gop = opts.gop_frames(fps)
+    if _use_hw(opts):
+        return _encode_camera_hw(frames, fps, opts, gop, pool)
     out = []
     for start in range(0, t, gop):
         chunk = frames[start : start + gop]
         fut = pool.submit(encode_packets, chunk, fps, opts.codec, opts.crf, gop, 1)
         out.append((fut, start, len(chunk)))
+    return out
+
+
+def _use_hw(opts: PackOptions) -> bool:
+    if opts.encoder == "cpu" or opts.codec not in ("h264", "h265"):
+        if opts.encoder == "jetson" and opts.codec not in ("h264", "h265"):
+            raise ValueError(f"the Jetson encoder does H.264 and H.265, not {opts.codec}")
+        return False
+    from gripstream.hwvideo import resolve_encoder
+
+    return resolve_encoder(opts.encoder, opts.codec) == "jetson"
+
+
+# Why the hardware encoder last failed (for reports); the stream was then encoded on the CPU.
+hw_fallbacks: list[str] = []
+
+
+def _encode_camera_hw(
+    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions, gop: int, pool: ThreadPoolExecutor
+) -> list[tuple[Future[bytes], int, int]]:
+    from gripstream.hwvideo import HwVideoError, encode_chunks
+    from gripstream.video import encode_packets
+
+    t = frames.shape[0]
+    spans = [(start, min(gop, t - start)) for start in range(0, t, gop)]
+    futs: list[Future[bytes]] = [Future() for _ in spans]
+
+    def run() -> None:
+        try:
+            chunks = encode_chunks(frames, fps, opts.codec, opts.crf, gop)
+            if len(chunks) != len(spans):
+                raise HwVideoError(f"{len(chunks)} chunks for {len(spans)} GOPs")
+        except Exception as e:  # noqa: BLE001  any failure: encode on the CPU instead
+            hw_fallbacks.append(f"{type(e).__name__}: {e}")
+            chunks = []
+            for start, n in spans:
+                chunk = frames[start : start + n]
+                try:
+                    chunks.append(encode_packets(chunk, fps, opts.codec, opts.crf, gop, 1))
+                except Exception as e2:  # noqa: BLE001
+                    for f in futs:
+                        if not f.done():
+                            f.set_exception(e2)
+                    return
+        for f, c in zip(futs, chunks, strict=True):
+            f.set_result(c)
+
+    pool.submit(run)
+    return [(f, start, n) for f, (start, n) in zip(futs, spans, strict=True)]
+
+
+def _encoded_camera(
+    data: Any, fps: float, opts: PackOptions
+) -> list[tuple[Future[bytes], int, int]] | None:
+    """Chunks of live-encoded frames (`hwvideo.EncodedFrames`) to store as they are, or None
+    if they have to be encoded again (another codec, or a raw tail)."""
+    from gripstream.hwvideo import EncodedFrames
+
+    if not isinstance(data, EncodedFrames) or not data.passthrough or data.codec != opts.codec:
+        return None
+    out: list[tuple[Future[bytes], int, int]] = []
+    start = 0
+    for chunk, n in zip(data.chunks, data.counts, strict=True):
+        f: Future[bytes] = Future()
+        f.set_result(chunk)
+        out.append((f, start, n))
+        start += n
     return out
 
 
@@ -345,7 +421,8 @@ class DatasetWriter:
         if self._pool is None:
             self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
         encoded = {  # start every camera at once so all cores stay busy
-            name: _encode_camera(np.asarray(s.data), s.rate_hz or 30.0, self.opts, self._pool)
+            name: _encoded_camera(s.data, s.rate_hz or 30.0, self.opts)
+            or _encode_camera(np.asarray(s.data), s.rate_hz or 30.0, self.opts, self._pool)
             for name, s in episode.streams.items()
             if s.kind is StreamKind.CAMERA and s.num_samples
         }
@@ -766,6 +843,7 @@ def pack_reader(
     on_episode: Callable[[Episode], None] | None = None,
     shard_bytes: int | None = None,
     on_plan: Callable[[int, int], None] | None = None,
+    encoder: str | None = None,
 ) -> dict[str, Any]:
     """Pack episodes of a `Reader`, reading ahead on threads while the encoders work.
 
@@ -776,6 +854,8 @@ def pack_reader(
     shard_bytes:   shard size when `options` is None (append and resume reuse the dataset's
                    own settings)
     on_plan:       called once with (episodes read ahead, decoded bytes of the first episode)
+    encoder:       "auto", "jetson" or "cpu" for cameras (overrides `options.encoder`; also
+                   applies to append and resume, which otherwise reuse the dataset's options)
     progress:      called with (episodes done, episodes total) for this run
     Returns the manifest. If interrupted, finished shards stay and `resume=True` continues.
     """
@@ -816,6 +896,8 @@ def pack_reader(
         writer = DatasetWriter(out, options, reader.name)
         writer.source_format = getattr(reader, "format_name", None)
         writer.source = source
+    if encoder is not None:
+        writer.opts.encoder = encoder
     if writer._op is None and todo:
         writer.first_source_position = todo[0]
     total = len(todo)

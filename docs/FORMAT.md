@@ -1,6 +1,6 @@
 # .gsx dataset format (v3)
 
-Status: v3, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
+Status: v4, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
 `format/shard.py` and is recorded under [Version history](#version-history).
 
 ## Dataset folder
@@ -114,7 +114,7 @@ Footer:
     "streams": {
       "<name>": {"kind": "camera" | "depth" | "points" | "state" | "action" | "other",
                  "dtype": str, "shape": [per-sample dims], "length": int,
-                 "codec": "h264" | "av1" | "ffv1" | "zstd-shuffle",
+                 "codec": "h264" | "h265" | "av1" | "ffv1" | "zstd-shuffle",
                  "container": "packets",          (camera and FFV1 depth streams)
                  "timestamps": [offset, length],
                  "chunks": [[offset, length, first sample, sample count], ...],
@@ -149,7 +149,7 @@ Camera and depth streams (v3) may add renditions, each with its own chunks in th
 
 | Stream kind | Codec | Notes |
 | --- | --- | --- |
-| camera | H.264 (default), AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
+| camera | H.264 (default), H.265, AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
 | points | byte-shuffle + zstd | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
 | state, action, other | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
@@ -164,8 +164,10 @@ Camera chunk layout (`"container": "packets"`), all integers u32 little-endian:
 extradata length | extradata | packet count N | N packet sizes | N packets back to back
 ```
 
-H.264 is Annex B with SPS and PPS in band, so its extradata is empty; FFV1 needs its
-extradata. Packets go straight into a long-lived decoder, with no container to open per chunk.
+H.264 and H.265 are Annex B with parameter sets in band, so their extradata is empty; FFV1
+needs its extradata. Chunks from the Jetson's hardware encoder (`--encoder jetson`, see
+`gripstream.hwvideo`) have the same layout, one access unit per packet (they may also carry
+access unit delimiters), and decode with any H.264 or H.265 decoder. Packets go straight into a long-lived decoder, with no container to open per chunk.
 
 Reading sample `i` of a camera stream decodes the chunk that contains it from its keyframe up
 to sample `i` and no further.
@@ -392,6 +394,9 @@ fingerprint do not include renditions; `rendition_hashes` cover each rendition's
 same way.
 
 ## Version history
+
+- v4: H.265 camera chunks (`"codec": "h265"`, from the CPU's libx265 or the Jetson's
+  hardware encoder). Nothing else changed; readers still read v0 to v3 shards.
 
 - v3: renditions (`"renditions"` in footer and manifest stream entries, `rendition_hashes`
   per episode). Readers still read v0, v1 and v2 shards.
