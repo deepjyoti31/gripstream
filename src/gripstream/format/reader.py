@@ -392,12 +392,16 @@ class GsxDataset:
         for name in footer["streams"]:
             idx = self._stream(ep, name)
             streams[name] = Stream(name, idx.kind, self.read(ep, name), self.timestamps(ep, name))
-        names = {
-            n: list(s["names"])
-            for n, s in self.manifest.get("streams", {}).items()
-            if s.get("names") is not None
-        }
-        meta: dict[str, object] = {"names": names} if names else {}
+        specs = self.manifest.get("streams", {})
+        meta: dict[str, object] = {}
+        for key, field_name in (
+            ("names", "names"),
+            ("intrinsics", "intrinsics"),
+            ("depth_units", "depth_unit"),
+        ):
+            got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
+            if got:
+                meta[key] = {n: list(v) if key == "names" else v for n, v in got.items()}
         return Episode(
             index=int(info["index"]), streams=streams, task=info.get("task"), metadata=meta
         )

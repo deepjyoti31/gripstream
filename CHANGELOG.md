@@ -23,9 +23,19 @@ as before.
   copy or resize on the fly; `subset`, `split`, `merge`, `append` and `verify` handle them;
   `bench --image-size`; `LeRobotAdapter(image_size=...)`.
 
+- Export to HDF5, Zarr and RLDS (M23): `gripstream export --to hdf5|zarr|rlds` (and
+  `export_hdf5`, `export_zarr`, `export_rlds`, `export`) from a packed dataset or any source,
+  depth and point clouds included. HDF5 in the robomimic layout (with `next_obs` as virtual
+  datasets) or the ALOHA layout; Zarr as a Diffusion Policy replay buffer (Zarr format 2);
+  RLDS as a TFDS folder written without TensorFlow. Exports embed a stream map that the
+  HDF5, Zarr and RLDS readers use to restore the original streams.
+
 ### Changed
 - Shard format v2: depth fields in the footer and manifest; zstd chunks stop at 1 MiB of raw
   data. Shard format v3: renditions in footers and the manifest, `rendition_hashes`.
+- `ZarrReader` and `RLDSReader` take `fps=None` (the default rate is still 10 Hz unless the
+  data carries a stream map). `GsxDataset.episode()` returns `intrinsics` and `depth_units`
+  in the episode metadata. The `rlds` extra adds `google-crc32c`.
 
 ## 0.2.0
 

@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
 
-from gripstream.schema import DatasetSpec, Episode
+import numpy as np
+import numpy.typing as npt
+
+from gripstream.schema import DatasetSpec, Episode, StreamKind
+
+# Key of the stream map that `gripstream export` embeds in HDF5, Zarr and RLDS exports.
+EXPORT_MAP_KEY = "gripstream"
 
 
 class Reader(ABC):
@@ -42,3 +51,82 @@ class Reader(ABC):
         spec = DatasetSpec.from_episode(self.name, self.read_episode(0), self.format_name)
         spec.num_episodes = self.num_episodes
         return spec
+
+
+@dataclass
+class ExportMap:
+    """The stream map that `gripstream export` embeds in an HDF5, Zarr or RLDS export.
+
+    It lists each original stream's name, kind, dtype and per-sample shape with the key it
+    was written under, plus the step rate, per-episode tasks, column names, depth units and
+    camera intrinsics. Readers that find one bring the export back with the same streams;
+    other tools ignore it.
+    """
+
+    fps: float
+    streams: dict[str, dict[str, Any]]
+    tasks: list[str | None] | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def parse(cls, raw: object) -> ExportMap | None:
+        """From the stored JSON (a str, bytes or an already decoded dict); None if absent."""
+        if raw is None:
+            return None
+        if isinstance(raw, bytes):
+            raw = raw.decode()
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                return None
+        if not isinstance(raw, dict) or not isinstance(raw.get("streams"), dict):
+            return None
+        tasks = raw.get("tasks")
+        return cls(
+            fps=float(raw.get("fps") or 0.0),
+            streams={str(k): dict(v) for k, v in raw["streams"].items()},
+            tasks=list(tasks) if isinstance(tasks, list) else None,
+            extra={k: v for k, v in raw.items() if k not in ("fps", "streams", "tasks")},
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"version": 1, "fps": self.fps, "streams": self.streams}
+        if self.tasks is not None:
+            out["tasks"] = self.tasks
+        out.update(self.extra)
+        return out
+
+    def kind(self, name: str) -> StreamKind:
+        return StreamKind(self.streams[name]["kind"])
+
+    def by_key(self) -> dict[str, str]:
+        """Export key (dataset path, array name or feature path) to stream name."""
+        return {str(s["key"]): name for name, s in self.streams.items()}
+
+    def restore(self, name: str, raw: Any) -> npt.NDArray[Any]:
+        """Stored samples of `name` back in the stream's own per-sample shape and dtype."""
+        spec = self.streams[name]
+        arr = np.asarray(raw)
+        shape = tuple(int(d) for d in spec.get("shape", arr.shape[1:]))
+        arr = arr.reshape((arr.shape[0], *shape))
+        dtype = np.dtype(spec.get("dtype", arr.dtype))
+        return arr if arr.dtype == dtype else arr.astype(dtype)
+
+    def task(self, index: int) -> str | None:
+        if self.tasks is None or not 0 <= index < len(self.tasks):
+            return None
+        return self.tasks[index]
+
+    def metadata(self) -> dict[str, object]:
+        """Episode metadata recorded in the map: column names, depth units and intrinsics."""
+        meta: dict[str, object] = {}
+        for key, field_name in (
+            ("names", "names"),
+            ("depth_units", "depth_unit"),
+            ("intrinsics", "intrinsics"),
+        ):
+            got = {n: s[field_name] for n, s in self.streams.items() if s.get(field_name)}
+            if got:
+                meta[key] = got
+        return meta

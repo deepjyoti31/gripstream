@@ -190,7 +190,10 @@ runs in four parallel tracks: M19, M20 and M23 (data types and exports); M21, M2
     replay buffers, and RLDS TFDS folders written without TensorFlow; depth and point clouds
     included. Done when: each export reads back through gripstream's own readers with
     low-dim streams bit-exact, robomimic's `SequenceDataset` loads the HDF5 export, and
-    `tensorflow_datasets` loads the RLDS export with the same values.
+    `tensorflow_datasets` loads the RLDS export with the same values. (done: on ALOHA coffee,
+    the TUM RGB-D bag, NYU Franka Play and ManiSkill every export reads back bit-exact except
+    JPEG cameras, robomimic 0.3 and TFDS 4.9 load the exports with identical values, and
+    zarr-python 2 reads the Zarr exports; see `benchmarks.md`)
 25. **M24 Live recording.** `gripstream record` writes ROS 2 topics straight into shards (and a
     Python `Recorder` API for teleop loops such as LeRobot's): episodes start and stop on a key,
     a ROS service or a Python call, encoding runs while recording, quality checks run as each

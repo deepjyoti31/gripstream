@@ -118,3 +118,41 @@ batch 8, uint8 images, 16-step action chunks; results in
 - Rendition frames are at least 35.8 dB PSNR against full frames resized the same way: the
   difference is the H.264 encode of the small copy.
 - Adding the rendition to the packed dataset took 56 s (the pack itself 83 s).
+
+## Export to HDF5, Zarr and RLDS (M23)
+
+`benchmarks/m23_exports.py` packs real data (the first 2 episodes of
+`lerobot/aloha_static_coffee`, the TUM RGB-D `freiburg1_xyz` bag, and 2 episodes each of the
+Open X-Embodiment NYU Franka Play and ManiSkill shards), exports each packed dataset to every
+target, reads it back through gripstream, and loads it with the target's own tools in
+separate environments: robomimic 0.3's `SequenceDataset` (default config, so `obs`,
+`next_obs` and `actions`), TensorFlow Datasets 4.9 (`builder_from_directory`, TensorFlow 2.22)
+and zarr-python 2.18 (the version Diffusion Policy pins), reading episodes as Diffusion
+Policy's `ReplayBuffer` does. Results in `benchmarks/results/m23_exports.json`; 4 cores, no
+GPU.
+
+| Source | Streams | .gsx | robomimic | ALOHA | Zarr | RLDS (JPEG) |
+|---|---|---|---|---|---|---|
+| ALOHA coffee, 2 eps, 2,200 steps | 4 cameras 480x640, state, effort, action | 12.3 MB | 2.16 GB, 37 s | 2.16 GB, 36 s | 2.17 GB, 48 s | 466 MB, 19 s |
+| TUM fr1_xyz, 829 steps | RGB and float32 depth 480x640, IMU | 37.9 MB | 431 MB, 11 s | no actions | 524 MB, 15 s | 136 MB, 13 s |
+| ManiSkill, 2 eps, 292 steps | 2 cameras, 2 uint16 depth, 17 state streams | 1.9 MB | 10.8 MB, 1 s | 10.8 MB | 8.4 MB | 8.0 MB |
+| NYU Franka Play, 2 eps, 202 steps | 2 cameras, 2 int32 depth, state, embeddings | 4.6 MB | 23.0 MB, 0.6 s | 23.0 MB | 13.4 MB | 13.6 MB |
+
+- Read back through gripstream's readers, every low-dim, depth and point cloud stream of
+  every export equals the packed data on the step grid bit for bit (float32 Kinect depth
+  with its NaNs included), and so do the cameras of the HDF5 and Zarr exports.
+- robomimic's `SequenceDataset` loads all four robomimic exports with the same values for
+  every `obs` key, every `next_obs` key (virtual datasets) and `actions`, and batches them in
+  a shuffled PyTorch `DataLoader`. On ALOHA it walks 2,200 samples with 4 cameras in 71 s.
+- TensorFlow Datasets loads all four RLDS exports: every non-camera step feature
+  (`is_first`, `is_last`, `is_terminal`, `reward`, `discount`, actions, state, uint16 depth
+  PNGs, zlib depth tensors, language embeddings) equals the source, and the language
+  instruction is the task. JPEG cameras are 40.6 to 49.3 dB against the packed frames as
+  gripstream decodes them (Pillow) and 38.6 to 45.6 dB as TensorFlow decodes them (its default
+  IDCT is the faster, less exact one). Use `--image-format png` for exact frames.
+- zarr-python 2 opens all four Zarr exports (Zarr format 2, Blosc zstd) and every
+  `data/<key>` slice of every episode equals the source.
+- HDF5 and Zarr store decoded frames losslessly, so camera datasets grow from video size to
+  raw-frame size (ALOHA: 12.3 MB of .gsx becomes 2.2 GB). The RLDS export is 466 MB with JPEG.
+- The TUM bag has no action stream, so the ALOHA layout (which needs `action`) is skipped;
+  robomimic fills the missing `actions` with zeros as it does for any dataset without them.

@@ -413,24 +413,35 @@ app.command("labels")(_labels_cmd)
 @app.command()
 def export(
     source: str = SourceArg,
-    out: Path = typer.Option(..., "--out", "-o", help="Output folder."),
-    to: str = typer.Option("lerobot", help="Target format (lerobot: LeRobot v3.0)."),
+    out: Path = typer.Option(
+        ..., "--out", "-o", help="Output folder (or .hdf5 file for robomimic)."
+    ),
+    to: str = typer.Option(
+        "lerobot",
+        help="Target format: lerobot (LeRobot v3.0), hdf5 (robomimic or ALOHA), zarr "
+        "(Diffusion Policy replay buffer) or rlds (TFDS folder).",
+    ),
     fmt: str = FormatOpt,
     layout: str = LayoutOpt,
     mapping: Path | None = MappingOpt,
     fps: float | None = typer.Option(None, help="Source sample rate override (as for pack)."),
     out_fps: float | None = typer.Option(None, help="Frame rate of the export (default: source)."),
-    codec: str = typer.Option("h264", help="Video codec for cameras: h264 or av1."),
-    robot_type: str | None = typer.Option(None, help="robot_type written to info.json."),
+    codec: str = typer.Option("h264", help="LeRobot: video codec for cameras, h264 or av1."),
+    robot_type: str | None = typer.Option(None, help="LeRobot: robot_type written to info.json."),
+    hdf5_layout: str = typer.Option("robomimic", help="HDF5: robomimic (one file) or aloha."),
+    compression: str = typer.Option("gzip", help="HDF5: gzip, lzf or none."),
+    image_format: str = typer.Option("jpeg", help="RLDS: camera images as jpeg or png."),
+    name: str | None = typer.Option(None, help="RLDS: dataset name (default: from --out)."),
     max_episodes: int | None = typer.Option(None, help="Only export the first N episodes."),
 ) -> None:
     """Export a packed .gsx dataset or any readable source to another format."""
     from itertools import islice
 
-    from gripstream.export import export_lerobot
+    from gripstream.export import EXPORT_TARGETS
+    from gripstream.export import export as run_export
 
-    if to != "lerobot":
-        raise typer.BadParameter(f"unknown target {to!r}; only 'lerobot' is supported")
+    if to not in EXPORT_TARGETS:
+        raise typer.BadParameter(f"unknown target {to!r}; expected one of {EXPORT_TARGETS}")
     src_path = Path(source)
     if (src_path / "manifest.json").exists():
         from gripstream.format import GsxDataset
@@ -445,6 +456,14 @@ def export(
     if max_episodes is not None:
         n = min(n, max_episodes)
         episodes = islice(episodes, n)
+    options: dict[str, Any] = {"fps": out_fps}
+    skipped: list[str] = []
+    if to == "lerobot":
+        options.update(codec=codec, robot_type=robot_type, skipped=skipped)
+    elif to == "hdf5":
+        options.update(layout=hdf5_layout, compression=compression)
+    elif to == "rlds":
+        options.update(image_format=image_format, name=name)
     t0 = time.perf_counter()
     with _progress() as prog:
         task = prog.add_task("exporting", total=n)
@@ -454,19 +473,27 @@ def export(
                 yield ep
                 prog.advance(task)
 
-        skipped: list[str] = []
-        result = export_lerobot(
-            tracked(), out, fps=out_fps, codec=codec, robot_type=robot_type, skipped=skipped
-        )
-    if skipped:
+        try:
+            result = run_export(tracked(), out, to, **options)
+        except (ValueError, FileExistsError) as e:
+            raise typer.BadParameter(str(e)) from e
+    took = time.perf_counter() - t0
+    if to == "lerobot":
+        if skipped:
+            console.print(
+                f"[yellow]note[/yellow]: left out {', '.join(skipped)} (LeRobot has no depth or "
+                "point cloud features)"
+            )
         console.print(
-            f"[yellow]note[/yellow]: left out {', '.join(skipped)} (LeRobot has no depth or "
-            "point cloud features)"
+            f"[green]exported[/green] {result['total_episodes']} episodes, "
+            f"{result['total_frames']} frames at {result['fps']} fps to {out} (LeRobot v3.0) in "
+            f"{took:.1f} s"
         )
+        return
+    label = {"hdf5": f"HDF5, {hdf5_layout} layout", "zarr": "Zarr replay buffer", "rlds": "RLDS"}
     console.print(
-        f"[green]exported[/green] {result['total_episodes']} episodes, "
-        f"{result['total_frames']} frames at {result['fps']} fps to {out} (LeRobot v3.0) in "
-        f"{time.perf_counter() - t0:.1f} s"
+        f"[green]exported[/green] {result['episodes']} episodes, {result['steps']} steps at "
+        f"{result['fps']:g} fps to {result['path']} ({label[to]}) in {took:.1f} s"
     )
 
 
