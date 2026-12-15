@@ -18,6 +18,7 @@ PACKAGES = [
     "gripstream.depth",
     "gripstream.renditions",
     "gripstream.edits",
+    "gripstream.catalog",
     "gripstream.quality",
     "gripstream.review",
     "gripstream.export",
@@ -26,6 +27,7 @@ PACKAGES = [
     "gripstream.embed",
     "gripstream.scoring",
     "gripstream.hub",
+    "gripstream.objstore",
     "gripstream.record",
 ]
 

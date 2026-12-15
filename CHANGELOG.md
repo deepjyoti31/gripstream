@@ -14,6 +14,21 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   frames and packing stores the chunks as they are. NVDEC decode helper. H.265 camera codec
   (`--codec h265`, libx265 on the CPU), shard format v4; 0.3.0 cannot read v4 datasets.
   `benchmarks/jetson_video_check.py` measures 3 cameras at 640x480 and 30 fps on the board.
+- Dataset catalog (M38): `gripstream catalog add|update|remove|list|search|lineage` indexes
+  many packed datasets (local, object storage, Hub) into one SQLite file with episodes,
+  robots, tasks, cameras, stats, quality, ratings, scores, labels, embeddings and lineage.
+  Re-indexing reads only datasets whose manifest or sidecars changed. Search by words (same
+  matching as the dashboard), the `subset` filters, robot, camera and visual search; save a
+  result as a mixture file (`load_mixture`) or a subset. `gripstream review --catalog` adds
+  a catalog page with search, mixture download, subset build and the lineage graph.
+- Push to object storage (M35): `gripstream push` and `pull` take `s3://` (AWS, MinIO and
+  other S3-compatible servers via `--endpoint`), `gs://` and `az://` URLs (new extras `s3`,
+  `gcs`, `azure`, `cloud`). Only files whose SHA-256 changed are uploaded (a
+  `.gripstream-index.json` next to the dataset records hashes and ETags), the manifest goes
+  last, `--delete` removes stale shards, and interrupted pushes resume per file and inside a
+  file (S3 multipart parts, GCS resumable sessions, Azure staged blocks). Pulls are
+  resumable and hash checked; `gripstream info` reads bucket URLs.
+  Check: `benchmarks/m35_object_store.py` against a local MinIO server.
 - Recording service on the robot (M32): `gripstream record --service` runs unattended
   (SIGTERM/SIGINT pack the open episode and exit cleanly) and `--systemd-unit` prints a unit
   that starts it at boot. Commands from the `~/command` topic, the status page (`--status-port`,

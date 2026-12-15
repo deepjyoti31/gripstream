@@ -38,13 +38,17 @@ embed = ["transformers>=4.57", "torch>=2.1", "pillow>=10", "sentencepiece>=0.2"]
 jax = ["jax>=0.4.20"]
 remote = ["fsspec>=2023.6", "aiohttp>=3.8"]
 hub = ["huggingface_hub>=0.30"]
-all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,hub,label,embed]"]
+s3 = ["fsspec>=2023.6", "s3fs>=2023.6"]
+gcs = ["fsspec>=2023.6", "gcsfs>=2023.6"]
+azure = ["fsspec>=2023.6", "adlfs>=2023.8"]
+cloud = ["gripstream[s3,gcs,azure]"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,hub,cloud,label,embed]"]
 
 [project.scripts]
 gripstream = "gripstream.cli:app"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "moto[server]>=5"]
 docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.26"]
 
 [build-system]
@@ -87,7 +91,8 @@ testpaths = ["tests"]
 "src/gripstream/scoring/cli.py" = ["B008"]
 "src/gripstream/hub/cli.py" = ["B008"]
 "src/gripstream/record/cli.py" = ["B008"]
+"src/gripstream/catalog/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*", "gcsfs.*", "s3fs.*", "adlfs.*", "azure.*", "moto.*"]
 ignore_missing_imports = true
