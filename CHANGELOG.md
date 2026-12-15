@@ -78,8 +78,6 @@ as before.
   averaged RGB colour over pixel pairs of even-width frames before scaling, which blurred
   colour edges (up to 50 levels off on fine colour detail). Renditions packed before this
   read as before; repack or `rendition drop` then `add` to refresh them.
-
-### Fixed
 - LeRobot v3 datasets whose episode metadata has no task list (LIBERO) take each episode's
   task from the frames' `task_index`.
 - The dashboard no longer saves a rating or note typed while the next episode loads to the
