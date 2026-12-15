@@ -9,6 +9,13 @@ Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 dataset
 as before.
 
 ### Added
+- Dataset catalog (M38): `gripstream catalog add|update|remove|list|search|lineage` indexes
+  many packed datasets (local, object storage, Hub) into one SQLite file with episodes,
+  robots, tasks, cameras, stats, quality, ratings, scores, labels, embeddings and lineage.
+  Re-indexing reads only datasets whose manifest or sidecars changed. Search by words (same
+  matching as the dashboard), the `subset` filters, robot, camera and visual search; save a
+  result as a mixture file (`load_mixture`) or a subset. `gripstream review --catalog` adds
+  a catalog page with search, mixture download, subset build and the lineage graph.
 - Trim and split episodes in the dashboard (M37): `[` `]` trim, `x` cuts a section, `s`
   splits and `p` marks subtask steps (written to `labels.json`). Trims, cuts and splits are
   time ranges in `edits.json`; the loaders and `export` apply them without re-encoding

@@ -198,6 +198,11 @@ and marks subtask steps (`p`). Edits are time ranges in `edits.json` that the lo
 `export` apply without re-encoding; `gripstream apply-edits SRC OUT` writes a clean copy (see
 `docs/guide/editing.md`).
 
+`gripstream catalog add ../data -c team.sqlite` indexes many datasets (local, S3, Hub) into
+one SQLite file; `gripstream catalog search "pick cube" --select good --mixture mix.json`
+searches across them and saves the result for training, and `gripstream review --catalog
+team.sqlite` adds a catalog page with the lineage graph (see `docs/guide/catalog.md`).
+
 ```python
 from gripstream.annotations import Annotations
 

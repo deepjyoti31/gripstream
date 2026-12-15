@@ -254,3 +254,34 @@ dialog .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .flags.edits li.dropped { border-left-color: var(--warning); cursor: default; }
 .flags.edits .x, .steps-edit .x { border: none; background: none; color: var(--text-secondary); padding: 0 4px; }
 .episodes .badge.edited { color: var(--warning); border-color: var(--warning); }
+
+/* catalog page */
+a.button-link { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-primary); text-decoration: none; }
+a.button-link:hover { border-color: var(--accent); }
+.cat-layout { display: grid; grid-template-columns: 320px 1fr; height: calc(100% - 48px); }
+.cat-filters { padding: 12px; gap: 10px; }
+.cat-filters .filters { display: flex; flex-direction: column; gap: 8px; }
+.cat-filters .filter-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cat-filters .filter-row select { flex: 1; min-width: 0; }
+.cat-filters .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cat-filters input.num { width: 70px; }
+.cat-filters label.check { display: flex; gap: 6px; align-items: center; justify-content: flex-start; }
+.cat-filters label.check input { width: auto; margin: 0; flex: none; }
+.cat-build { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cat-build h2, .cat-h { font-size: 13px; margin: 16px 0 6px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
+.cat-build h2 { margin-top: 0; }
+.cat-counts { margin-bottom: 10px; color: var(--text-secondary); }
+.cat-ds { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; padding: 8px 10px; }
+.cat-ds-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.cat-table td img { height: 40px; border-radius: 3px; display: block; }
+.cat-table a { color: var(--accent); text-decoration: none; }
+.cat-table td.num, .cat-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.lineage { overflow: auto; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; }
+.lineage .edge { fill: none; stroke: var(--text-secondary); stroke-width: 1.2; }
+.lineage .edge-label { fill: var(--text-secondary); font-size: 11px; }
+.lineage .node rect { stroke-width: 1.2; rx: 5px; }
+.lineage .node.in rect { fill: var(--surface-3); stroke: var(--accent); }
+.lineage .node.out rect { fill: var(--surface-1); stroke: var(--border); stroke-dasharray: 4 3; }
+.lineage .node text { fill: var(--text-primary); font-size: 12px; }
+.lineage .node .sub { fill: var(--text-secondary); font-size: 10px; }
+@media (max-width: 900px) { .cat-layout { grid-template-columns: 1fr; height: auto; } }

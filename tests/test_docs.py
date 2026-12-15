@@ -18,6 +18,7 @@ PACKAGES = [
     "gripstream.depth",
     "gripstream.renditions",
     "gripstream.edits",
+    "gripstream.catalog",
     "gripstream.quality",
     "gripstream.review",
     "gripstream.export",

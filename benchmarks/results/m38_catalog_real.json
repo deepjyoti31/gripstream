@@ -1,0 +1,406 @@
+{
+  "datasets": {
+    "pusht_gsx": {
+      "episodes": 12,
+      "check_seconds": 0.98,
+      "quality": {
+        "pass": 12
+      },
+      "ratings": null,
+      "scored": true
+    },
+    "so101_gsx": {
+      "episodes": 6,
+      "check_seconds": 4.28,
+      "quality": {
+        "pass": 6
+      },
+      "ratings": null,
+      "scored": false
+    },
+    "aloha_cube_gsx": {
+      "episodes": 6,
+      "check_seconds": 3.19,
+      "quality": {
+        "pass": 6
+      },
+      "ratings": null,
+      "scored": false
+    },
+    "aloha_insertion_gsx": {
+      "episodes": 6,
+      "check_seconds": 3.75,
+      "quality": {
+        "pass": 6
+      },
+      "ratings": null,
+      "scored": false
+    },
+    "xarm_lift_gsx": {
+      "episodes": 6,
+      "check_seconds": 0.45,
+      "quality": {
+        "pass": 6
+      },
+      "ratings": null,
+      "scored": false
+    }
+  },
+  "ok": true,
+  "index_seconds": 0.011,
+  "summary": {
+    "datasets": 5,
+    "episodes": 36,
+    "frames": 8662,
+    "robots": [
+      "aloha-sim",
+      "pusht-sim",
+      "so101",
+      "xarm"
+    ],
+    "cameras": [
+      "observation.image",
+      "observation.images.side",
+      "observation.images.top",
+      "observation.images.up"
+    ],
+    "source_formats": [
+      "lerobot"
+    ],
+    "tasks": [
+      {
+        "task": "Push the T-shaped block onto the T-shaped target.",
+        "episodes": 12
+      },
+      {
+        "task": "Insert the peg into the socket.",
+        "episodes": 6
+      },
+      {
+        "task": "Pick up the cube and lift it.",
+        "episodes": 6
+      },
+      {
+        "task": "Pick up the cube with the right arm and transfer it to the left arm.",
+        "episodes": 6
+      },
+      {
+        "task": "pink lego brick into the transparent box",
+        "episodes": 6
+      }
+    ],
+    "embedding_models": []
+  },
+  "filters": [
+    {
+      "query": {},
+      "episodes": 36,
+      "same": true
+    },
+    {
+      "query": {
+        "task": "cube"
+      },
+      "episodes": 12,
+      "same": true
+    },
+    {
+      "query": {
+        "task": "(?i)^pick|insert"
+      },
+      "episodes": 18,
+      "same": true
+    },
+    {
+      "query": {
+        "min_length": 200
+      },
+      "episodes": 17,
+      "same": true
+    },
+    {
+      "query": {
+        "max_length": 120
+      },
+      "episodes": 9,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "good"
+      },
+      "episodes": 14,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "not-bad"
+      },
+      "episodes": 22,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "unreviewed"
+      },
+      "episodes": 8,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "tag:long"
+      },
+      "episodes": 8,
+      "same": true
+    },
+    {
+      "query": {
+        "quality": "pass"
+      },
+      "episodes": 36,
+      "same": true
+    },
+    {
+      "query": {
+        "quality": "warn"
+      },
+      "episodes": 36,
+      "same": true
+    },
+    {
+      "query": {
+        "min_score": 0.5
+      },
+      "episodes": 8,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "not-bad",
+        "quality": "warn",
+        "min_length": 50
+      },
+      "episodes": 18,
+      "same": true
+    },
+    {
+      "query": {
+        "robot": "aloha-sim"
+      },
+      "episodes": 12,
+      "same": true
+    },
+    {
+      "query": {
+        "robot": "pusht-sim"
+      },
+      "episodes": 12,
+      "same": true
+    },
+    {
+      "query": {
+        "robot": "so101"
+      },
+      "episodes": 6,
+      "same": true
+    },
+    {
+      "query": {
+        "robot": "xarm"
+      },
+      "episodes": 6,
+      "same": true
+    }
+  ],
+  "texts": [
+    {
+      "text": "cube",
+      "episodes": 12,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "pick cube",
+      "episodes": 12,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "lego",
+      "episodes": 6,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "push t-shaped",
+      "episodes": 12,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "slow",
+      "episodes": 14,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "regrasp",
+      "episodes": 4,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "clean",
+      "episodes": 14,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "grasp",
+      "episodes": 10,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "handover",
+      "episodes": 1,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "#3",
+      "episodes": 5,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "ep 5",
+      "episodes": 5,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "frozen",
+      "episodes": 0,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "jerk",
+      "episodes": 0,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "insert socket",
+      "episodes": 6,
+      "same": true,
+      "missing": [],
+      "extra": []
+    },
+    {
+      "text": "nothing-matches-this",
+      "episodes": 0,
+      "same": true,
+      "missing": [],
+      "extra": []
+    }
+  ],
+  "catalog_page": [
+    {
+      "query": {
+        "text": "grasp"
+      },
+      "counts": "10 episodes \u00b7 2844 frames \u00b7 4 datasets",
+      "api": 10,
+      "rows": 10,
+      "same": true
+    },
+    {
+      "query": {
+        "annotations": "good",
+        "quality": "warn"
+      },
+      "counts": "14 episodes \u00b7 3194 frames \u00b7 5 datasets",
+      "api": 14,
+      "rows": 14,
+      "same": true
+    }
+  ],
+  "page_errors": [],
+  "incremental": {
+    "noop_statuses": [
+      "unchanged"
+    ],
+    "noop_seconds": 0.001,
+    "changed": "so101_gsx",
+    "statuses": {
+      "pusht_gsx": "unchanged",
+      "so101_gsx": "reindexed",
+      "aloha_cube_gsx": "unchanged",
+      "aloha_insertion_gsx": "unchanged",
+      "xarm_lift_gsx": "unchanged"
+    },
+    "seconds": 0.0045,
+    "index_counts_before": {
+      "/tmp/m38work/data/pusht_gsx": 1,
+      "/tmp/m38work/data/so101_gsx": 1,
+      "/tmp/m38work/data/aloha_cube_gsx": 1,
+      "/tmp/m38work/data/aloha_insertion_gsx": 1,
+      "/tmp/m38work/data/xarm_lift_gsx": 1
+    },
+    "only_changed": true,
+    "search_sees_change": true
+  },
+  "mixture_query": {
+    "annotations": "not-bad",
+    "quality": "warn"
+  },
+  "mixture_hits": 22,
+  "training": {
+    "steps": 60,
+    "batch_size": 16,
+    "seconds": 7.6,
+    "loss_first": 0.8835,
+    "loss_last": 0.4676,
+    "finite": true,
+    "samples_per_source": {
+      "pusht": 262,
+      "svla_so101_pickplace": 174,
+      "aloha_sim_transfer_cube_human": 174,
+      "aloha_sim_insertion_human": 175,
+      "xarm_lift_medium": 175
+    },
+    "weights": {
+      "pusht": 0.273,
+      "svla_so101_pickplace": 0.182,
+      "aloha_sim_transfer_cube_human": 0.182,
+      "aloha_sim_insertion_human": 0.182,
+      "xarm_lift_medium": 0.182
+    },
+    "episodes_seen": 22,
+    "outside_result": 0,
+    "state_dim": 14,
+    "action_dim": 14
+  },
+  "subset": {
+    "episodes": 4,
+    "hits": 4,
+    "parents_ok": true,
+    "nodes": 11,
+    "edges": 7
+  }
+}
