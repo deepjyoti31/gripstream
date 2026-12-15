@@ -131,6 +131,7 @@ class _OpenEpisode:
         self.task = task
         self.metadata = metadata
         self.streams: dict[str, _SpillStream] = {}
+        self.files = 0  # spill files made so far (names stay unique when a stream is dropped)
         self.started = time.time()
         folder.mkdir(parents=True, exist_ok=True)
         self.write_meta("open")
@@ -170,6 +171,15 @@ def _write_json(path: Path, data: Any, sync: bool = False) -> None:
             f.flush()
             os.fsync(f.fileno())
     tmp.replace(path)
+
+
+def _merged(base: Mapping[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:
+    """`base` updated with `extra`; dict values are merged one level deep."""
+    out = dict(base)
+    for k, v in extra.items():
+        old = out.get(k)
+        out[k] = {**old, **v} if isinstance(old, dict) and isinstance(v, Mapping) else v
+    return out
 
 
 def load_spilled(folder: str | Path, salvage: bool = False) -> Episode:
@@ -259,6 +269,7 @@ class Recorder:
         self.task = task
         self.names = {str(k): [str(x) for x in v] for k, v in (names or {}).items()}
         self.kinds = {str(k): StreamKind(v) for k, v in (kinds or {}).items()}
+        self.metadata: dict[str, Any] = {}  # merged into every episode (`update_metadata`)
         self.episodes_per_shard = int(episodes_per_shard)
         self.on_event = on_event
         self.clock = clock
@@ -363,7 +374,7 @@ class Recorder:
                 self.stop_episode()
             idx = self._next
             self._next += 1
-            meta = dict(metadata or {})
+            meta = _merged(self.metadata, metadata or {})
             if self.names:
                 meta.setdefault("names", self.names)
             self._ep = _OpenEpisode(
@@ -374,6 +385,30 @@ class Recorder:
             )
             self._emit(self._ep.info("recording"))
             return idx
+
+    def update_metadata(self, values: Mapping[str, Any]) -> None:
+        """Merge `values` into the metadata of the open episode and of every later one.
+
+        Dict values merge key by key, so a source can add per-stream entries as it learns
+        them, e.g. `{"intrinsics": {"observation.images.front": {...}}}` once a camera's
+        calibration arrives. The open episode's metadata is written when it closes.
+        """
+        with self._lock:
+            self.metadata = _merged(self.metadata, values)
+            if self._ep is not None:
+                self._ep.metadata = _merged(self._ep.metadata, values)
+
+    def drop_stream(self, stream: str) -> None:
+        """Remove a stream from the open episode (its samples so far are deleted)."""
+        with self._lock:
+            ep = self._ep
+            s = ep.streams.pop(stream, None) if ep is not None else None
+            if ep is None or s is None:
+                return
+            s.close(sync=False)
+            for suffix in (".bin", ".ts"):
+                (ep.folder / f"{s.file}{suffix}").unlink(missing_ok=True)
+            ep.write_meta("open")
 
     def add(
         self, stream: str, value: Any, t: float | None = None, *, t_ns: int | None = None
@@ -430,7 +465,8 @@ class Recorder:
                 arr = arr.reshape(1)
             if kind in (StreamKind.STATE, StreamKind.ACTION):  # like every reader: float32
                 arr = arr.astype(np.float32)
-        s = _SpillStream(ep.folder, len(ep.streams), kind, arr)
+        s = _SpillStream(ep.folder, ep.files, kind, arr)
+        ep.files += 1
         ep.streams[name] = s
         ep.write_meta("open")  # a crash now still knows the stream's layout (for salvage)
         return s

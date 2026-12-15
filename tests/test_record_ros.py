@@ -30,13 +30,17 @@ def _play(rtr: RosTopicRecorder, bag: Path) -> int:
     return n
 
 
-def test_replayed_bags_match_offline_pack(tmp_path: Path) -> None:
+@pytest.mark.parametrize("depth", [False, True])
+def test_replayed_bags_match_offline_pack(tmp_path: Path, depth: bool) -> None:
     from rosbags.highlevel import AnyReader
 
     from gripstream.ingest.ros import ROSReader
     from gripstream.testing.ros_fake import write_fake_rosbag
 
-    bags = [write_fake_rosbag(tmp_path / "bags" / f"run{i}", "mcap", index=i) for i in range(2)]
+    bags = [
+        write_fake_rosbag(tmp_path / "bags" / f"run{i}", "mcap", index=i, depth=depth)
+        for i in range(2)
+    ]
     opts = PackOptions(profile="random_access", codec="ffv1")
     offline = tmp_path / "offline"
     pack(ROSReader(tmp_path / "bags"), offline, opts, name="d")
@@ -47,7 +51,8 @@ def test_replayed_bags_match_offline_pack(tmp_path: Path) -> None:
     assert {p.name for p in plans} >= {"observation.state", "action"}
     rec = Recorder(tmp_path / "live", name="d", options=opts, quality=None)
     control = EpisodeControl(rec, auto_start=True)
-    rtr = RosTopicRecorder(rec, plans, control=control)
+    infos = [t for t, m in topics.items() if m.endswith("CameraInfo")]
+    rtr = RosTopicRecorder(rec, plans, control=control, info_topics=infos)
     for bag in bags:
         assert _play(rtr, bag) > 0
         control.stop()  # the idle timer does this in a live session
@@ -56,10 +61,17 @@ def test_replayed_bags_match_offline_pack(tmp_path: Path) -> None:
 
     a, b = GsxDataset(offline), GsxDataset(tmp_path / "live")
     assert a.num_episodes == b.num_episodes == 2
+    if depth:  # decided from the first message live, from the bag offline
+        spec = b.manifest["streams"]["observation.depth.camera"]
+        assert spec["kind"] == "depth" and spec["dtype"] == "uint16"
+        assert spec["depth_unit"] == 0.001 and "intrinsics" in spec
+        assert b.manifest["streams"]["observation.points.camera_depth"]["kind"] == "points"
+        assert rtr.info_topics == ["/camera/depth/camera_info"]
     assert a.manifest["streams"] == b.manifest["streams"]
     for ep in range(2):
         for name in a.manifest["streams"]:
-            assert np.array_equal(a.read(ep, name), b.read(ep, name)), (ep, name)
+            x, y = a.read(ep, name), b.read(ep, name)  # points: NaN marks invalid points
+            assert np.array_equal(x, y, equal_nan=x.dtype.kind == "f"), (ep, name)
             assert np.array_equal(a.timestamps(ep, name), b.timestamps(ep, name)), (ep, name)
     assert [e["hash"] for e in a.manifest["episodes"]] == [
         e["hash"] for e in b.manifest["episodes"]

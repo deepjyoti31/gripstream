@@ -19,7 +19,7 @@ import os
 import queue
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,26 +29,49 @@ from typing import Any
 import numpy as np
 
 from gripstream.ingest.ros import (
+    _INFO_TYPE,
+    DEPTH_ENCODINGS,
     ROSReader,
     UnsupportedImage,
     _norm_type,
     _Plan,
     _stamp_ns,
+    _stream_name,
+    is_depth_encoding,
+    resample_points,
 )
 from gripstream.record.control import EpisodeControl
 from gripstream.record.recorder import Recorder
 from gripstream.schema import StreamKind
 
 
+class _LivePlanner(ROSReader):
+    """`ROSReader`'s automatic topic choice without a recording to read: no message is known
+    yet, so every Image topic is planned as a colour camera and `RosTopicRecorder` turns it
+    into a depth stream when the first message has a depth encoding."""
+
+    def __init__(self) -> None:  # no recording to open
+        pass
+
+    @staticmethod
+    def _first_message(reader: Any, conn: Any) -> Any:
+        return None
+
+
 def topic_plans(
-    topics: Mapping[str, str], mapping: Mapping[str, Mapping[str, str]] | None = None
+    topics: Mapping[str, str], mapping: Mapping[str, Mapping[str, Any]] | None = None
 ) -> list[_Plan]:
     """Stream plans for live topics (`{topic: message type}`), as `ROSReader` makes them."""
     if mapping is not None:
         return [ROSReader._plan_from_mapping(n, dict(d)) for n, d in mapping.items()]
     conns = [SimpleNamespace(topic=t, msgtype=_norm_type(m)) for t, m in sorted(topics.items())]
-    stub = SimpleNamespace(connections=conns)
-    return ROSReader._auto_plans(None, stub)  # type: ignore[arg-type]
+    return _LivePlanner()._auto_plans(SimpleNamespace(connections=conns))
+
+
+def info_candidates(topic: str) -> list[str]:
+    """CameraInfo topics for an image topic, best first (as `ROSReader` looks them up)."""
+    ns = topic.rsplit("/", 1)[0]
+    return [f"{ns}/camera_info", f"{ns.rsplit('/', 1)[0]}/camera_info"]
 
 
 def typestore_for(distro: str | None = None) -> Any:
@@ -102,6 +125,11 @@ class RosTopicRecorder:
     """Decode serialized ROS 2 messages and add them to a `Recorder` (no rclpy needed).
 
     `handle(topic, msgtype, data, recv_ns)` is what a raw subscription callback calls.
+
+    probe_depth: Image topics planned as colour cameras become depth streams when their first
+        message has a depth encoding (16UC1, mono16, 32FC1), as offline packing decides it.
+    info_topics: CameraInfo topics that are published; the one in an image topic's namespace
+        gives that stream's intrinsics (`topics` then lists it, to subscribe to).
     """
 
     def __init__(
@@ -113,6 +141,8 @@ class RosTopicRecorder:
         use_header_stamp: bool = True,
         typestore: Any = None,
         log: Callable[[str], None] | None = None,
+        probe_depth: bool = True,
+        info_topics: Iterable[str] = (),
     ) -> None:
         self.recorder = recorder
         self.control = control
@@ -131,23 +161,52 @@ class RosTopicRecorder:
         self._first_recv: int | None = None  # to warn when they come from different clocks
         self._warned_clock = False
         self.lag: dict[str, Any] = {}  # queue peak and slowest message, set by run_ros2
+        # image plans whose first message decides camera or depth
+        self._probe = {
+            id(p)
+            for p in plans
+            if probe_depth and p.kind is StreamKind.CAMERA and p.convert == "image"
+        }
+        # CameraInfo topic -> [(image plan, rank)]: rank 0 is the image topic's own namespace
+        self._info_for: dict[str, list[tuple[_Plan, int]]] = {}
+        published = set(info_topics)
+        for p in plans:
+            if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+                for rank, cand in enumerate(info_candidates(p.topic)):
+                    if cand in published:
+                        self._info_for.setdefault(cand, []).append((p, rank))
+        self._intrinsics: dict[int, tuple[int, dict[str, Any]]] = {}  # id(plan) -> rank, value
+        self._units: dict[int, float] = {}  # id(plan) -> metres per depth step
 
     @property
     def topics(self) -> list[str]:
-        return sorted(self.by_topic)
+        """Topics to subscribe to: the planned ones and the CameraInfo topics they use."""
+        return sorted(set(self.by_topic) | set(self._info_for))
+
+    @property
+    def info_topics(self) -> list[str]:
+        return sorted(self._info_for)
 
     def handle(self, topic: str, msgtype: str, data: bytes | memoryview, recv_ns: int) -> None:
+        if topic in self._info_for:
+            self._camera_info(topic, msgtype, data)
+            return
         plans = self.by_topic.get(topic)
         if not plans:
             return
         st = self.stats[topic]
         st.received += 1
+        msg = None
+        if any(id(p) in self._probe for p in plans):  # decide camera or depth, even when idle
+            msg = self.store.deserialize_cdr(bytes(data), _norm_type(msgtype))
+            self._resolve(plans, msg)
         recording = self.control.on_data() if self.control else self.recorder.recording
         if not recording:
             return
         if all(p.name in self.skipped for p in plans):
             return
-        msg = self.store.deserialize_cdr(bytes(data), _norm_type(msgtype))
+        if msg is None:
+            msg = self.store.deserialize_cdr(bytes(data), _norm_type(msgtype))
         stamp = _stamp_ns(msg) if self.use_header_stamp else None
         ns = stamp if stamp is not None else recv_ns
         self._check_clocks(stamp, recv_ns)
@@ -156,20 +215,76 @@ class RosTopicRecorder:
                 continue
             try:
                 value = ROSReader._convert(p, msg, msgtype)
-            except UnsupportedImage as e:  # e.g. a depth image: not a colour camera stream
+            except UnsupportedImage as e:  # e.g. a Bayer image: not a camera stream
                 self._skip(p.name, str(e))
                 continue
-            if p.kind is not StreamKind.CAMERA:
+            if p.kind is StreamKind.DEPTH and id(p) not in self._units:
+                self._depth_unit(p, msg)
+            elif p.kind is StreamKind.POINTS and p.num_points is not None:
+                value = resample_points(value, p.num_points)
+            elif p.kind in (StreamKind.STATE, StreamKind.ACTION):
                 value = np.asarray(value, dtype=np.float32)
                 if value.size == 0:  # e.g. JointState without velocity, as offline
                     continue
             try:
                 self.recorder.add(p.name, value, t_ns=ns)
-            except ValueError as e:  # size changed mid-episode: keep going, say so once
+            except ValueError as e:  # size changed mid-episode: drop the stream, say so once
                 self._skip(p.name, str(e))
+                self.recorder.drop_stream(p.name)
                 continue
             st.recorded += 1
             st.last_ns = ns
+
+    def _resolve(self, plans: list[_Plan], msg: Any) -> None:
+        """First message of an auto-planned Image topic: a depth encoding makes it depth."""
+        for p in plans:
+            if id(p) not in self._probe:
+                continue
+            self._probe.discard(id(p))
+            if is_depth_encoding(getattr(msg, "encoding", "")):
+                self.recorder.kinds.pop(p.name, None)
+                p.kind, p.convert = StreamKind.DEPTH, "depth"
+                p.name = _stream_name(p.topic, StreamKind.DEPTH)
+                self.recorder.kinds[p.name] = StreamKind.DEPTH
+            self._push_metadata()
+
+    def _depth_unit(self, p: _Plan, msg: Any) -> None:
+        unit = DEPTH_ENCODINGS[str(msg.encoding).lower()][1]  # None: float metres already
+        if unit is not None:
+            self._units[id(p)] = p.unit or unit
+            self._push_metadata()
+
+    def _camera_info(self, topic: str, msgtype: str, data: bytes | memoryview) -> None:
+        todo = [
+            (p, rank)
+            for p, rank in self._info_for[topic]
+            if id(p) not in self._intrinsics or self._intrinsics[id(p)][0] > rank
+        ]
+        if not todo:
+            return
+        msg = self.store.deserialize_cdr(bytes(data), _norm_type(msgtype))
+        k = getattr(msg, "k", getattr(msg, "K", None))
+        if k is None or not float(np.asarray(k)[0]):
+            return
+        from gripstream.depth import Intrinsics
+
+        value = Intrinsics.from_k(list(np.asarray(k)), int(msg.width), int(msg.height)).to_dict()
+        for p, rank in todo:
+            self._intrinsics[id(p)] = (rank, value)
+        self._push_metadata()
+
+    def _push_metadata(self) -> None:
+        """Hand intrinsics and depth units of streams whose kind is settled to the recorder."""
+        settled = [p for p in self.plans if id(p) not in self._probe]
+        intr = {p.name: self._intrinsics[id(p)][1] for p in settled if id(p) in self._intrinsics}
+        units = {p.name: self._units[id(p)] for p in settled if id(p) in self._units}
+        meta: dict[str, Any] = {}
+        if intr:
+            meta["intrinsics"] = intr
+        if units:
+            meta["depth_units"] = units
+        if meta:
+            self.recorder.update_metadata(meta)
 
     def _check_clocks(self, stamp: int | None, recv_ns: int) -> None:
         if self._warned_clock:
@@ -309,6 +424,10 @@ def run_ros2(
                 log(f"skipping {t}: no message definition for {m}")
                 del found[t]
         plans = topic_plans(found, mapping)
+        # camera calibration, also when a mapping or --topic names only the image topics
+        for name, types in node.get_topic_names_and_types():
+            if types and _norm_type(types[0]) == _INFO_TYPE:
+                found.setdefault(name, types[0])
         rtr = RosTopicRecorder(
             recorder,
             plans,
@@ -316,6 +435,8 @@ def run_ros2(
             use_header_stamp=use_header_stamp,
             typestore=store,
             log=log,
+            probe_depth=mapping is None,
+            info_topics=[t for t, m in found.items() if _norm_type(m) == _INFO_TYPE],
         )
         from rosidl_runtime_py.utilities import get_message
 

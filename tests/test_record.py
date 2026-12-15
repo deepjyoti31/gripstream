@@ -240,6 +240,29 @@ def test_load_spilled_and_kinds(tmp_path: Path) -> None:
     assert m["streams"]["q"]["names"] == ["a", "b"]
 
 
+def test_metadata_and_dropped_streams(tmp_path: Path) -> None:
+    rec = Recorder(tmp_path / "d", quality=None, episodes_per_shard=2)
+    rec.update_metadata({"site": "lab", "intrinsics": {"a": {"fx": 1.0}}})
+    rec.start_episode(metadata={"operator": "x"})
+    rec.add("q", [1.0], t_ns=0)
+    rec.add("bad", [1.0, 2.0], t_ns=0)
+    rec.add("q", [2.0], t_ns=10)
+    rec.drop_stream("bad")  # e.g. its size changed: the episode keeps the other streams
+    rec.add("late", [5.0], t_ns=10)  # a new spill file after a drop does not reuse a name
+    rec.update_metadata({"intrinsics": {"b": {"fx": 2.0}}})  # arrives mid-episode
+    folder = rec.spill / "episode-000000"
+    rec.stop_episode()
+    ep = load_spilled(folder)
+    assert sorted(ep.streams) == ["late", "q"] and ep.streams["q"].data.ravel().tolist() == [1, 2]
+    assert ep.streams["late"].data.ravel().tolist() == [5.0]
+    assert ep.metadata["operator"] == "x" and ep.metadata["site"] == "lab"
+    assert ep.metadata["intrinsics"] == {"a": {"fx": 1.0}, "b": {"fx": 2.0}}
+    rec.start_episode()
+    assert rec._ep is not None and rec._ep.metadata["intrinsics"]["b"] == {"fx": 2.0}
+    rec.discard_episode()
+    rec.close()
+
+
 class FakeRobot:
     """The parts of LeRobot's `Robot` interface the record loop uses."""
 

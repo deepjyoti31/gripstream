@@ -81,12 +81,14 @@ with Recorder("data/teleop_gsx", task="pick up the cube", names={"action": joint
     for _ in range(20):
         rec.start_episode()
         while not done():
-            rec.add_frame({
-                "observation.state": robot.joint_positions(),        # float32 vector
-                "observation.images.wrist": wrist_camera.read(),     # (H, W, 3) uint8
-                "action": command,
-            })
-        rec.stop_episode()            # packed in the background
+            rec.add_frame(
+                {
+                    "observation.state": robot.joint_positions(),  # float32 vector
+                    "observation.images.wrist": wrist_camera.read(),  # (H, W, 3) uint8
+                    "action": command,
+                }
+            )
+        rec.stop_episode()  # packed in the background
 ```
 
 `add(stream, value, t=...)` adds one sample to one stream (for sources that run on their own
@@ -112,8 +114,9 @@ teleop.connect()
 with Recorder("data/so101_gsx", task="put the cube in the bowl") as rec:
     control = EpisodeControl(rec, max_episodes=20)
     keys = KeyControl(control).start()
-    record_lerobot(robot, rec, teleop=teleop, fps=30, episode_time_s=30, reset_time_s=10,
-                   control=control)
+    record_lerobot(
+        robot, rec, teleop=teleop, fps=30, episode_time_s=30, reset_time_s=10, control=control
+    )
 ```
 
 It runs LeRobot's record loop: observation, teleop action, `send_action`, one frame per step at
