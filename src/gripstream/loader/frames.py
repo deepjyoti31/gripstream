@@ -37,8 +37,8 @@ class GsxFrameDataset:
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
     normalize: subtract mean and divide by std from norm_stats.json for state and action.
     episodes: restrict to these episode positions (for train/val splits).
-    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`); `remote` keyword
-        arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
+    root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
+        keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
         `GsxDataset`.
     point_clouds: `{name: PointCloudSpec}` builds a fixed-size point cloud per sample from a
         depth stream (and optionally a registered camera for colour): `name` holds
