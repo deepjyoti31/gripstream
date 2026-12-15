@@ -1,0 +1,22 @@
+{
+ "dataset": "robomimic lift mh low_dim",
+ "model": null,
+ "dedupe": {
+  "planted": 20,
+  "found_planted": 20,
+  "missed": [],
+  "false_pairs": [],
+  "num_false_pairs": 0,
+  "planted_trajectory_max": 0.0011,
+  "planted_trajectory_median": 0.001,
+  "distinct_trajectory_min": 0.1547,
+  "distinct_trajectory_p1_of_nearest": 0.1596,
+  "distinct_trajectory_median_of_nearest": 0.2909,
+  "distinct_pairs_passing_trajectory": 0,
+  "trajectory_step_s": 0.05,
+  "pack_and_merge_s": 0.3,
+  "embed_copies_s": 0.0,
+  "find_s": 0.11,
+  "method": "trajectory only (observation.robot0_joint_pos)"
+ }
+}

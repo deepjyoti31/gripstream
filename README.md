@@ -442,6 +442,28 @@ real episodes (`benchmarks/quality_fault_injection.py`, 5 episodes per fault):
 Misses are by design rather than by accident: pusht is a 10 fps, 96x96 render whose mouse
 teleop routinely jumps that far, so neither the delay nor the jump stands out from normal data.
 
+## Visual search and duplicates
+
+```bash
+uv sync --extra embed
+gripstream embed data/libero_gsx                       # SigLIP 2 image embeddings, CPU is fine
+gripstream search data/libero_gsx "moka pot on the stove"
+gripstream dedupe data/libero_gsx                      # writes duplicates.json
+gripstream subset data/libero_gsx -o data/libero_dedup --drop-duplicates
+```
+
+`embed` stores a few frames per second of every camera as SigLIP 2 vectors in
+`embeddings.npz` (incremental: unchanged episodes are skipped). `search` finds the best
+moment of each episode for a text query, a frame (`--like 12@3.5`) or a whole episode
+(`--similar 12`), and the dashboard does the same from its search box, with thumbnails, a
+"similar episodes" list and "find moments like this frame". `dedupe` finds exact copies by
+content hash and near-copies by trajectory: the robot state of two episodes must agree to
+within 0.12 standard deviations at the best time shift, and their frames must look alike.
+On LIBERO-10 and on robomimic can, square and lift it found 20 of 20 planted re-encoded and
+trimmed copies with no false pairs among the originals, where image similarity alone could
+not tell copies from other takes of the same task. Details in
+[docs/guide/search.md](docs/guide/search.md) (`benchmarks/embed_real_data.py`).
+
 ## Benchmarks vs LeRobot
 
 Reproduce with one script (it downloads, packs, checks quality and parity, and times both
