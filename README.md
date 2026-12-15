@@ -20,7 +20,7 @@ pip install "gripstream-0.2.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `all`. To cut a release, bump
+reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `s3`, `gcs`, `azure`, `cloud` (push and pull to buckets), `label` (VLM auto-labelling), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
 `v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
 
@@ -378,6 +378,21 @@ changed. `--revision`, `--path-in-repo` and `--create-pr` target a branch, a fol
 request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the remote block
 cache, pinned to the commit that was current when the dataset opened. See
 [docs/guide/hub.md](docs/guide/hub.md).
+
+## Pushing to S3, MinIO, GCS or Azure
+
+```bash
+pip install 'gripstream[s3]'                                   # [gcs], [azure] or [cloud]
+gripstream push data/so101_gsx s3://lab-data/so101 --endpoint http://minio:9000
+gripstream pull s3://lab-data/so101 --out data/so101_gsx --endpoint http://minio:9000
+```
+
+The same commands take `s3://`, `gs://` and `az://` URLs. Only files whose SHA-256 changed are
+uploaded, the manifest goes last so readers never see missing shards, large files go up in
+parts, and an interrupted push resumes without re-sending what already arrived (inside a file
+too). `--delete` removes shards the manifest no longer lists. Loaders stream the same URL with
+`storage_options={"endpoint_url": ...}`. See
+[docs/guide/object-storage.md](docs/guide/object-storage.md).
 
 ## Live recording
 

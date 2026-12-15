@@ -9,6 +9,14 @@ Roadmap v0.3 (M19 to M28 in `docs/PLAN.md`). The shard format is v3; 0.2 dataset
 as before.
 
 ### Added
+- Push to object storage (M35): `gripstream push` and `pull` take `s3://` (AWS, MinIO and
+  other S3-compatible servers via `--endpoint`), `gs://` and `az://` URLs (new extras `s3`,
+  `gcs`, `azure`, `cloud`). Only files whose SHA-256 changed are uploaded (a
+  `.gripstream-index.json` next to the dataset records hashes and ETags), the manifest goes
+  last, `--delete` removes stale shards, and interrupted pushes resume per file and inside a
+  file (S3 multipart parts, GCS resumable sessions, Azure staged blocks). Pulls are
+  resumable and hash checked; `gripstream info` reads bucket URLs.
+  Check: `benchmarks/m35_object_store.py` against a local MinIO server.
 - Depth images and point clouds (M19): `depth` and `points` stream kinds, read from ROS
   (16UC1, 32FC1, PointCloud2, CameraInfo intrinsics), RLDS, HDF5 and Zarr. Depth packs as
   lossless 16-bit FFV1 with value tables (bit-exact float depth from Kinect-style sensors),

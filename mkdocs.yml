@@ -52,6 +52,7 @@ nav:
       - Quality checks: guide/quality.md
       - Dataset tools and versioning: guide/dataset-tools.md
       - Hugging Face Hub: guide/hub.md
+      - Object storage (S3, MinIO, GCS, Azure): guide/object-storage.md
       - Live recording: guide/recording.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
@@ -69,6 +70,7 @@ nav:
           - Renditions: reference/api/renditions.md
           - Dataset tools: reference/api/tools.md
           - Hugging Face Hub: reference/api/hub.md
+          - Object storage: reference/api/objstore.md
           - Live recording: reference/api/record.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
