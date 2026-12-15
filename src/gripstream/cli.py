@@ -604,20 +604,33 @@ def export(
 @app.command()
 def info(
     path: str = typer.Argument(
-        ..., help="Packed dataset folder, or a Hub dataset as hf://datasets/namespace/name."
+        ...,
+        help="Packed dataset folder, a Hub dataset as hf://datasets/namespace/name, or an "
+        "object storage URL (s3://, gs://, az://).",
     ),
     token: str | None = typer.Option(
         None, "--token", envvar="HF_TOKEN", show_envvar=False, help="Hub token for hf:// URLs."
     ),
-    endpoint: str | None = typer.Option(None, "--endpoint", help="Hub URL for hf:// URLs."),
+    endpoint: str | None = typer.Option(
+        None, "--endpoint", help="Hub URL for hf:// URLs; S3-compatible server (MinIO) for s3://."
+    ),
+    storage_option: list[str] | None = typer.Option(
+        None, "--storage-option", "-S", help="Object storage option KEY=VALUE (repeatable)."
+    ),
 ) -> None:
-    """Show episodes, streams, rates and sizes of a packed dataset (local or on the Hub)."""
+    """Show episodes, streams, rates and sizes of a packed dataset (local, Hub or bucket)."""
     from gripstream.format.writer import human_bytes
+    from gripstream.objstore import is_object_url
 
     if path.startswith("hf://"):
         from gripstream.hub.cli import hub_info
 
         hub_info(path, token=token, endpoint=endpoint)
+        return
+    if is_object_url(path):
+        from gripstream.hub.cli import object_info
+
+        object_info(path, storage_option, endpoint)
         return
     m = json.loads((Path(path) / "manifest.json").read_text())
     table = Table(title=f"{m['name']}: {m['num_episodes']} episodes, {m['num_frames']} frames")
@@ -839,7 +852,9 @@ def bench(
 @app.command()
 def review(
     paths: list[Path] = typer.Argument(
-        ..., help="Packed dataset folders, or folders that contain them (searched 2 levels deep)."
+        None,
+        help="Packed dataset folders, or folders that contain them (searched 2 levels deep). "
+        "With --catalog and no paths: the catalog's local datasets.",
     ),
     host: str = typer.Option(
         "127.0.0.1", help="Address to bind. Keep the default so only this machine can connect."
@@ -866,6 +881,9 @@ def review(
     secure_cookie: bool = typer.Option(
         False, help="Team mode: mark the login cookie Secure (when served over HTTPS)."
     ),
+    catalog: Path | None = typer.Option(
+        None, help="Catalog file (gripstream catalog): adds the catalog page at /catalog."
+    ),
 ) -> None:
     """Open the review dashboard: play cameras, plot streams, rate and tag episodes.
 
@@ -875,6 +893,16 @@ def review(
     """
     from gripstream.review import serve
     from gripstream.review.server import TeamConfig
+
+    paths = list(paths or [])
+    if not paths and catalog is None:
+        console.print("[red]error[/red]: give dataset folders, or --catalog FILE")
+        raise typer.Exit(code=1)
+    if catalog is not None and not catalog.exists():
+        console.print(
+            f"[red]error[/red]: {catalog} not found (make it with gripstream catalog add)"
+        )
+        raise typer.Exit(code=1)
 
     if host not in ("127.0.0.1", "localhost", "::1") and team is None:
         console.print(
@@ -895,6 +923,8 @@ def review(
             console.print(f"  {d.id}: {d.root} ({d.manifest['num_episodes']} episodes)")
         if team_cfg is not None:
             console.print(f"  team mode: {len(app_.users.users)} accounts in {team}")
+        if app_.catalog is not None:
+            console.print(f"  catalog: {app_.catalog.path} at {url}catalog")
         console.print(f"[green]gripstream review[/green] running at {url}  (Ctrl+C to stop)")
 
     try:
@@ -907,6 +937,7 @@ def review(
             quiet=not verbose,
             on_ready=ready,
             team=team_cfg,
+            catalog=catalog,
         )
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[red]error[/red]: {e}")
@@ -1370,6 +1401,10 @@ def apply_edits_cmd(
         f"{human_bytes(m['total_bytes'])} to {out} (fingerprint {m['fingerprint'][:12]})"
     )
 
+
+from gripstream.catalog.cli import catalog_app  # noqa: E402
+
+app.add_typer(catalog_app, name="catalog")
 
 from gripstream.hub.cli import pull_cmd, push_cmd  # noqa: E402
 

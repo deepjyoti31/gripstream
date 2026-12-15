@@ -16,7 +16,7 @@ jobs:
       # GStreamer's software plugins run the hardware-video pipelines' plumbing (M31).
       - run: sudo apt-get update -q && sudo apt-get install -y -q gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
       # All extras except torch, then CPU-only torch (the default wheel pulls CUDA, ~3 GB).
-      - run: uv sync --python ${{ matrix.python }} --extra hdf5 --extra lerobot --extra video --extra compress --extra zarr --extra ros --extra rlds --extra jax --extra remote --extra hub
+      - run: uv sync --python ${{ matrix.python }} --extra hdf5 --extra lerobot --extra video --extra compress --extra zarr --extra ros --extra rlds --extra jax --extra remote --extra hub --extra cloud
       - run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .

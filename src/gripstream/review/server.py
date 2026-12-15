@@ -18,6 +18,14 @@ With `embeddings.npz` (gripstream embed):
     GET  /api/datasets/<ds>/episodes/<pos>/similar?k=           most similar episodes
     GET  /api/datasets/<ds>/episodes/<pos>/moments?t=&camera=&k=   moments that look alike
 
+With `--catalog FILE` (gripstream catalog), the page /catalog and:
+    GET  /api/catalog                           summary and catalogued datasets
+    GET  /api/catalog/search?<Query fields>&visual=&k=&camera=   episodes across datasets
+    GET  /api/catalog/lineage                   lineage graph (nodes, edges)
+    POST /api/catalog/mixture {query fields, weighting}         mixture file for the result
+    POST /api/catalog/subset {query fields, name}   copy the result to <catalog dir>/subsets
+    POST /api/catalog/update                    re-index changed datasets
+
 Team mode (`--team STATE_DIR`, see team.py) requires a login for every /api route except
 /api/me and /api/login, keeps one review per reviewer, and adds:
     POST /api/login {name, password}, POST /api/logout, PUT /api/me/password {old, new}
@@ -65,6 +73,8 @@ STATIC_TYPES = {
     "app.js": "text/javascript; charset=utf-8",
     "style.css": "text/css; charset=utf-8",
     "team.js": "text/javascript; charset=utf-8",
+    "catalog.html": "text/html; charset=utf-8",
+    "catalog.js": "text/javascript; charset=utf-8",
 }
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 COOKIE = "gs_session"
@@ -473,9 +483,22 @@ class ReviewApp:
         cache_dir: Path | None = None,
         embedder: Any = None,
         team: TeamConfig | None = None,
+        catalog: Any = None,
     ) -> None:
-        roots = find_datasets(paths)
-        if not roots:
+        self.catalog = catalog  # gripstream.catalog.Catalog, or a path to one
+        if catalog is not None and not hasattr(catalog, "search"):
+            from gripstream.catalog import Catalog
+
+            self.catalog = Catalog(catalog)
+        paths = list(paths)
+        if self.catalog is not None and not paths:  # serve the catalog's local datasets
+            paths = [
+                Path(d["location"])
+                for d in self.catalog.datasets()
+                if "://" not in d["location"] and Path(d["location"], "manifest.json").exists()
+            ]
+        roots = find_datasets(paths) if paths else []
+        if not roots and self.catalog is None:
             raise FileNotFoundError("no packed gripstream datasets found under the given paths")
         self.datasets: dict[str, _Dataset] = {}
         for root in roots:
@@ -906,7 +929,133 @@ class ReviewApp:
                 labels.set(pos, ep)
         return ds.labels_for(pos) or {"segments": []}
 
+    # -- catalog -----------------------------------------------------------------------------------
+
+    def _need_catalog(self) -> Any:
+        if self.catalog is None:
+            raise KeyError("no catalog: start with --catalog FILE")
+        return self.catalog
+
+    def _review_ids(self) -> dict[str, str]:
+        return {str(ds.root): ds.id for ds in self.datasets.values()}
+
+    def catalog_info(self) -> dict[str, Any]:
+        cat = self._need_catalog()
+        ids = self._review_ids()
+        dsets = []
+        for d in cat.datasets():
+            d.pop("norm_stats", None)
+            d["review_id"] = ids.get(d["location"])
+            dsets.append(d)
+        return {"summary": cat.summary(), "datasets": dsets}
+
+    @staticmethod
+    def catalog_query(params: dict[str, Any]) -> tuple[Any, str | None, dict[str, Any]]:
+        """(Query, visual text or None, options) from query-string or JSON parameters."""
+        from gripstream.catalog import Query
+
+        p = {k: v for k, v in params.items() if v not in (None, "")}
+        visual = p.pop("visual", None)
+        opts: dict[str, Any] = {k: p.pop(k) for k in ("k", "camera", "weighting", "name") if k in p}
+        for key in ("min_length", "max_length"):
+            if key in p:
+                p[key] = int(p[key])
+        if "min_score" in p:
+            p["min_score"] = float(p["min_score"])
+        for key in ("drop_duplicates", "success", "edited"):
+            if key in p and isinstance(p[key], str):
+                p[key] = p[key].lower() in ("1", "true", "yes", "on")
+        if p.get("drop_duplicates") is False:
+            p.pop("drop_duplicates")
+        return Query.from_json(p), (str(visual) if visual else None), opts
+
+    def catalog_search(self, params: dict[str, Any]) -> dict[str, Any]:
+        cat = self._need_catalog()
+        q, visual, opts = self.catalog_query(params)
+        if visual:
+            hits = cat.visual_search(
+                visual,
+                self.embedder,
+                top_k=int(opts.get("k") or 50),
+                camera=opts.get("camera"),
+                query=q,
+            )
+        else:
+            hits = cat.search(q)
+        ids = self._review_ids()
+        out = []
+        for h in hits:
+            d = h.to_json()
+            d["review_id"] = ids.get(h.dataset)
+            out.append(d)
+        per: dict[str, int] = {}
+        for h in hits:
+            per[h.dataset] = per.get(h.dataset, 0) + 1
+        return {
+            "query": q.to_json(),
+            "visual": visual,
+            "episodes": len(hits),
+            "frames": int(sum(h.length for h in hits)),
+            "per_dataset": per,
+            "hits": out,
+        }
+
+    def _catalog_hits(self, params: dict[str, Any]) -> tuple[Any, list[Any], dict[str, Any]]:
+        cat = self._need_catalog()
+        q, visual, opts = self.catalog_query(params)
+        if visual:
+            hits = cat.visual_search(
+                visual,
+                self.embedder,
+                top_k=int(opts.get("k") or 50),
+                camera=opts.get("camera"),
+                query=q,
+            )
+        else:
+            hits = cat.search(q)
+        if not hits:
+            raise ValueError("the search found no episodes")
+        return q, hits, opts
+
+    def catalog_mixture(self, params: dict[str, Any]) -> dict[str, Any]:
+        from gripstream.catalog import mixture_spec
+
+        q, hits, opts = self._catalog_hits(params)
+        return mixture_spec(
+            self._need_catalog(), hits, weighting=str(opts.get("weighting") or "frames"), query=q
+        )
+
+    def catalog_subset(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Copy a search result into `<catalog folder>/subsets/<name>` and catalogue it."""
+        from gripstream.catalog import build_subset
+
+        cat = self._need_catalog()
+        q, hits, opts = self._catalog_hits(params)
+        name = str(opts.get("name") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", name):
+            raise ValueError("name the subset with letters, digits, '.', '_' or '-'")
+        out = cat.path.resolve().parent / "subsets" / name
+        if out.exists() and any(out.iterdir()):
+            raise LookupError(f"{out} already exists")
+        m = build_subset(cat, hits, out, name=name, common_streams=True)
+        cat.add(out)
+        return {
+            "path": str(out),
+            "name": name,
+            "episodes": m["num_episodes"],
+            "frames": m["num_frames"],
+            "fingerprint": m["fingerprint"],
+            "query": q.to_json(),
+        }
+
+    def catalog_update(self) -> list[dict[str, Any]]:
+        from dataclasses import asdict
+
+        return [asdict(r) for r in self._need_catalog().update()]
+
     def close(self) -> None:
+        if self.catalog is not None:
+            self.catalog.close()
         for ds in self.datasets.values():
             ds.gsx.close()
         if self._own_cache:
@@ -1078,6 +1227,8 @@ class _Handler(BaseHTTPRequestHandler):
         parts = self._route()
         if not parts or parts == ["index.html"]:
             return self._static("index.html")
+        if parts in (["catalog"], ["catalog.html"]):
+            return self._static("catalog.html")
         if parts[0] == "static" and len(parts) == 2 and parts[1] in STATIC_TYPES:
             return self._static(parts[1])
         if parts[0] != "api":
@@ -1100,6 +1251,14 @@ class _Handler(BaseHTTPRequestHandler):
         if parts == ["api", "users"]:
             self._need_admin()
             return self._json(app.add_user(body), HTTPStatus.CREATED)
+        if parts == ["api", "catalog", "mixture"]:
+            return self._json(app.catalog_mixture(body))
+        if parts in (["api", "catalog", "subset"], ["api", "catalog", "update"]):
+            if user is not None and not user.is_admin:
+                raise Forbidden("only admins change the catalog in team mode")
+            if parts[2] == "subset":
+                return self._json(app.catalog_subset(body), HTTPStatus.CREATED)
+            return self._json(app.catalog_update())
         if len(parts) >= 4 and parts[:2] == ["api", "datasets"]:
             ds_id, rest = parts[2], parts[3:]
             if rest == ["score"]:
@@ -1167,8 +1326,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(app.users_list())
         if parts == ["datasets"]:
             return self._json(
-                {"version": __version__, "datasets": [d.summary() for d in app.datasets.values()]}
+                {
+                    "version": __version__,
+                    "datasets": [d.summary() for d in app.datasets.values()],
+                    "catalog": app.catalog is not None,
+                }
             )
+        if parts == ["catalog"]:
+            return self._json(app.catalog_info())
+        if parts == ["catalog", "search"]:
+            return self._json(app.catalog_search(self._query()))
+        if parts == ["catalog", "lineage"]:
+            return self._json(app._need_catalog().lineage())
         if len(parts) >= 2 and parts[0] == "datasets":
             ds = app.dataset(parts[1])
             if len(parts) == 2:
@@ -1277,9 +1446,11 @@ def serve(
     quiet: bool = True,
     on_ready: Any = None,
     team: TeamConfig | None = None,
+    catalog: Any = None,
 ) -> None:
-    """Run the dashboard until interrupted (`team` turns on logins and per-reviewer reviews)."""
-    app = ReviewApp(paths, cache_dir, team=team)
+    """Run the dashboard until interrupted (`team` turns on logins and per-reviewer reviews;
+    `catalog` adds the catalog page at /catalog)."""
+    app = ReviewApp(paths, cache_dir, team=team, catalog=catalog)
     server = make_server(app, host, port, quiet)
     url_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
     if ":" in url_host:

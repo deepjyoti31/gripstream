@@ -217,3 +217,29 @@ cameras, 30 fps), packed with `--profile random_access`.
 
 Only the H.264 chunks a cut or trim passes through are decoded and encoded again; every other
 chunk is copied byte for byte. Results: `benchmarks/results/m37_edits_browser.json`.
+
+## Dataset catalog (M38)
+
+`benchmarks/m38_catalog_real.py` links five packed real datasets into a scratch folder and
+gives them the sidecars a team would have: `gripstream check` quality flags, review ratings
+with tags, notes and marks, a few hand-written captions and steps, and on pusht a learned
+score (`gripstream score`). Datasets: 12 episodes of `lerobot/pusht`, 6 each of
+`lerobot/svla_so101_pickplace`, `lerobot/aloha_sim_transfer_cube_human`,
+`lerobot/aloha_sim_insertion_human` and `lerobot/xarm_lift_medium` (36 episodes, 8662 frames,
+4 robots).
+
+| Check | Result |
+| --- | --- |
+| index 5 datasets | 11 ms |
+| 17 filter queries (task, review, quality, length, score, robot) vs `select_episodes` per dataset | 17 of 17 identical |
+| 15 word queries vs the dashboard search box of each dataset, typed in Chromium | 15 of 15 identical |
+| catalog page counts and rows vs the API | identical |
+| `catalog update` with nothing changed | 1 ms, all unchanged |
+| `catalog update` after rating one SO-101 episode | 5 ms, only SO-101 re-indexed |
+| mixture from `--select not-bad --quality warn` (22 episodes, 5 datasets) | 60 training steps, batch 16, 2 spawn workers, loss 0.88 to 0.47, no sample outside the result |
+| subset of good ALOHA episodes | 4 episodes, lineage edges to both parents |
+
+The policy in the training check is a small CNN on one camera resized to 96x96 plus padded
+state (state and action padded to 14 dims with masks). All episodes of these datasets pass
+the standard quality profile, so the quality filters are exercised on flags in the unit
+tests. Results: `benchmarks/results/m38_catalog_real.json`.

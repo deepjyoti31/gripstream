@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gripstream catalog</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="catalog-page">
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true"></span>gripstream <span class="muted">catalog</span></div>
+  <div id="cat-meta" class="muted small"></div>
+  <div class="spacer"></div>
+  <button id="cat-update" class="ghost" title="Re-index the datasets whose files changed">Re-index</button>
+  <a class="ghost button-link" href="/" title="Back to the review dashboard">Review</a>
+</header>
+
+<div class="cat-layout">
+  <aside class="sidebar cat-filters">
+    <form id="cat-form" class="filters">
+      <div class="search-row">
+        <input id="q-text" type="search" placeholder="Words: task, caption, steps, notes, tags" autocomplete="off">
+      </div>
+      <label class="small check"><input id="q-visual" type="checkbox"> Visual search (what the cameras show)</label>
+      <label class="field-label" for="q-task">Task pattern</label>
+      <input id="q-task" placeholder="regular expression, e.g. pick|place" autocomplete="off">
+      <div class="filter-row">
+        <select id="q-robot" title="Robot"><option value="">Any robot</option></select>
+        <select id="q-camera" title="Datasets with this camera"><option value="">Any camera</option></select>
+      </div>
+      <div class="filter-row">
+        <select id="q-dataset" title="Dataset"><option value="">Any dataset</option></select>
+        <select id="q-format" title="Source format"><option value="">Any format</option></select>
+      </div>
+      <div class="filter-row">
+        <select id="q-annotations" title="Review rating">
+          <option value="">Any rating</option>
+          <option value="good">Good</option>
+          <option value="not-bad">Not bad</option>
+          <option value="bad">Bad</option>
+          <option value="unreviewed">Not reviewed</option>
+        </select>
+        <select id="q-quality" title="Worst quality status to keep (datasets without quality checks are left out)">
+          <option value="">Any quality</option>
+          <option value="pass">Quality: pass</option>
+          <option value="warn">Quality: pass or warn</option>
+        </select>
+      </div>
+      <div class="filter-row small">
+        <label>Min frames <input id="q-min-length" type="number" min="0" class="num"></label>
+        <label>Max frames <input id="q-max-length" type="number" min="0" class="num"></label>
+      </div>
+      <div class="filter-row small">
+        <label>Min score <input id="q-min-score" type="number" min="0" max="1" step="0.05" class="num" title="Learned P(good), datasets with scores only"></label>
+        <label class="check"><input id="q-dups" type="checkbox"> Drop duplicates</label>
+      </div>
+      <div class="row">
+        <button class="primary" type="submit">Search</button>
+        <button id="q-clear" class="ghost" type="button">Clear</button>
+      </div>
+    </form>
+    <section class="cat-build">
+      <h2>Use the result</h2>
+      <div class="row small">
+        <label>Weights
+          <select id="mix-weighting" title="How the mixture weighs its sources">
+            <option value="frames">by frames</option>
+            <option value="episodes">by episodes</option>
+            <option value="equal">equal</option>
+          </select>
+        </label>
+        <button id="mix-btn" class="ghost small-btn" title="Download a mixture file: load it with gripstream.catalog.load_mixture">Download mixture</button>
+      </div>
+      <div class="row small">
+        <input id="subset-name" placeholder="subset name" autocomplete="off">
+        <button id="subset-btn" class="ghost small-btn" title="Copy the episodes into a new dataset next to the catalog (no re-encode)">Build subset</button>
+      </div>
+      <div id="build-msg" class="small muted"></div>
+    </section>
+  </aside>
+
+  <main class="main cat-main">
+    <div id="cat-counts" class="cat-counts"></div>
+    <div id="cat-error" class="small error-text"></div>
+    <div id="cat-results"></div>
+    <h2 class="cat-h">Lineage</h2>
+    <p class="small muted">How the catalogued datasets were made from each other. Boxes are catalogued; dashed nodes are sources or datasets outside the catalog.</p>
+    <div id="lineage" class="lineage"></div>
+  </main>
+</div>
+
+<script src="/static/catalog.js"></script>
+</body>
+</html>
