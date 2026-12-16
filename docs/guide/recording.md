@@ -132,6 +132,48 @@ gripstream record /data/robot_gsx --service --auto-start --idle-stop 5 \
   `.recording/upload-<hash>.json`, so a restart or a dropped link resumes where it stopped.
   Failures retry after 5 s, doubling up to 5 minutes.
 
+### Teleop operator app
+
+`--operator` serves a page for the person collecting data on the status port (8765 unless
+`--status-port`), sized for a phone or tablet as well as a laptop:
+
+```bash
+gripstream record /data/robot_gsx --service --operator --prompts prompts.txt \
+    --prompt-repeats 5 --reset-time 10 --min-length 3 --max-length 60 \
+    --status-host 0.0.0.0 --status-token SECRET
+```
+
+Open `http://<robot>:8765/?token=SECRET` and type your name. The page shows:
+
+- the prompt queue: the current task prompt (it becomes the episode's task), the next ones,
+  skip, and a box to add a prompt. `--prompts` is a text file, one prompt per line, or JSON
+  (`["...", ...]`, `{"prompts": [...], "repeats": N}`, or `[{"task": ..., "repeats": N}]`).
+  The queue moves on only when an episode is kept and survives a restart
+  (`.recording/prompts.json`). Once every prompt has a kept episode the session ends.
+- start, stop, keep and discard (keys on a laptop: space, `k`, `d`). A stopped episode waits
+  as an unsaved take until it is kept or discarded; starting the next episode keeps it.
+- live camera previews, about 3 frames a second at up to 320 pixels.
+- live warnings within a poll (4 a second): a camera that repeats one frame
+  (`--freeze-after`, 1 s), a stream that stopped while others still arrive, a gripper column
+  that has not moved for `--gripper-idle` seconds while recording, and episodes shorter or
+  longer than `--min-length` and `--max-length`. Each kept episode remembers the warnings it
+  had.
+- a reset countdown after each episode (`--reset-time`); `--auto-next` starts the next episode
+  when it ends.
+- per-operator stats: kept and discarded episodes, kept time, mean length and episodes with
+  warnings.
+
+Who recorded what goes into `operators.json` next to the manifest (see
+[format](../FORMAT.md#sidecar-files)), so the stats survive restarts and travel with uploads.
+A button or `~/command` "save" keeps the waiting take and "drop" discards it. Simulated scenes
+that stand still trip the frozen-camera warning; real cameras have sensor noise.
+
+The same app runs around LeRobot's record loop: `examples/record_lerobot.py --operator-port
+8765 --prompts prompts.txt` (`record_lerobot(..., wait_for_start=True)` keeps the robot
+following the teleop between episodes and feeds the previews).
+`benchmarks/m43_operator_pusht.py` drives it in headless Chromium against the PushT sim, as
+two operators on a laptop and a phone (see [benchmarks](../benchmarks.md)).
+
 ### Start at boot
 
 `--systemd-unit` prints a unit for the same command:

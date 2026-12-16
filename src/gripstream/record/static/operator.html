@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>gripstream operator</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#667085;--line:#e3e6eb;
+  --rec:#d92d20;--ok:#079455;--warn:#dc6803;--blue:#1570ef}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:.6em;padding:.6em 1em;background:var(--card);
+  border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header h1{font-size:1em;margin:0;flex:1}
+header input{font:inherit;padding:.35em .6em;border:1px solid var(--line);border-radius:8px;
+  width:10em}
+main{display:grid;gap:1em;padding:1em;max-width:1200px;margin:0 auto;
+  grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){main{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:1em}
+.card h2{font-size:.8em;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);
+  margin:0 0 .6em}
+#banner{border-radius:14px;padding:1em 1.2em;color:#fff;background:#475467}
+#banner .big{font-size:1.6em;font-weight:700}
+#banner.recording{background:var(--rec)}#banner.review{background:var(--warn)}
+#banner.reset{background:var(--blue)}#banner.done{background:var(--ok)}
+#prompt{font-size:1.5em;font-weight:600;margin:.2em 0 .4em}
+#next{color:var(--muted);font-size:.9em;margin:0;padding-left:1.2em}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:.6em}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:1em;cursor:pointer;
+  background:#eaecf0;color:var(--ink);min-height:3.4em;touch-action:manipulation}
+button:disabled{opacity:.35;cursor:default}
+button.primary{background:var(--ink);color:#fff}
+button.start{background:var(--ok);color:#fff}button.stop{background:var(--rec);color:#fff}
+button.keep{background:var(--ok);color:#fff}button.discard{background:#fff;color:var(--rec);
+  border:2px solid var(--rec)}
+button.small{min-height:auto;padding:.45em .8em;font-size:.85em}
+#warnings{list-style:none;margin:0;padding:0;display:grid;gap:.4em}
+#warnings li{background:#fef3f2;border:1px solid #fecdca;color:#b42318;border-radius:10px;
+  padding:.5em .7em;font-weight:600}
+#warnings li.ok{background:#ecfdf3;border-color:#abefc6;color:var(--ok)}
+#cams{display:grid;gap:.6em;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+#cams figure{margin:0}#cams img{width:100%;border-radius:8px;background:#000;display:block;
+  aspect-ratio:4/3;object-fit:contain}
+#cams figcaption{font-size:.75em;color:var(--muted);margin-top:.2em;word-break:break-all}
+table{width:100%;border-collapse:collapse;font-size:.9em}
+th,td{text-align:left;padding:.35em .4em;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600}td.n,th.n{text-align:right}
+#toast{position:fixed;left:50%;bottom:1.2em;transform:translateX(-50%);background:var(--ink);
+  color:#fff;padding:.6em 1em;border-radius:10px;opacity:0;transition:opacity .2s;
+  pointer-events:none;max-width:90vw}
+#toast.show{opacity:.95}
+.row{display:flex;gap:.5em;flex-wrap:wrap;align-items:center}
+.row input{flex:1;font:inherit;padding:.5em;border:1px solid var(--line);border-radius:8px;
+  min-width:10em}
+.muted{color:var(--muted);font-size:.85em}
+</style>
+</head>
+<body>
+<header>
+  <h1>gripstream operator</h1>
+  <label class="muted" for="who">Operator</label>
+  <input id="who" placeholder="your name" autocomplete="name">
+</header>
+<main>
+  <div style="display:grid;gap:1em">
+    <div id="banner" data-state="idle"><div class="big" id="state">connecting</div>
+      <div id="detail"></div></div>
+    <section class="card"><h2>Warnings</h2><ul id="warnings"></ul></section>
+    <section class="card" id="prompt-card">
+      <h2>Prompt <span id="prompt-pos"></span></h2>
+      <div id="prompt">-</div>
+      <ol id="next"></ol>
+      <div class="row" style="margin-top:.6em">
+        <button class="small" id="skip">Skip prompt</button>
+        <input id="newprompt" placeholder="add a prompt">
+        <button class="small" id="add">Add</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="controls">
+        <button id="start" class="start">Start</button>
+        <button id="stop" class="stop">Stop</button>
+        <button id="keep" class="keep">Keep</button>
+        <button id="discard" class="discard">Discard</button>
+      </div>
+      <p class="muted" style="margin:.6em 0 0">Keys: space start or stop, k keep, d discard.
+        Starting the next episode keeps a stopped one.</p>
+    </section>
+    <section class="card"><h2>Cameras</h2><div id="cams"></div></section>
+  </div>
+  <div style="display:grid;gap:1em;align-content:start">
+    <section class="card"><h2>Operators</h2>
+      <table id="stats"><thead><tr><th>Operator</th><th class="n">Kept</th>
+        <th class="n">Discarded</th><th class="n">Kept time</th><th class="n">Mean</th>
+        <th class="n">Warned</th></tr></thead><tbody></tbody></table></section>
+    <section class="card"><h2>Recent episodes</h2>
+      <table id="recent"><thead><tr><th class="n">#</th><th>Task</th><th>Operator</th>
+        <th class="n">Length</th></tr></thead><tbody></tbody></table></section>
+    <section class="card"><h2>Recorder</h2><div id="rec" class="muted"></div>
+      <p class="muted"><a href="info">plain status page</a></p></section>
+  </div>
+</main>
+<div id="toast"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const token = q.get('token');
+const $ = id => document.getElementById(id);
+const who = $('who');
+who.value = localStorage.getItem('gsx-operator') || '';
+let last = null, chain = Promise.resolve(), camSeq = 0;
+
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');
+  clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),2500)}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function secs(x){if(x==null)return '-';x=+x;return x<60?x.toFixed(1)+' s':
+  Math.floor(x/60)+' min '+Math.round(x%60)+' s'}
+
+function cmd(command, extra){chain=chain.then(()=>send(command, extra));return chain}
+async function send(command, extra){
+  try{
+    const body={command, operator:who.value.trim()||null, token, ...(extra||{})};
+    const r=await fetch('command',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body)});
+    const j=await r.json(); toast(j.message||(j.ok?'ok':'failed'));
+  }catch(e){toast('not connected')}
+  await load();
+}
+
+who.addEventListener('change',()=>{localStorage.setItem('gsx-operator',who.value.trim());
+  if(who.value.trim())cmd('operator')});
+$('start').onclick=()=>cmd('start');$('stop').onclick=()=>cmd('stop');
+$('keep').onclick=()=>cmd('keep');$('discard').onclick=()=>cmd('discard');
+$('skip').onclick=()=>cmd('skip');
+$('add').onclick=()=>{const t=$('newprompt').value.trim();if(t){cmd('add',{text:t});
+  $('newprompt').value=''}};
+document.addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT')return;
+  const s=last&&last.state;
+  if(e.key===' '){e.preventDefault();cmd(s==='recording'?'stop':'start')}
+  else if(e.key==='k')cmd('keep');else if(e.key==='d')cmd('discard');
+});
+
+function render(full){
+  const s=full.operator; if(!s)return; last=s;
+  const b=$('banner'); b.className=s.state; b.dataset.state=s.state;
+  const labels={idle:'Ready',recording:'Recording',review:'Keep or discard?',
+    reset:'Reset the scene',done:'All done'};
+  $('state').textContent=labels[s.state]||s.state;
+  let d='';
+  if(s.state==='recording'&&s.current)d='episode '+s.current.index+' · '+secs(full.duration_s);
+  else if(s.state==='review'&&s.pending_take)d='episode '+s.pending_take.index+' · '+
+    secs(s.pending_take.duration_s)+(s.pending_take.warnings.length?' · warned: '+
+    s.pending_take.warnings.join(', '):'');
+  if(s.reset_left_s!=null)d+=(d?' · ':'')+'reset '+Math.ceil(s.reset_left_s)+' s';
+  $('detail').textContent=d;
+  $('detail').dataset.reset=s.reset_left_s??'';
+  const p=s.prompt;
+  if(p){$('prompt-card').hidden=false;$('prompt-pos').textContent=p.total?p.position+' of '+p.total:'';
+    $('prompt').textContent=p.current??'every prompt is recorded';
+    $('next').innerHTML=p.next.map(x=>'<li>'+esc(x)+'</li>').join('')}
+  else{$('prompt-pos').textContent='';$('prompt').textContent=(s.current&&s.current.task)||'no prompt queue';
+    $('next').innerHTML=''}
+  const rec=s.state==='recording',rev=s.state==='review',done=s.state==='done';
+  $('start').disabled=rec||done;$('stop').disabled=!rec;$('keep').disabled=!(rec||rev);
+  $('discard').disabled=!(rec||rev);$('skip').disabled=rec||!p||p.done;
+  $('warnings').innerHTML=s.warnings.length?s.warnings.map(w=>'<li data-check="'+esc(w.check)+
+    '" data-stream="'+esc(w.stream||'')+'">'+esc(w.message)+'</li>').join(''):
+    '<li class="ok">no warnings</li>';
+  const cams=$('cams');
+  for(const c of s.cameras){
+    const id='cam-'+c;let f=document.getElementById(id);
+    if(!f){f=document.createElement('figure');f.id=id;f.innerHTML='<img alt=""><figcaption></figcaption>';
+      f.querySelector('figcaption').textContent=c;cams.appendChild(f)}
+  }
+  const rows=Object.entries(s.stats).map(([n,r])=>'<tr data-operator="'+esc(n)+'"><td>'+esc(n)+
+    '</td><td class="n" data-k="kept">'+r.kept+'</td><td class="n" data-k="discarded">'+r.discarded+
+    '</td><td class="n" data-k="kept_s" data-v="'+r.kept_s+'">'+secs(r.kept_s)+
+    '</td><td class="n">'+secs(r.mean_s)+'</td><td class="n" data-k="with_warnings">'+
+    r.with_warnings+'</td></tr>');
+  $('stats').tBodies[0].innerHTML=rows.join('')||'<tr><td colspan="6" class="muted">none yet</td></tr>';
+  $('recent').tBodies[0].innerHTML=s.recent.map(e=>'<tr><td class="n">'+e.position+'</td><td>'+
+    esc(e.task)+'</td><td>'+esc(e.operator)+'</td><td class="n">'+secs(e.duration_s)+'</td></tr>').join('');
+  $('rec').textContent='packed '+full.packed+' · packing '+full.pending+
+    (full.disk_free_bytes!=null?' · disk free '+(full.disk_free_bytes/1e9).toFixed(1)+' GB':'')+
+    (full.uploads&&full.uploads.length?' · upload '+full.uploads.map(u=>u.status).join(', '):'');
+}
+
+async function load(){
+  try{const r=await fetch('status',{cache:'no-store'});render(await r.json())}
+  catch(e){$('state').textContent='not connected'}
+}
+function refreshCams(){
+  if(document.hidden||!last)return;camSeq++;
+  for(const c of last.cameras){const f=document.getElementById('cam-'+c);if(!f)continue;
+    const img=f.querySelector('img');if(img.dataset.loading==='1')continue;
+    img.dataset.loading='1';const u='preview/'+encodeURIComponent(c)+'?n='+camSeq+(token?'&token='+encodeURIComponent(token):'');
+    img.onload=img.onerror=()=>{img.dataset.loading=''};img.src=u}
+}
+load();setInterval(load,250);setInterval(refreshCams,300);
+</script>
+</body>
+</html>

@@ -11,3 +11,15 @@ Write and read packed datasets. The on-disk layout is in the [shard format spec]
 ::: gripstream.format.writer.DatasetWriter
 
 ::: gripstream.format.reader.GsxDataset
+
+## Distributed packing
+
+::: gripstream.format.distributed.pack_distributed
+
+::: gripstream.format.distributed.SourceSpec
+
+::: gripstream.format.distributed.run_worker
+
+::: gripstream.format.distributed.merge
+
+::: gripstream.format.distributed.status

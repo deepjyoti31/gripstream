@@ -96,6 +96,12 @@ parser on real Open X-Embodiment data).
 - `episode_metadata/*` scalars and strings go into `episode.metadata`.
 - RLDS stores no timestamps: `--fps` sets the step rate (default 10; check the dataset card).
 - `split=` picks the TFDS split (default `train`).
+- The folder can be a URL: `gs://gresearch/robotics/bridge/0.1.0` (the public Open
+  X-Embodiment bucket, read anonymously), `s3://...`, `az://...` or `https://...` (needs the
+  `remote` extra plus `gcs`, `s3` or `azure`; `storage_options=` passes credentials). File
+  names and episode counts come from `dataset_info.json`, so nothing is listed or scanned up
+  front, and each episode is one ranged read: workers of a distributed pack read straight
+  from the bucket (see [Packing](guide/packing.md#distributed-packing)).
 
 ## Video folders
 
