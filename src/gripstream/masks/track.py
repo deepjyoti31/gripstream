@@ -13,6 +13,7 @@ stays bounded. Runs on CPU (a few seconds per frame for the tiny model on 4 core
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -77,6 +78,15 @@ class Track:
     det_score: float | None = None
 
 
+_log = logging.getLogger(__name__)
+
+
+def _mask_box(mask: npt.NDArray[np.bool_]) -> list[float]:
+    """The bounding box `[x0, y0, x1, y1]` of a non-empty mask."""
+    ys, xs = np.nonzero(mask)
+    return [float(np.min(xs)), float(np.min(ys)), float(np.max(xs) + 1), float(np.max(ys) + 1)]
+
+
 class Tracker:
     """OWLv2 + SAM 2 video. Models load on first use and are reused across episodes."""
 
@@ -89,6 +99,7 @@ class Tracker:
         window: int = 64,
         det_threshold: float = 0.1,
         det_frames: int = 5,
+        max_box_frac: float = 0.5,
         threads: int | None = None,
     ) -> None:
         self.sam_name = sam
@@ -97,6 +108,7 @@ class Tracker:
         self.window = max(2, int(window))
         self.det_threshold = float(det_threshold)
         self.det_frames = max(1, int(det_frames))
+        self.max_box_frac = float(max_box_frac)
         self.threads = threads
         self._sam: Any = None
         self._owl: Any = None
@@ -107,6 +119,7 @@ class Tracker:
             "detector": self.detector_name,
             "window": self.window,
             "det_threshold": self.det_threshold,
+            "max_box_frac": self.max_box_frac,
         }
 
     # -- models -------------------------------------------------------------------------------
@@ -150,7 +163,8 @@ class Tracker:
         self, frame: npt.NDArray[np.uint8], texts: Sequence[str]
     ) -> list[tuple[list[float], float] | None]:
         """Best box `[x0, y0, x1, y1]` and score for each text in one RGB frame (None when
-        nothing scores above `det_threshold`)."""
+        nothing scores above `det_threshold`). Boxes covering more than `max_box_frac` of the
+        frame are skipped: OWLv2 often scores the whole frame as the object."""
         torch = self._torch()
         proc, model = self._load_owl()
         h, w = frame.shape[:2]
@@ -168,6 +182,8 @@ class Tracker:
             if cur is None or s > cur[1]:
                 b = box.tolist()
                 b = [max(0.0, b[0]), max(0.0, b[1]), min(float(w), b[2]), min(float(h), b[3])]
+                if (b[2] - b[0]) * (b[3] - b[1]) > self.max_box_frac * h * w:
+                    continue
                 best[i] = (b, s)
         return best
 
@@ -210,6 +226,7 @@ class Tracker:
         out: dict[int, dict[int, tuple[npt.NDArray[np.bool_], float]]] = {o: {} for o in seeds}
         start = 0
         cur = dict(seeds)
+        mode = 0  # 0: seeds as given, 1: masks as boxes, 2: everything as a centre click
         while start < len(frames):
             stop = min(len(frames), start + self.window)
             sess = proc.init_video_session(
@@ -220,6 +237,11 @@ class Tracker:
             ids = sorted(cur)
             for o in ids:
                 s = cur[o]
+                if "mask" in s and mode >= 1:
+                    s = {"box": _mask_box(s["mask"])}
+                if "box" in s and mode >= 2:
+                    x0, y0, x1, y1 = s["box"]
+                    s = {"points": [[(x0 + x1) / 2, (y0 + y1) / 2]], "labels": [1]}
                 if "mask" in s:
                     proc.add_inputs_to_inference_session(
                         inference_session=sess,
@@ -238,7 +260,24 @@ class Tracker:
                         inference_session=sess, frame_idx=0, obj_ids=o, **kw
                     )
             with torch.no_grad():
-                model(inference_session=sess, frame_idx=0)
+                try:
+                    model(inference_session=sess, frame_idx=0)
+                except ValueError as e:
+                    # SAM 2 (transformers) sometimes keeps no memory for a seed and then
+                    # refuses the frame; seed the window again in a simpler way
+                    _log.warning(
+                        "SAM 2 refused seeds %s on frames %d to %d (mode %d): %s",
+                        {o: sorted(cur[o]) for o in ids},
+                        start,
+                        stop,
+                        mode,
+                        e,
+                    )
+                    if mode >= 2:
+                        break
+                    mode += 1
+                    continue
+                mode = 0
                 for res in model.propagate_in_video_iterator(sess, start_frame_idx=0):
                     m = (
                         proc.post_process_masks(
@@ -297,7 +336,10 @@ class Tracker:
             f = min(max(f, 0), n - 1)
             tracks[i].frame = f
             seeds.setdefault(f, {})[i + 1] = seed
-        for f, group in sorted(seeds.items()):
+        # one object per SAM 2 session: two objects seeded on the same frame make the
+        # transformers SAM 2 video model drop the memory of the first frame and fail
+        runs = [(f, {o: seed}) for f, group in sorted(seeds.items()) for o, seed in group.items()]
+        for f, group in runs:
             fwd = self._run(frames[f:], group, progress)
             for o, per in fwd.items():
                 for k, (m, s) in per.items():

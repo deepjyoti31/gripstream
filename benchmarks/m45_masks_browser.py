@@ -138,7 +138,8 @@ def main() -> int:
         wait_up(base + "/api/datasets")
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=args.chromium)
-            page = browser.new_page(viewport={"width": 1500, "height": 1000})
+            # bypass_csp: wait_for_function evaluates strings, which the dashboard CSP forbids
+            page = browser.new_page(viewport={"width": 1500, "height": 1000}, bypass_csp=True)
             page.goto(f"{base}/#ds={root.name}&ep={pos}")
             page.wait_for_selector("#masks-card:not([hidden])", timeout=30000)
             page.select_option("#masks-camera", cam)

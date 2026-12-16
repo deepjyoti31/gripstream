@@ -54,12 +54,28 @@ def episodes(sim: dict[str, np.ndarray]) -> list[Episode]:
     return out
 
 
+def click(mask: np.ndarray) -> list[float]:
+    """The object pixel nearest the object's centre (the centre of a T can be off it)."""
+    ys, xs = np.nonzero(mask)
+    cy, cx = ys.mean(), xs.mean()
+    i = int(np.argmin((ys - cy) ** 2 + (xs - cx) ** 2))
+    return [float(xs[i]) + 0.5, float(ys[i]) + 0.5]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--window", type=int, default=64)
     ap.add_argument("--threads", type=int, default=None)
+    ap.add_argument(
+        "--seed",
+        choices=("text", "click"),
+        default="text",
+        help="text: one text prompt per object (OWLv2 finds it); click: one click per object "
+        "on frame 0, on the object pixel nearest its centre (what a person does in the "
+        "dashboard)",
+    )
     args = ap.parse_args()
     sim = dict(np.load(args.sim))
     eps = episodes(sim)
@@ -68,10 +84,24 @@ def main() -> None:
 
         shutil.rmtree(args.out)
     pack(eps, args.out, PackOptions(profile="random_access"), name="pusht_sim")
-    prompts = [Prompt(label, text=text) for label, text in OBJECTS.values()]
     tracker = Tracker(window=args.window, threads=args.threads)
     t = time.time()
-    track_dataset(args.out, CAM, prompts, tracker=tracker)
+    done = [0]
+
+    def progress(n: int) -> None:
+        done[0] += n
+        print(f"tracked {done[0]} frames, {time.time() - t:.0f} s", flush=True)
+
+    if args.seed == "text":
+        prompts = [Prompt(label, text=text) for label, text in OBJECTS.values()]
+        track_dataset(args.out, CAM, prompts, tracker=tracker, progress=progress)
+    else:
+        for e in range(len(eps)):
+            clicks = [
+                Prompt(label, points=[click(sim[f"labels_{e}"][0] == k)], frame=0)
+                for k, (label, _) in OBJECTS.items()
+            ]
+            track_dataset(args.out, CAM, clicks, episodes=[e], tracker=tracker, progress=progress)
     seconds = time.time() - t
     masks = Masks.load(args.out)
     per_obj: dict[str, list[float]] = {label: [] for label, _ in OBJECTS.values()}
@@ -104,6 +134,7 @@ def main() -> None:
         "episodes": len(eps),
         "frames": int(sum(len(sim[f"labels_{e}"]) for e in range(len(eps)))),
         "size": list(sim["frames_0"].shape[1:3]),
+        "seed": args.seed,
         "models": tracker.describe(),
         "seconds": round(seconds, 1),
         "seconds_per_frame": round(seconds / max(1, sum(len(e.streams[CAM].data) for e in eps)), 2),
@@ -113,7 +144,8 @@ def main() -> None:
     }
     result["pass"] = all(v >= 0.8 for v in result["mean_iou"].values())
     (HERE / "results").mkdir(exist_ok=True)
-    (HERE / "results" / "m45_sim_masks.json").write_text(json.dumps(result, indent=1))
+    name = "m45_sim_masks.json" if args.seed == "text" else "m45_sim_masks_click.json"
+    (HERE / "results" / name).write_text(json.dumps(result, indent=1))
     print(
         json.dumps(
             {k: result[k] for k in ("mean_iou", "min_episode_iou", "seconds_per_frame", "pass")}
