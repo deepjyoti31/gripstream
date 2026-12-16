@@ -24,7 +24,7 @@ In the MVP:
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
 Later: see the v0.2 (M9 to M18), v0.3 (M19 to M28), v0.4 (M29 to M38) and v0.5 (M39 to
-M48) roadmaps below.
+M48) roadmaps and the core speed and compression milestones (M49 to M51) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -431,6 +431,34 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     command, and a Playwright run signing in through a local Keycloak as three users with
     different roles shows each user only the datasets and actions their role allows, with
     every write in the audit log.
+
+## Core speed and compression (M49 to M51)
+
+Agreed 2026-12-16 after measuring the loader and codecs on real ALOHA frames (4 cameras,
+480x640, 4 cores; research doc linked from the PRs). Done in order, one PR each, each with a
+real-data benchmark in `benchmarks/`. M52 to M54 (YUV output with colour conversion on the
+device, delta-coded low-dim streams, a shared-memory batch ring) wait for these results.
+
+50. **M49 uint8 images by default.** The loaders return camera frames as uint8 (HWC for NumPy
+    and JAX, CHW for torch) and scale them to float on the device: `GsxTorchDataset` and
+    `make_dataloader` gain `to_device()` helpers, the LeRobot adapter and `examples/` scale on
+    the GPU or CPU after collation. `image_dtype="float"` stays available. Done when: on real
+    ALOHA frames a worker produces at least 2x the samples per second at full resolution, the
+    bytes per batch drop 4x, and the M16 pusht loss parity still holds within 1.5 percent.
+51. **M50 Interleaved GOP shuffle.** A new `shuffle="interleave"` (the new default): each
+    worker keeps K GOP decoders open on chunks from different episodes (K defaults to 32) and
+    draws frames from them in random order through a small buffer, so every decoded frame is
+    used once and a batch spans about min(K, batch) episodes. Every sample still appears once
+    per epoch, deterministically per seed and rank. Done when: on real ALOHA data it is at
+    least 5x faster than `global` on the compact profile at full resolution with at least
+    min(K, batch) / 2 episodes per batch on average, and the M16 pusht loss parity against
+    LeRobot's shuffled loader holds within 1.5 percent.
+52. **M51 AV1 by default, one profile.** New packs store cameras as AV1 (SVT-AV1, CRF 42,
+    0.5 s GOP) and decode with dav1d; `--codec h264` stays available, and older shards keep
+    reading. The `compact` and `random_access` profiles become one default (`compact` keeps
+    the long GOP for whoever wants it). Done when: on real ALOHA cameras the default pack is
+    at least 2x smaller than the v0.5 default compact pack at equal or higher PSNR, global
+    shuffle is at least 4x faster than v0.5 compact, and packing is no more than 2x slower.
 
 ## Risks
 
