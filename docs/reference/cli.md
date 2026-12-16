@@ -35,6 +35,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 
@@ -82,7 +83,8 @@ gripstream inspect [OPTIONS] SOURCE
 Read a source dataset and write .gsx shards, manifest and norm stats.
 
 Packing is checkpointed after every shard: if it stops, run the same command with
---resume to carry on from the last finished shard.
+--resume to carry on from the last finished shard. RLDS sources can be read straight
+from a bucket or URL (gs://gresearch/robotics/<dataset>/0.1.0).
 
 ```
 gripstream pack [OPTIONS] SOURCE
@@ -116,6 +118,12 @@ gripstream pack [OPTIONS] SOURCE
 | `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
 | `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
 | `--encoder` | `auto` | Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a Jetson with it, else the CPU), jetson or cpu. |
+| `--distributed` |  | Pack on many worker processes: local (this machine), slurm (sbatch array job plus a merge job) or ray (Ray cluster). Workers share --out; see gripstream.format.distributed. |
+| `--procs` | `4` | Worker processes with --distributed. |
+| `--unit-episodes` |  | Episodes per work unit with --distributed (default: about 4 per worker). |
+| `--slurm-arg` |  | Extra #SBATCH line, e.g. --partition=cpu; repeatable. |
+| `--no-submit` |  | With --distributed slurm: write the job scripts only. |
+| `--ray-address` |  | With --distributed ray: cluster address (default: start Ray locally). |
 
 ## check
 
@@ -763,6 +771,58 @@ gripstream record [OPTIONS] OUT
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## distributed
+
+Run, follow and finish distributed packs (gripstream pack --distributed).
+
+```
+gripstream distributed [OPTIONS] COMMAND [ARGS]...
+```
+
+### distributed worker
+
+Claim and pack work units until none are left (run on as many machines as you like).
+
+```
+gripstream distributed worker [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--worker-id` |  | Name shown in the event log. |
+
+### distributed status
+
+Show units done, running and given up on.
+
+```
+gripstream distributed status [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON. |
+
+### distributed merge
+
+Merge the packed units into one dataset (Slurm's merge job runs this).
+
+```
+gripstream distributed merge [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
 
 ## rendition
 
