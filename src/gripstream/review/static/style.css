@@ -285,3 +285,8 @@ a.button-link:hover { border-color: var(--accent); }
 .lineage .node text { fill: var(--text-primary); font-size: 12px; }
 .lineage .node .sub { fill: var(--text-secondary); font-size: 10px; }
 @media (max-width: 900px) { .cat-layout { grid-template-columns: 1fr; height: auto; } }
+.cam .mask-overlay { position: absolute; pointer-events: none; image-rendering: pixelated; }
+.cam .mask-overlay.editing { pointer-events: auto; cursor: crosshair; outline: 1px dashed #efefef; }
+.mask-obj { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.mask-obj.active { font-weight: 600; }
+.mask-obj .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }

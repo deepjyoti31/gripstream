@@ -1415,6 +1415,10 @@ from gripstream.record.cli import record_cmd  # noqa: E402
 
 app.command("record")(record_cmd)
 
+from gripstream.masks.cli import masks_app  # noqa: E402
+
+app.add_typer(masks_app, name="masks")
+
 
 if __name__ == "__main__":
     app()

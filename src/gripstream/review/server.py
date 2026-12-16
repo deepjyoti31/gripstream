@@ -75,6 +75,7 @@ STATIC_TYPES = {
     "team.js": "text/javascript; charset=utf-8",
     "catalog.html": "text/html; charset=utf-8",
     "catalog.js": "text/javascript; charset=utf-8",
+    "masks.js": "text/javascript; charset=utf-8",
 }
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 COOKIE = "gs_session"
@@ -929,6 +930,103 @@ class ReviewApp:
                 labels.set(pos, ep)
         return ds.labels_for(pos) or {"segments": []}
 
+    # -- masks ------------------------------------------------------------------------------------
+
+    def masks_detail(self, ds_id: str, pos: int, user: Any = None) -> dict[str, Any]:
+        """Every camera's objects and RLE masks of one episode (`masks/` sidecar)."""
+        from gripstream.masks.store import Masks
+
+        ds = self.dataset(ds_id)
+        masks = Masks.load(ds.root)
+        ep = masks.episode(pos)
+        cams: dict[str, Any] = {}
+        if ep is not None:
+            for cam, objs in ep.objects.items():
+                cams[cam] = {
+                    "size": list(ep.sizes[cam]),
+                    "objects": [
+                        {
+                            "id": oid,
+                            "label": o.label,
+                            "source": o.source,
+                            "frames": {str(f): v["counts"] for f, v in sorted(o.frames.items())},
+                        }
+                        for oid, o in sorted(objs.items())
+                    ],
+                }
+        try:
+            self._may_edit(ds, user)
+            can_edit = True
+        except (Unauthorized, Forbidden):
+            can_edit = False
+        return {"labels": masks.labels, "cameras": cams, "can_edit": can_edit}
+
+    def save_masks(
+        self, ds_id: str, pos: int, body: dict[str, Any], user: Any = None
+    ) -> dict[str, Any]:
+        """Set (or clear, with null) the masks of some frames of some objects in one camera.
+        An object with `"id": null` is new (drawn by hand)."""
+        from gripstream.masks import rle
+        from gripstream.masks.store import Masks, _now
+
+        ds = self.dataset(ds_id)
+        self._may_edit(ds, user)
+        cam = body.get("camera")
+        meta = ds.manifest["streams"].get(cam) if isinstance(cam, str) else None
+        if meta is None or meta["kind"] != "camera":
+            raise ValueError("camera must name a camera stream")
+        h, w = (int(v) for v in meta["shape"][:2])
+        objects = body.get("objects")
+        if not isinstance(objects, list) or len(objects) > 100:
+            raise ValueError("objects must be a list of at most 100 objects")
+        with ds.edit_lock:
+            masks = Masks.load(ds.root)
+            if masks.dataset == ds.root.name:
+                masks.dataset = str(ds.manifest.get("name", masks.dataset))
+            ep = masks.episode(pos, create=True)
+            assert ep is not None
+            ep.index = int(ds.manifest["episodes"][pos]["index"])
+            if ep.sizes.get(cam, (h, w)) != (h, w):
+                raise ValueError(f"stored masks of {cam} are {ep.sizes[cam]}, not {(h, w)}")
+            for o in objects:
+                if not isinstance(o, dict) or not isinstance(o.get("frames"), dict):
+                    raise ValueError("an object is {id, label, frames: {frame: counts | null}}")
+                label = str(o.get("label") or "").strip()[:200]
+                if not label:
+                    raise ValueError("an object needs a label")
+                oid = o.get("id")
+                if oid is None:
+                    oid = masks.add_object(ep, cam, label, (h, w), source="human")
+                elif not isinstance(oid, int) or oid not in ep.objects.get(cam, {}):
+                    raise ValueError(f"no object {oid!r} in {cam}")
+                obj = ep.objects[cam][oid]
+                if obj.label != label:
+                    obj.label = label
+                    if label not in masks.labels:
+                        masks.labels.append(label)
+                for f, counts in o["frames"].items():
+                    frame = int(f)
+                    if not 0 <= frame < int(ds.manifest["episodes"][pos]["length"]):
+                        raise ValueError(f"frame {frame} is out of range")
+                    if counts is None:
+                        obj.frames.pop(frame, None)
+                        continue
+                    if not isinstance(counts, str) or len(counts) > 4 * h * w:
+                        raise ValueError("counts must be a COCO RLE string")
+                    if sum(rle.from_string(counts)) != h * w:
+                        raise ValueError(f"frame {frame}: RLE does not cover {h}x{w} pixels")
+                    obj.frames[frame] = {"counts": counts, "edited": True}
+                if obj.source == "model":
+                    obj.source = "model+human"
+                obj.updated, obj.by = _now(), getattr(user, "name", None)
+                if not obj.frames:
+                    del ep.objects[cam][oid]
+            if cam in ep.objects and not ep.objects[cam]:
+                del ep.objects[cam]
+                ep.sizes.pop(cam, None)
+            masks.save_episode(ep)
+        return self.masks_detail(ds_id, pos, user)
+
     # -- catalog -----------------------------------------------------------------------------------
 
     def _need_catalog(self) -> Any:
@@ -1277,7 +1375,7 @@ class _Handler(BaseHTTPRequestHandler):
         raise KeyError("not found")
 
     def _put(self) -> None:
-        parts, body, app = self._route(), self._body(), self.app
+        parts, body, app = self._route(), self._body(16_000_000), self.app
         if parts == ["api", "me", "password"] and app.team is not None:
             user = self._need_user()
             return self._session_reply(user, app.change_password(user, body))
@@ -1294,6 +1392,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json(app.save_edits(ds.id, pos, body, user))
             if parts[5] == "steps":
                 return self._json(app.save_steps(ds.id, pos, body, user))
+            if parts[5] == "masks":
+                return self._json(app.save_masks(ds.id, pos, body, user))
             if parts[5] == "final":
                 admin = self._need_admin()
                 return self._json(app.save_final(ds.id, pos, body, admin))
@@ -1371,6 +1471,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(
                         200, jpg, "image/jpeg", {"Cache-Control": "private, max-age=3600"}
                     )
+                if len(parts) == 5 and parts[4] == "masks":
+                    return self._json(app.masks_detail(ds.id, pos, user))
                 if len(parts) == 5 and parts[4] == "similar":
                     return self._json(app.similar(ds.id, pos, int(q.get("k") or 8)))
                 if len(parts) == 5 and parts[4] == "moments":

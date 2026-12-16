@@ -75,6 +75,12 @@ class GsxFrameDataset:
         piece; timestamps stay those of the source. False reads the stored episodes as they
         are; an `Edits` object applies those edits instead. `episodes` still names source
         positions (all pieces of each).
+    masks: True (or a list of camera names) adds `<camera>_mask` for every loaded camera
+        with object masks in the dataset's `masks/` sidecar (see `gripstream.masks`): a
+        uint8 `(H, W)` label image (resized with nearest-neighbour to `image_size`), each
+        pixel the 1-based place of its object's label in `mask_labels`, 0 for background
+        and for frames or episodes without masks. With the camera in `delta_timestamps` it
+        gains the same time axis. Local datasets only.
 
     Depth streams come out as float32 metres with invalid pixels set to 0, `(1, H, W)` for the
     "chw" layout or `(H, W, 1)` for "hwc". Point cloud streams (kind `points`) come out as
@@ -101,6 +107,7 @@ class GsxFrameDataset:
         use_renditions: bool = True,
         language: Any = None,
         edits: Any = True,
+        masks: Any = False,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -197,6 +204,24 @@ class GsxFrameDataset:
         self.language: LanguageTable | None = None
         if language is not None and language is not False:
             self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
+        self.masks: Any = None
+        self.mask_labels: list[str] = []
+        self.mask_cameras: list[str] = []
+        if masks is not None and masks is not False:
+            from gripstream.masks.store import Masks
+
+            if self.ds.remote:
+                raise ValueError("masks= needs a local dataset")
+            self.masks = Masks.load(self.ds.root)
+            cams = [s for s in self.streams if self.kinds[s] is StreamKind.CAMERA]
+            if masks is not True:
+                bad = [c for c in masks if c not in cams]
+                if bad:
+                    raise KeyError(f"masks: {bad} are not loaded camera streams")
+                cams = list(masks)
+            have = set(self.masks.cameras())
+            self.mask_cameras = [c for c in cams if c in have or masks is not True]
+            self.mask_labels = list(self.masks.labels)
         self._norm = {
             k: (
                 np.asarray(v["mean"], dtype=np.float32),
@@ -303,6 +328,8 @@ class GsxFrameDataset:
                     src = self._src.get(name, name)
                     item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
                 item[f"{name}_is_pad"] = pad
+                if name in self.mask_cameras:
+                    item[f"{name}_mask"] = np.stack([self._mask(ep, name, int(x)) for x in idx])
             else:
                 key = (ep, -1 if piece is None else piece.part, name)
                 if self._is_aligned(key, ts, anchor_ts):
@@ -326,9 +353,23 @@ class GsxFrameDataset:
                 else:
                     src = self._src.get(name, name)
                     item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1)[0])
+                if name in self.mask_cameras:
+                    item[f"{name}_mask"] = self._mask(ep, name, j)
         for pc_name, spec in self.point_clouds.items():
             self._add_cloud(item, int(i), ep, piece, t0, pc_name, spec)
         return item
+
+    def _mask(self, ep: int, name: str, frame: int) -> npt.NDArray[np.uint8]:
+        """The label image of camera `name` at stored frame `frame` of episode `ep`."""
+        e = self.masks.episode(ep) if self.masks is not None else None
+        if e is not None and name in e.sizes:
+            out = e.label_image(name, frame, self.mask_labels)
+        else:
+            h, w = self.ds.manifest["streams"][name]["shape"][:2]
+            out = np.zeros((int(h), int(w)), np.uint8)
+        if self.image_size is not None:
+            out = resize_frames(out, self.image_size, self.resize_mode, StreamKind.DEPTH)
+        return np.ascontiguousarray(out)
 
     def _frame_at(
         self, ep: int, piece: Piece | None, name: str, t: npt.NDArray[np.float64]
