@@ -201,6 +201,56 @@ def _stamp_ns(msg: Any) -> int | None:
     return ns or None
 
 
+def leaf_sizes(value: Any) -> list[int]:
+    """Lengths of the array and sequence leaves `flatten_numeric` walks, in the same order, so
+    a flat vector can be put back into a message of the same shape (`gripstream play`)."""
+    if isinstance(value, np.ndarray):
+        return [int(value.size)] if value.dtype.kind in "biuf" else []
+    if isinstance(value, (list, tuple)):
+        if value and all(isinstance(v, (int, float, bool, np.number)) for v in value):
+            return [len(value)]
+        out: list[int] = []
+        for v in value:
+            out.extend(leaf_sizes(v))
+        return out
+    if is_dataclass(value):
+        names = {f.name for f in fields(value)}
+        if {"layout", "data"} <= names:
+            return leaf_sizes(cast(Any, value).data)
+        out = []
+        for f in fields(value):
+            if f.name in ("header", "__msgtype__") or f.name.endswith("covariance"):
+                continue
+            out.extend(leaf_sizes(getattr(value, f.name)))
+        return out
+    return []
+
+
+def ros_origin(p: _Plan, msg: Any, msgtype: str) -> dict[str, Any]:
+    """Where a stream came from, kept in the manifest (`"ros"`) so `gripstream play` can
+    publish it back with its topic and message type: topic, type, field, frame id, image
+    encoding or compressed format, joint names and the flat vector's leaf sizes."""
+    out: dict[str, Any] = {"topic": p.topic, "type": _norm_type(msgtype)}
+    if p.field:
+        out["field"] = p.field
+    header = getattr(msg, "header", None)
+    frame = getattr(header, "frame_id", None)
+    if frame:
+        out["frame_id"] = str(frame)
+    sub = _get(msg, p.field)
+    if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
+        if hasattr(sub, "encoding"):
+            out["encoding"] = str(sub.encoding)
+        elif hasattr(sub, "format"):
+            out["format"] = str(sub.format)
+    elif p.kind not in (StreamKind.POINTS, StreamKind.AUDIO):
+        names = getattr(sub, "name", None)
+        if isinstance(names, (list, tuple)) and names and all(isinstance(n, str) for n in names):
+            out["names"] = [str(n) for n in names]
+        out["sizes"] = leaf_sizes(sub)
+    return out
+
+
 class UnsupportedImage(ValueError):
     """An Image message that cannot become the stream it was planned as."""
 
@@ -568,6 +618,7 @@ class ROSReader(Reader):
         intrinsics: dict[str, dict[str, Any]] = {}
         units: dict[str, float] = {}
         audio: dict[str, Any] | None = None
+        origin: dict[str, dict[str, Any]] = {}
         with self._open(rec) as reader:
             if any(p.kind is StreamKind.AUDIO for p in plans):
                 try:
@@ -592,6 +643,8 @@ class ROSReader(Reader):
                 for p in by_topic[conn.topic]:
                     if p.name in skipped:
                         continue
+                    if p.name not in origin:
+                        origin[p.name] = ros_origin(p, msg, conn.msgtype)
                     try:
                         v = self._convert(p, msg, conn.msgtype)
                         if p.kind is StreamKind.DEPTH and p.name not in units:
@@ -666,6 +719,7 @@ class ROSReader(Reader):
                 "skipped_streams": skipped,
                 "intrinsics": {k: v for k, v in intrinsics.items() if k in streams},
                 "depth_units": {k: v for k, v in units.items() if k in streams},
+                "ros": {k: v for k, v in origin.items() if k in streams},
                 **({"sample_rates": rates} if rates else {}),
             },
         )

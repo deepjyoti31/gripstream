@@ -26,6 +26,16 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   a pad mask; the dashboard plays tactile streams as videos and audio as a waveform with
   sound. Real-data check: `benchmarks/m46_sensors_real.py`.
 
+- Play to ROS 2 (M47): `gripstream play` publishes packed episodes to ROS 2 topics with
+  their original message types (Image, CompressedImage as PNG, depth with CameraInfo,
+  PointCloud2, JointState, WrenchStamped, audio, and any other message of numbers), with
+  `/clock`, rate control, loop, episode selection and per-stream topic overrides; streams
+  from other sources get topics by kind. `pack` now keeps each ROS stream's origin in the
+  manifest (`"ros"`). A small ROS 2 node (any Python with rclpy, like `record --ros-python`)
+  does the timing. `gripstream.play.Player` is the Python API for hardware-in-the-loop
+  tests. Real check: `benchmarks/m47_play_record.py` (TUM RGB-D, recording a play gives the
+  same fingerprint).
+
 ### Changed
 - The loader counts frames of the anchor stream when another stream runs faster than it, so
   an episode no longer yields repeated last frames (or fails) when a faster stream sets the

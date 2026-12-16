@@ -1,0 +1,170 @@
+"""`gripstream play`: messages rebuilt from packed samples, and (with ROS 2) a live play."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("rosbags")
+pytest.importorskip("av")
+
+from gripstream.format import GsxDataset, PackOptions  # noqa: E402
+from gripstream.format.writer import pack  # noqa: E402
+from gripstream.ingest.ros import ROSReader  # noqa: E402
+from gripstream.play import MessageBuilder, Player, default_topic, plan_topics  # noqa: E402
+from gripstream.play.messages import typestore  # noqa: E402
+from gripstream.schema import StreamKind  # noqa: E402
+from gripstream.testing import make_episode  # noqa: E402
+from gripstream.testing.ros_fake import write_fake_rosbag  # noqa: E402
+
+LOSSLESS = PackOptions(codec="ffv1")
+
+
+def _write_bag(player: Player, out: Path, episodes: list[int]) -> list[Path]:
+    """Player messages written into MCAP bags (one per episode), the way a live recorder
+    would see them on the wire."""
+    from rosbags.rosbag2 import StoragePlugin
+    from rosbags.rosbag2 import Writer as Writer2
+
+    store = typestore()
+    paths = []
+    for pos in episodes:
+        path = out / f"ep{pos}"
+        with Writer2(path, version=9, storage_plugin=StoragePlugin.MCAP) as w:
+            conns: dict[str, object] = {}
+            for stamp, topic, msgtype, data in player.messages(pos, base_ns=1_800_000_000 * 10**9):
+                if topic not in conns:
+                    conns[topic] = w.add_connection(topic, msgtype, typestore=store)
+                w.write(conns[topic], stamp, data)
+        paths.append(path)
+    return paths
+
+
+def test_play_round_trip_same_fingerprint(tmp_path: Path) -> None:
+    bags = tmp_path / "bags"
+    for i in range(2):
+        write_fake_rosbag(bags / f"run{i}", "mcap", index=i, depth=True, sensors=True)
+    src = ROSReader(bags)
+    original = pack(src, tmp_path / "orig.gsx", LOSSLESS)
+    streams = original["streams"]
+    assert streams["observation.state"]["ros"]["type"] == "sensor_msgs/msg/JointState"
+    assert streams["observation.state"]["ros"]["field"] == "position"
+    assert streams["observation.images.wrist"]["ros"]["format"] == "png"
+    player = Player(tmp_path / "orig.gsx")
+    topics = {t: m for t, m, _ in player.topics()}
+    assert topics["/wrist/image/compressed"] == "sensor_msgs/msg/CompressedImage"
+    assert topics["/camera/depth/camera_info"] == "sensor_msgs/msg/CameraInfo"
+    assert topics["/ft_sensor/wrench"] == "geometry_msgs/msg/WrenchStamped"
+    replay_dir = tmp_path / "replay"
+    _write_bag(player, replay_dir, [0, 1])
+    again = pack(ROSReader(replay_dir), tmp_path / "again.gsx", LOSSLESS)
+    assert again["fingerprint"] == original["fingerprint"]
+    a, b = GsxDataset(tmp_path / "orig.gsx"), GsxDataset(tmp_path / "again.gsx")
+    for pos in range(2):
+        for name in a.stream_names:
+            np.testing.assert_array_equal(a.timestamps(pos, name), b.timestamps(pos, name))
+    assert b.manifest["streams"]["observation.depth.camera"]["intrinsics"] == pytest.approx(
+        a.manifest["streams"]["observation.depth.camera"]["intrinsics"]
+    )
+
+
+def test_play_non_ros_dataset(tmp_path: Path) -> None:
+    eps = [
+        make_episode(i, num_frames=8, image_size=(12, 16), depth_cameras=1, state_dim=4)
+        for i in range(2)
+    ]
+    pack(eps, tmp_path / "ds.gsx", LOSSLESS)
+    ds = GsxDataset(tmp_path / "ds.gsx")
+    specs = {s.stream: s for s in plan_topics(ds.manifest)}
+    assert specs["observation.images.cam0"].topic == "/cam0/image_raw"
+    assert specs["observation.state"].msgtype == "sensor_msgs/msg/JointState"
+    assert specs["action"].msgtype == "std_msgs/msg/Float64MultiArray"
+    assert default_topic("observation.wrench.ft", StreamKind.WRENCH, "float32") == (
+        "/ft/wrench",
+        "geometry_msgs/msg/WrenchStamped",
+    )
+    player = Player(tmp_path / "ds.gsx")
+    msgs = list(player.messages(0))
+    stamps = [m[0] for m in msgs]
+    assert stamps == sorted(stamps)
+    store = typestore()
+    by_topic: dict[str, list[object]] = {}
+    for _, topic, msgtype, data in msgs:
+        by_topic.setdefault(topic, []).append(store.deserialize_cdr(data, msgtype))
+    img = by_topic["/cam0/image_raw"][3]
+    src = ds.read(0, "observation.images.cam0", 3, 4)[0]
+    assert img.encoding == "rgb8"  # type: ignore[attr-defined]
+    np.testing.assert_array_equal(np.asarray(img.data).reshape(src.shape), src)  # type: ignore[attr-defined]
+    js = by_topic["/joint_states"][0]
+    np.testing.assert_array_equal(
+        np.asarray(js.position, dtype=np.float32),  # type: ignore[attr-defined]
+        ds.read(0, "observation.state", 0, 1)[0],
+    )
+    # overrides: another topic and type, and a stream left out
+    player2 = Player(
+        tmp_path / "ds.gsx",
+        overrides={
+            "action": {"topic": "/cmd", "type": "std_msgs/Float32MultiArray"},
+            "observation.images.cam0": None,
+        },
+    )
+    tops = {t: m for t, m, _ in player2.topics()}
+    assert tops["/cmd"] == "std_msgs/msg/Float32MultiArray"
+    assert "/cam0/image_raw" not in tops
+
+
+def test_generic_message_types() -> None:
+    b = MessageBuilder()
+    from gripstream.ingest.ros import flatten_numeric
+    from gripstream.play.messages import TopicSpec
+
+    spec = TopicSpec("observation.imu", "/imu", "sensor_msgs/msg/Imu", StreamKind.STATE)
+    vec = np.arange(10, dtype=np.float32)
+    data = b.message(spec, vec, 123_000_000_001)
+    msg = b.store.deserialize_cdr(data, "sensor_msgs/msg/Imu")
+    assert flatten_numeric(msg) == list(vec.astype(float))
+    assert msg.header.stamp.sec == 123 and msg.header.stamp.nanosec == 1
+    bad = TopicSpec("x", "/x", "sensor_msgs/msg/Imu", StreamKind.STATE)
+    with pytest.raises(ValueError, match="do not fill"):
+        b.message(bad, np.zeros(4), 0)
+
+
+def _ros_python() -> str | None:
+    """python3.12 with rclpy from /opt/ros/jazzy, if this machine has it."""
+    if not Path("/opt/ros/jazzy/setup.bash").exists() or not shutil.which("python3.12"):
+        return None
+    return "python3.12"
+
+
+def _ros_env() -> dict[str, str]:
+    out = subprocess.run(
+        ["bash", "-c", "source /opt/ros/jazzy/setup.bash && env -0"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    env = dict(kv.split("=", 1) for kv in out.decode().split("\0") if "=" in kv)
+    env["ROS_DOMAIN_ID"] = str(40 + os.getpid() % 50)
+    env.pop("VIRTUAL_ENV", None)
+    return env
+
+
+@pytest.mark.skipif(_ros_python() is None, reason="needs ROS 2 Jazzy and python3.12")
+def test_live_play_timing(tmp_path: Path) -> None:
+    eps = [make_episode(i, num_frames=20, fps=20.0, image_size=(12, 16)) for i in range(2)]
+    pack(eps, tmp_path / "ds.gsx", LOSSLESS)
+    with Player(
+        tmp_path / "ds.gsx", ros_python=_ros_python(), env=_ros_env(), delay=0.3, gap=0.1
+    ) as p:
+        stats = p.play([0, 1])
+        assert stats is not None
+        assert stats.published == stats.messages > 0
+        assert stats.late_ms(99) < 5.0
+        assert 1.9 < stats.seconds < 4.0  # two 1 s episodes and a 0.1 s gap at 1x
+        p.set_rate(4.0)
+        stats2 = p.play([0])
+        assert stats2 is not None and stats2.seconds < 1.0
