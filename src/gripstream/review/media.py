@@ -62,7 +62,7 @@ def tactile_display_range(ds: GsxDataset, ep: int, name: str) -> tuple[float, fl
     return (lo, hi) if hi > lo else (lo, lo + 1.0)
 
 
-def tactile_rgb(frames: np.ndarray, lo: float, hi: float) -> np.ndarray:
+def tactile_rgb(frames: Any, lo: float, hi: float) -> Any:
     """(n, h, w[, c]) tactile frames of any dtype to (n, h, w, 3) uint8 for display."""
 
     if frames.ndim == 3:
