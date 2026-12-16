@@ -13,7 +13,19 @@ LeRobot's PushT simulation as the robot and a scripted sweep as the policy (no h
         --episode-time 10 --reset-time 0
 
 In a terminal, space starts and stops an episode, `d` discards the current one and `q` ends the
-session. Each episode is encoded and quality-checked in the background while the next one
+session.
+
+With `--operator-port 8765` the teleop operator app runs instead (open http://<robot>:8765/ on a
+phone, tablet or laptop): the person collecting data picks up each prompt from `--prompts`
+(a text file, one per line), starts and stops episodes, keeps or discards each one, sees live
+camera previews and warnings, and the session ends when every prompt has a kept episode:
+
+    python examples/record_lerobot.py data/pusht_ops_gsx --sim pusht --prompts prompts.txt \
+        --operator-port 8765 --operator-host 0.0.0.0 --token SECRET --reset-time 5
+
+From another machine add `?token=SECRET` to the page address.
+
+Each episode is encoded and quality-checked in the background while the next one
 records; `gripstream info` and `gripstream review` work on the folder afterwards.
 """
 
@@ -86,6 +98,11 @@ def main() -> None:
     ap.add_argument("--episode-time", type=float, default=60.0, help="seconds per episode")
     ap.add_argument("--reset-time", type=float, default=10.0, help="seconds between episodes")
     ap.add_argument("--task", default=None, help="task text stored with every episode")
+    ap.add_argument("--operator-port", type=int, help="serve the operator app on this port")
+    ap.add_argument("--operator-host", default="127.0.0.1", help="0.0.0.0: the whole network")
+    ap.add_argument("--token", help="token that other machines must send (operator app)")
+    ap.add_argument("--prompts", help="task prompts for the operator app, one per line")
+    ap.add_argument("--min-length", type=float, help="warn below this many seconds")
     args = ap.parse_args()
 
     teleop: Any = None
@@ -110,24 +127,10 @@ def main() -> None:
             print(f"episode {info.index} {info.status}: {info.error}")
 
     try:
-        with Recorder(args.out, task=task, on_event=show) as rec:
-            control = EpisodeControl(rec, max_episodes=args.episodes, task=task)
-            keys = KeyControl(control)
-            if keys.available():
-                keys.start()
-                print("space: start or stop an episode, d: discard it, q: quit")
-            stats = record_lerobot(
-                robot,
-                rec,
-                teleop=teleop,
-                policy=policy,
-                fps=args.fps,
-                episode_time_s=args.episode_time,
-                reset_time_s=args.reset_time,
-                control=control,
-            )
-            keys.stop()
-            print("finishing: packing the last episodes")
+        if args.operator_port is not None or args.prompts:
+            stats = run_operator_app(args, robot, teleop, policy, task, show)
+        else:
+            stats = run_keys(args, robot, teleop, policy, task, show)
         print(
             f"{stats['episodes']} episodes, {stats['steps']} steps, {stats['late_steps']} late "
             f"(slowest step {stats['max_step_ms']:.1f} ms); dataset in {args.out}"
@@ -136,6 +139,87 @@ def main() -> None:
         if teleop is not None:
             teleop.disconnect()
         robot.disconnect()
+
+
+def run_operator_app(
+    args: argparse.Namespace, robot: Any, teleop: Any, policy: Any, task: Any, show: Any
+) -> dict[str, Any]:
+    """Episodes driven from the operator app in a browser."""
+    from gripstream.record import (
+        LiveChecks,
+        LiveMonitor,
+        OperatorApp,
+        PromptQueue,
+        RecordService,
+        load_prompts,
+    )
+
+    with Recorder(args.out, task=task, on_event=show) as rec:
+        control = EpisodeControl(rec, task=task)
+        prompts = PromptQueue(
+            load_prompts(args.prompts) if args.prompts else None,
+            state_path=rec.spill / "prompts.json",
+        )
+        checks = LiveChecks(min_episode_s=args.min_length, max_episode_s=args.episode_time)
+        app = OperatorApp(
+            rec,
+            control,
+            monitor=LiveMonitor(checks, names=rec.names),
+            prompts=prompts,
+            reset_s=args.reset_time,
+        )
+        service = RecordService(
+            rec,
+            control,
+            status_host=args.operator_host,
+            status_port=args.operator_port or 8765,
+            status_token=args.token,
+            operator=app,
+        ).start()
+        assert service.server is not None
+        print(f"operator app: http://{args.operator_host}:{service.server.port}/")
+        try:
+            stats = record_lerobot(
+                robot,
+                rec,
+                teleop=teleop,
+                policy=policy,
+                fps=args.fps,
+                episode_time_s=args.episode_time,
+                num_episodes=None,
+                control=control,
+                wait_for_start=True,
+            )
+        finally:
+            app.close()  # a stopped episode still waiting for keep or discard is kept
+            service.close()
+        print("finishing: packing the last episodes")
+    return stats
+
+
+def run_keys(
+    args: argparse.Namespace, robot: Any, teleop: Any, policy: Any, task: Any, show: Any
+) -> dict[str, Any]:
+    """Episodes driven by the terminal keys."""
+    with Recorder(args.out, task=task, on_event=show) as rec:
+        control = EpisodeControl(rec, max_episodes=args.episodes, task=task)
+        keys = KeyControl(control)
+        if keys.available():
+            keys.start()
+            print("space: start or stop an episode, d: discard it, q: quit")
+        stats = record_lerobot(
+            robot,
+            rec,
+            teleop=teleop,
+            policy=policy,
+            fps=args.fps,
+            episode_time_s=args.episode_time,
+            reset_time_s=args.reset_time,
+            control=control,
+        )
+        keys.stop()
+        print("finishing: packing the last episodes")
+    return stats
 
 
 if __name__ == "__main__":

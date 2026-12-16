@@ -40,6 +40,7 @@ class EpisodeControl:
         self.recorder = recorder
         self.start_guard = start_guard  # returns False to refuse a start (e.g. disk low)
         self.refused = 0
+        self.operator_app: Any = None  # an OperatorApp takes over commands when set
         self.auto_start = auto_start
         self.idle_stop_s = idle_stop_s
         self.max_duration_s = max_duration_s
@@ -82,7 +83,7 @@ class EpisodeControl:
                 if now - self._started >= self.max_duration_s:
                     self.stop()
 
-    def start(self, task: str | None = None) -> int | None:
+    def start(self, task: str | None = None, metadata: dict[str, Any] | None = None) -> int | None:
         with self._lock:
             if self.done:
                 return None
@@ -95,7 +96,9 @@ class EpisodeControl:
                 return None
             self._started = self.clock()
             self._last_data = self._started
-            return self.recorder.start_episode(task=task if task is not None else self.task)
+            return self.recorder.start_episode(
+                task=task if task is not None else self.task, metadata=metadata
+            )
 
     def stop(self) -> EpisodeInfo | None:
         with self._lock:

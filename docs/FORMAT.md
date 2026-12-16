@@ -19,6 +19,7 @@ dataset/
   scores.json        optional: learned quality score per episode (gripstream score)
   reviews.json       optional: every reviewer's own review (gripstream review --team)
   queues.json        optional: review queues (gripstream review --team)
+  operators.json     optional: who recorded each episode (record --operator); see below
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -382,6 +383,21 @@ shape of an `annotations.json` entry; `final` is an admin's override:
                      "reviews_per_episode": int, "assignees": [user] | null,
                      "created": ISO-8601 UTC, "created_by": user, "closed": bool}}}
 ```
+
+`operators.json` is written by the teleop operator app (`gripstream record --operator`,
+`gripstream.record.OperatorApp`) and read with `gripstream.record.read_operators`:
+
+```
+{"version": 1,
+ "episodes": {"<position>": {"index": int, "operator": str | null, "task": str | null,
+                             "duration_s": float, "warnings": [live check],
+                             "recorded_at": ISO-8601}},
+ "discarded": [{"index", "operator", "task", "duration_s", "warnings", "at"}],
+ "failed": [{"index", "operator", "task", "status": "rejected" | "failed", "error", "at"}]}
+```
+
+Live checks are `frozen_camera`, `dropped_stream`, `no_data`, `gripper_idle`,
+`episode_too_short` and `episode_too_long`.
 
 In team mode `annotations.json` holds the consensus (final rating, else the majority once an
 episode has enough ratings; tags merged, notes joined with author names), so every reader of

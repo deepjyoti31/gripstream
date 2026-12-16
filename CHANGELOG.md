@@ -8,6 +8,13 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Teleop operator app (M43): `gripstream record --operator` serves a phone-friendly page with
+  a task prompt queue (`--prompts`), live camera previews, start, stop, keep and discard,
+  live warnings (frozen camera, dropped stream, idle gripper, episode too short or long),
+  a reset countdown and per-operator stats (`operators.json` sidecar). `LiveMonitor`,
+  `OperatorApp`, `PromptQueue`; `record_lerobot(wait_for_start=True)` and
+  `examples/record_lerobot.py --operator-port`. Checked in headless Chromium against the
+  PushT sim (`benchmarks/m43_operator_pusht.py`).
 - Force-torque, tactile and audio streams (M46): stream kinds `wrench` (6-axis), `tactile`
   (FFV1 keyframes, lossless) and `audio` (FLAC for int16, bit-exact; `--audio-codec opus`
   for smaller lossy audio; zstd for other dtypes), shard format v5; older versions cannot
@@ -39,6 +46,15 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- Distributed packing (M42): `gripstream pack --distributed local|slurm|ray --procs N`
+  splits a source into work units that workers claim from the shared output folder, pack
+  and commit atomically; a merge step writes one dataset with the same fingerprint as a
+  single-process pack (deterministic codecs). A killed worker loses only its open unit;
+  `--resume` keeps committed units; `gripstream distributed status|merge|worker`. Slurm
+  submits an array job plus a dependent merge job; Ray runs workers as retried tasks. RLDS
+  sources can be read straight from object storage or HTTP(S) (`gs://gresearch/robotics/...`,
+  anonymous for public buckets). `benchmarks/oxe_pack.py` packs Open X-Embodiment datasets
+  from the public bucket.
 - Hardware video on Jetson (M31): `--encoder auto|jetson|cpu` on `pack` and `record` uses
   NVENC through JetPack's GStreamer plugins (`gripstream.hwvideo`), falling back to the CPU
   per stream. `record` encodes cameras live, so spill files hold H.264 instead of raw

@@ -387,6 +387,9 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     the same input, 4 worker processes pack at least 3x faster than 1, killing a worker loses
     only its open work unit, and at least 10 OXE datasets pack end to end from the public
     bucket (the full OXE run is Deep's call on larger hardware).
+    Status: done on a 4-core machine (see `docs/benchmarks.md`): fingerprints match on FFV1,
+    4 one-core workers pack 3.13x faster than 1, a killed worker costs one unit, and 10 whole
+    OXE datasets (4,814 episodes, 36.9 GB) pack from the bucket in 14 minutes.
 44. **M43 Teleop operator app.** A browser screen served by `record --service` (M32) for the
     person collecting data: a queue of task prompts, live camera previews, start, stop, keep
     and discard controls, warnings from live quality checks (frozen camera, dropped topic,
