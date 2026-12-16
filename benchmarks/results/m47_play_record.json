@@ -1,0 +1,145 @@
+{
+ "bags": [
+  "fr1_xyz",
+  "fr1_rpy"
+ ],
+ "cores": 4,
+ "pack_s": 20.3,
+ "play_exit_code": 0,
+ "play_wall_s": 74.7,
+ "record_exit_code": 0,
+ "play_log_tail": [
+  "playing 2 episode(s) on 5 topics at 1.0x",
+  "episode 0 sent",
+  "episode 1 sent",
+  "published 35310 messages in 80.284 s; late p50 0.124 ms, p99 1.971 ms"
+ ],
+ "record_log_tail": [
+  "episode 1 21.1 s: imu=10506, depth.camera=525, images.camera_rgb=524",
+  "episode 1 26.3 s: imu=13100, depth.camera=674, images.camera_rgb=675",
+  "episode 1 30.4 s: imu=15158, depth.camera=798, images.camera_rgb=798",
+  "episode 1 stopped: 30.4 s, packing",
+  "slowest message 90.9 ms",
+  "finishing: packing the last episodes",
+  "episode 1 packed in 12.6 s, quality warn (timestamp_gap, truncated_stream)",
+  "done: /tmp/m47/recorded.gsx has 2 episodes, 29228 frames"
+ ],
+ "play_timing": {
+  "episodes": [
+   0,
+   1
+  ],
+  "messages": 35310,
+  "published": 35310,
+  "seconds": 80.284,
+  "late_ms_p50": 0.124,
+  "late_ms_p99": 1.971,
+  "late_ms_max": 5.311
+ },
+ "receive_spread": {
+  "/imu": {
+   "messages": 26490,
+   "p50_ms": 0.121,
+   "p99_ms": 76.147,
+   "max_ms": 101.624
+  },
+  "/camera/rgb/image_color": {
+   "messages": 1521,
+   "p50_ms": 0.593,
+   "p99_ms": 13.807,
+   "max_ms": 54.316
+  }
+ },
+ "compare": {
+  "episodes": [
+   2,
+   2
+  ],
+  "fingerprints": [
+   "204c62926de5abc456033c03e6e1fc728e00b54bc49c0e43e6ab76c051564eb4",
+   "204c62926de5abc456033c03e6e1fc728e00b54bc49c0e43e6ab76c051564eb4"
+  ],
+  "fingerprint_equal": true,
+  "same_streams": true,
+  "per_episode": [
+   {
+    "observation.depth.camera": {
+     "samples": [
+      722,
+      722
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    },
+    "observation.images.camera_rgb": {
+     "samples": [
+      723,
+      723
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    },
+    "observation.imu": {
+     "samples": [
+      14070,
+      14070
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    }
+   },
+   {
+    "observation.depth.camera": {
+     "samples": [
+      798,
+      798
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    },
+    "observation.images.camera_rgb": {
+     "samples": [
+      798,
+      798
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    },
+    "observation.imu": {
+     "samples": [
+      15158,
+      15158
+     ],
+     "timestamps_equal": true,
+     "bit_exact": true
+    }
+   }
+  ]
+ },
+ "solo_play_timing": {
+  "episodes": [
+   0
+  ],
+  "messages": 16960,
+  "published": 16960,
+  "seconds": 30.893,
+  "late_ms_p50": 0.107,
+  "late_ms_p99": 1.103,
+  "late_ms_max": 4.557
+ },
+ "solo_receive_spread": {
+  "/imu": {
+   "messages": 13974,
+   "p50_ms": 0.094,
+   "p99_ms": 3.167,
+   "max_ms": 99.432
+  },
+  "/camera/rgb/image_color": {
+   "messages": 723,
+   "p50_ms": 0.244,
+   "p99_ms": 11.618,
+   "max_ms": 13.851
+  }
+ },
+ "passed": true
+}

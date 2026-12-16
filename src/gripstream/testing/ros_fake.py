@@ -22,6 +22,7 @@ def write_fake_rosbag(
     image_size: tuple[int, int] = (24, 32),
     joint_rate_mult: int = 3,
     depth: bool = False,
+    sensors: bool = False,
 ) -> Path:
     """Write one episode as a ROS recording and return the path to read it from.
 
@@ -34,6 +35,11 @@ def write_fake_rosbag(
     (CompressedImage, PNG so it is lossless), `/joint_states` (JointState at
     `joint_rate_mult` times the camera rate) and `/cmd/joint_position` (Float64MultiArray).
     Frames and joint values come from `make_episode(index, ...)` with two cameras.
+
+    With `sensors` (ROS 2 flavors), also writes `/ft_sensor/wrench` (WrenchStamped at the
+    joint rate), `/gelsight/image_raw` (Image, rgb8, a tactile sensor), `/audio/audio`
+    (audio_common_msgs AudioDataStamped, 0.1 s blocks of S16LE mono) and `/audio/audio_info`;
+    the values are `fake_sensor_data(...)` with the same arguments.
     """
     from PIL import Image
     from rosbags.typesys import Stores, get_typestore
@@ -133,6 +139,12 @@ def write_fake_rosbag(
                 ),
             )
         )
+    if sensors:
+        if ros1:
+            raise ValueError("sensors are written for ROS 2 flavors only")
+        store = _register_audio_types(store)
+        T = store.types  # noqa: N806
+        msgs.extend(_sensor_messages(T, header, index, num_frames, fps, joint_rate_mult))
     msgs.sort(key=lambda m: m[2])
 
     if ros1:
@@ -240,3 +252,122 @@ def _depth_messages(
         ("/camera/depth/camera_info", "sensor_msgs/msg/CameraInfo", ns, info),
         ("/camera/depth/points", "sensor_msgs/msg/PointCloud2", ns, cloud),
     ]
+
+
+AUDIO_RATE = 16000
+AUDIO_BLOCK = 1600  # samples per AudioDataStamped message (0.1 s)
+TACTILE_SIZE = (12, 16)
+
+_AUDIO_MSGS = {
+    "audio_common_msgs/msg/AudioData": "uint8[] data\n",
+    "audio_common_msgs/msg/AudioDataStamped": (
+        "std_msgs/Header header\naudio_common_msgs/AudioData audio\n"
+    ),
+    "audio_common_msgs/msg/AudioInfo": (
+        "uint8 channels\nuint32 sample_rate\nstring sample_format\nuint32 bitrate\n"
+        "string coding_format\n"
+    ),
+}
+
+
+def _register_audio_types(store: Any) -> Any:
+    from rosbags.typesys import get_types_from_msg
+
+    types: dict[str, Any] = {}
+    for name, text in _AUDIO_MSGS.items():
+        types.update(get_types_from_msg(text, name))
+    if "audio_common_msgs/msg/AudioData" not in store.types:
+        store.register(types)
+    return store
+
+
+def fake_sensor_data(
+    index: int = 0, num_frames: int = 20, fps: float = 10.0, joint_rate_mult: int = 3
+) -> dict[str, Any]:
+    """What `write_fake_rosbag(..., sensors=True)` writes: `wrench` (n * mult, 6) float64,
+    `tactile` (n, 12, 16, 3) uint8 and `audio` (samples, 1) int16 at `AUDIO_RATE`."""
+    rng = np.random.default_rng(1000 + index)
+    n_fine = num_frames * joint_rate_mult
+    t = np.arange(n_fine) / (fps * joint_rate_mult)
+    wrench = np.stack([np.sin(t * (k + 1)) * (k + 1) for k in range(6)], axis=1)
+    wrench += rng.normal(0, 0.01, wrench.shape)
+    h, w = TACTILE_SIZE
+    tactile = rng.integers(0, 256, (num_frames, h, w, 3), dtype=np.uint8)
+    blocks = int(round(num_frames / fps / (AUDIO_BLOCK / AUDIO_RATE)))
+    n_audio = blocks * AUDIO_BLOCK
+    ta = np.arange(n_audio) / AUDIO_RATE
+    audio = (np.sin(2 * np.pi * 440 * ta) * 8000 + rng.normal(0, 300, n_audio)).astype(np.int16)
+    return {"wrench": wrench, "tactile": tactile, "audio": audio[:, None]}
+
+
+def _sensor_messages(
+    T: Any,  # noqa: N803
+    header: Any,
+    index: int,
+    num_frames: int,
+    fps: float,
+    joint_rate_mult: int,
+) -> list[tuple[str, str, int, Any]]:
+    data = fake_sensor_data(index, num_frames, fps, joint_rate_mult)
+    out: list[tuple[str, str, int, Any]] = []
+    vec = T["geometry_msgs/msg/Vector3"]
+    for j, row in enumerate(data["wrench"]):
+        ns = T0_NS + int(round(j / (fps * joint_rate_mult) * 1e9))
+        wrench = T["geometry_msgs/msg/Wrench"](
+            force=vec(x=row[0], y=row[1], z=row[2]), torque=vec(x=row[3], y=row[4], z=row[5])
+        )
+        out.append(
+            (
+                "/ft_sensor/wrench",
+                "geometry_msgs/msg/WrenchStamped",
+                ns,
+                T["geometry_msgs/msg/WrenchStamped"](header=header(ns, "ft"), wrench=wrench),
+            )
+        )
+    h, w = TACTILE_SIZE
+    for i, frame in enumerate(data["tactile"]):
+        ns = T0_NS + int(round(i / fps * 1e9))
+        out.append(
+            (
+                "/gelsight/image_raw",
+                "sensor_msgs/msg/Image",
+                ns,
+                T["sensor_msgs/msg/Image"](
+                    header=header(ns, "gel"),
+                    height=h,
+                    width=w,
+                    encoding="rgb8",
+                    is_bigendian=0,
+                    step=w * 3,
+                    data=np.ascontiguousarray(frame).reshape(-1),
+                ),
+            )
+        )
+    out.append(
+        (
+            "/audio/audio_info",
+            "audio_common_msgs/msg/AudioInfo",
+            T0_NS,
+            T["audio_common_msgs/msg/AudioInfo"](
+                channels=1,
+                sample_rate=AUDIO_RATE,
+                sample_format="S16LE",
+                bitrate=0,
+                coding_format="wave",
+            ),
+        )
+    )
+    pcm = data["audio"][:, 0]
+    for b in range(len(pcm) // AUDIO_BLOCK):
+        ns = T0_NS + int(round(b * AUDIO_BLOCK / AUDIO_RATE * 1e9))
+        block = pcm[b * AUDIO_BLOCK : (b + 1) * AUDIO_BLOCK].astype("<i2").tobytes()
+        audio = T["audio_common_msgs/msg/AudioData"](data=np.frombuffer(block, dtype=np.uint8))
+        out.append(
+            (
+                "/audio/audio",
+                "audio_common_msgs/msg/AudioDataStamped",
+                ns,
+                T["audio_common_msgs/msg/AudioDataStamped"](header=header(ns, "mic"), audio=audio),
+            )
+        )
+    return out

@@ -44,6 +44,8 @@ class PackOptions:
     renditions: sizes ("224x224", height x width) to also store every camera and depth stream
              at, for loaders that train at that size (see `gripstream.renditions`).
     rendition_mode: how frames fit a rendition size: "stretch", "pad" or "crop".
+    audio_codec: "flac" (default: FLAC for int16 audio, bit-exact; zstd for other dtypes),
+             "opus" (lossy, smaller; Opus sample rates only) or "zstd".
     encoder: "cpu" (FFmpeg's encoders), "jetson" (the board's NVENC through GStreamer, see
              `gripstream.hwvideo`) or "auto" (the Jetson encoder when it can encode `codec`
              here). A chunk the hardware encoder fails on is encoded on the CPU instead. Not
@@ -64,6 +66,7 @@ class PackOptions:
     renditions: tuple[str, ...] = ()
     rendition_mode: str = "stretch"
     encoder: str = "cpu"  # auto, jetson or cpu: where H.264/H.265 cameras are encoded
+    audio_codec: str = "flac"
 
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
@@ -283,6 +286,7 @@ class DatasetWriter:
         self._closed = False
         self.read_ahead: int | None = None  # set by pack_reader, for reporting
         self._depth_steps: dict[str, float] = {}  # float depth: step fixed by the first episode
+        self._preset = False  # stream table given by `preset` rather than the first episode
 
     @classmethod
     def resume(
@@ -328,7 +332,9 @@ class DatasetWriter:
                 f.unlink()
         if w._episodes:
             ds = GsxDataset(out, cache_bytes=0)
-            stat_names = [n for n, sp in m["streams"].items() if sp["kind"] in ("state", "action")]
+            stat_names = [
+                n for n, sp in m["streams"].items() if sp["kind"] in ("state", "action", "wrench")
+            ]
             for ep in range(len(w._episodes)):
                 for n in stat_names:
                     w._stats.add_array(n, ds.read(ep, n))
@@ -382,33 +388,81 @@ class DatasetWriter:
                 f"episode {episode.index} does not match the dataset's streams: {diff}"
             )
 
+    def _init_streams(self, episode: Episode) -> None:
+        spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
+        names = {k: [str(x) for x in v] for k, v in _metadata_map(episode, "names").items()}
+        intrinsics = _metadata_map(episode, "intrinsics")
+        ros = _metadata_map(episode, "ros")
+        self._streams = {
+            n: {
+                "kind": sp.kind.value,
+                "shape": list(sp.shape),
+                "dtype": sp.dtype,
+                "rate_hz": sp.rate_hz,
+                **({"names": names[n]} if n in names else {}),
+                **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
+                **({"ros": dict(ros[n])} if isinstance(ros.get(n), dict) else {}),
+            }
+            for n, sp in spec.streams.items()
+        }
+        for n, sp in self._streams.items():
+            if sp["kind"] == StreamKind.WRENCH.value and "names" not in sp:
+                from gripstream.sensors import WRENCH_NAMES
+
+                if sp["shape"] == [6]:
+                    sp["names"] = list(WRENCH_NAMES)
+            if sp["kind"] == StreamKind.AUDIO.value:
+                from gripstream.sensors import audio_rate
+
+                rate = _metadata_map(episode, "sample_rates").get(n)
+                sp["sample_rate"] = float(
+                    rate if rate is not None else audio_rate(episode.streams[n].timestamps)
+                )
+        for sp in self._streams.values():
+            if self.opts.renditions and StreamKind(sp["kind"]) in IMAGE_KINDS:
+                sp["renditions"] = {
+                    key: {
+                        "shape": rendition_shape(sp["shape"], key),
+                        "mode": self.opts.rendition_mode,
+                    }
+                    for key in self.opts.renditions
+                }
+
+    def prepare(self, episode: Episode) -> dict[str, Any]:
+        """Fix the dataset-wide settings that the first episode decides, without encoding it:
+        the stream table (names, intrinsics, renditions) and each depth stream's unit and
+        step. Returns them as `{"streams": ..., "depth_steps": ...}` for `preset`, so that
+        writers packing other parts of the same source (distributed packing) store every
+        episode exactly as one writer packing the whole source would."""
+        import copy
+
+        if self._streams is None:
+            self._init_streams(episode)
+            for name, s in episode.streams.items():
+                if s.kind is StreamKind.DEPTH and s.num_samples:
+                    data = np.asarray(s.data)
+                    if self._plan_depth(episode, name, data, s.rate_hz or 30.0) is None:
+                        self._depth_unit(episode, name, data)
+        return {
+            "streams": copy.deepcopy(self._streams),
+            "depth_steps": dict(self._depth_steps),
+        }
+
+    def preset(self, prepared: dict[str, Any]) -> None:
+        """Use settings from `prepare` (called on another writer) instead of deciding them
+        from this writer's first episode; every episode is then checked against them."""
+        import copy
+
+        self._streams = copy.deepcopy(prepared["streams"])
+        self._depth_steps = {str(k): float(v) for k, v in prepared["depth_steps"].items()}
+        self._preset = True
+
     def add(self, episode: Episode) -> None:
         if self._streams is None:
-            spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
-            names = {k: [str(x) for x in v] for k, v in _metadata_map(episode, "names").items()}
-            intrinsics = _metadata_map(episode, "intrinsics")
-            self._streams = {
-                n: {
-                    "kind": sp.kind.value,
-                    "shape": list(sp.shape),
-                    "dtype": sp.dtype,
-                    "rate_hz": sp.rate_hz,
-                    **({"names": names[n]} if n in names else {}),
-                    **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
-                }
-                for n, sp in spec.streams.items()
-            }
-            for sp in self._streams.values():
-                if self.opts.renditions and StreamKind(sp["kind"]) in IMAGE_KINDS:
-                    sp["renditions"] = {
-                        key: {
-                            "shape": rendition_shape(sp["shape"], key),
-                            "mode": self.opts.rendition_mode,
-                        }
-                        for key in self.opts.renditions
-                    }
-        elif self._episodes or self._shard_eps:
+            self._init_streams(episode)
+        elif self._episodes or self._shard_eps or self._preset:
             self._check_streams(episode)
+        assert self._streams is not None
         if self._op is None:
             self._op = {
                 "op": "append" if self._episodes else "pack",
@@ -437,6 +491,16 @@ class DatasetWriter:
                     plan, depth_meta[name] = planned
                     depth_plans[name] = plan
                     encoded[name] = _encode_depth(data, plan, rate, self.opts, self._pool)
+        sensor_meta: dict[str, dict[str, Any]] = {}
+        for name, s in episode.streams.items():
+            if s.kind is StreamKind.TACTILE and s.num_samples:
+                got = self._encode_tactile(np.asarray(s.data), s.rate_hz or 30.0)
+                if got is not None:
+                    sensor_meta[name], encoded[name] = got
+            elif s.kind is StreamKind.AUDIO and s.num_samples:
+                got = self._encode_audio(name, np.asarray(s.data))
+                if got is not None:
+                    sensor_meta[name], encoded[name] = got
         renditions = {
             name: self._encode_renditions(name, s, depth_plans.get(name))
             for name, s in episode.streams.items()
@@ -452,9 +516,17 @@ class DatasetWriter:
                 hasher.update(data)
                 return shard.append(data)
 
-            ts_off, ts_len = put(
-                encode_array(s.timestamps.astype(np.float64), self.opts.zstd_level)
-            )
+            ts64 = s.timestamps.astype(np.float64)
+            runs = None
+            if s.kind is StreamKind.AUDIO and s.num_samples:
+                from gripstream.sensors import timestamp_runs
+
+                rate = float(self._streams[name].get("sample_rate") or 0.0)
+                runs = timestamp_runs(ts64, rate) if rate > 0 else None
+            if runs is not None:  # evenly spaced audio: a few numbers instead of every stamp
+                ts_off, ts_len = put(encode_array(runs, self.opts.zstd_level))
+            else:
+                ts_off, ts_len = put(encode_array(ts64, self.opts.zstd_level))
             meta: dict[str, Any] = {
                 "kind": s.kind.value,
                 "dtype": str(s.data.dtype),
@@ -462,6 +534,9 @@ class DatasetWriter:
                 "length": s.num_samples,
                 "timestamps": [ts_off, ts_len],
             }
+            if runs is not None:
+                meta["timestamp_runs"] = int(runs.shape[0])
+                meta["sample_rate"] = rate
             if name in encoded:
                 chunks = []
                 err, tables = 0.0, 0
@@ -472,7 +547,9 @@ class DatasetWriter:
                         err, tables = max(err, e), tables + t
                     off, ln = put(res)
                     chunks.append([off, ln, start, count])
-                if name in depth_meta:
+                if name in sensor_meta:
+                    meta.update(sensor_meta[name])
+                elif name in depth_meta:
                     dm = depth_meta[name]
                     if "depth_step" in dm:
                         dm["depth_max_error"] = err * float(dm["depth_unit"])
@@ -483,7 +560,10 @@ class DatasetWriter:
                 meta.update({"container": "packets", "chunks": chunks})
             else:
                 chunks = []
-                step = lowdim_step(tuple(s.data.shape[1:]), s.data.dtype, self.opts.lowdim_chunk)
+                per = self.opts.lowdim_chunk
+                if s.kind is StreamKind.AUDIO:  # about a second of audio per chunk
+                    per = max(per, int(self._streams[name].get("sample_rate") or 0))
+                step = lowdim_step(tuple(s.data.shape[1:]), s.data.dtype, per)
                 if s.kind is StreamKind.DEPTH:
                     meta["depth_unit"] = self._depth_unit(episode, name, np.asarray(s.data))
                 for start in range(0, s.num_samples, step):
@@ -508,7 +588,9 @@ class DatasetWriter:
                     rendition_hashes[f"{name}@{key}"] = rh.hexdigest()
             streams_meta[name] = meta
             hashes[name] = hasher.hexdigest()
-        length = max((s.num_samples for s in episode.streams.values()), default=0)
+        # audio has a sample per PCM sample: it does not count as frames unless it is alone
+        frame_streams = [s for s in episode.streams.values() if s.kind is not StreamKind.AUDIO]
+        length = max((s.num_samples for s in frame_streams or episode.streams.values()), default=0)
         self._shard_eps.append(
             {
                 "index": episode.index,
@@ -572,6 +654,62 @@ class DatasetWriter:
                 futs.append((fut, start, len(chunk)))
             out[key] = (str(r["mode"]), futs)
         return out
+
+    def _encode_tactile(
+        self, data: np.ndarray[Any, Any], rate: float
+    ) -> tuple[dict[str, Any], list[tuple[Future[Any], int, int]]] | None:
+        """Start FFV1 keyframe chunks for a tactile stream (None: store it with zstd)."""
+        from gripstream.sensors import encode_tactile, tactile_pix_fmt
+
+        assert self._pool is not None
+        pix_fmt = tactile_pix_fmt(data.dtype, tuple(data.shape[1:]))
+        if pix_fmt is None:
+            return None
+        step = self.opts.gop_frames(rate)
+        futs = [
+            (
+                self._pool.submit(encode_tactile, data[i : i + step], pix_fmt, rate),
+                i,
+                int(min(step, data.shape[0] - i)),
+            )
+            for i in range(0, data.shape[0], step)
+        ]
+        return {"codec": "ffv1", "pix_fmt": pix_fmt, "intra": True}, futs
+
+    def _encode_audio(
+        self, name: str, data: np.ndarray[Any, Any]
+    ) -> tuple[dict[str, Any], list[tuple[Future[Any], int, int]]] | None:
+        """Encode an audio stream's chunks with FLAC or Opus (None: store it with zstd)."""
+        from concurrent.futures import Future as _Future
+
+        from gripstream.sensors import AUDIO_CHUNK_SECONDS, audio_codec_for, encode_audio
+
+        assert self._streams is not None and self._pool is not None
+        if data.ndim != 2:
+            raise ValueError(f"audio stream {name!r} must be (T, channels), got {data.shape}")
+        rate = float(self._streams[name].get("sample_rate") or 0.0)
+        if rate <= 0:
+            return None
+        codec = audio_codec_for(data.dtype, self.opts.audio_codec, rate)
+        if codec == "zstd-shuffle":
+            return None
+        step = max(1, int(round(AUDIO_CHUNK_SECONDS * rate)))
+        jobs = [
+            (
+                self._pool.submit(encode_audio, data[i : i + step], rate, codec),
+                i,
+                int(min(step, data.shape[0] - i)),
+            )
+            for i in range(0, data.shape[0], step)
+        ]
+        if any(f.result() is None for f, _, _ in jobs):  # not exact: keep it bit-exact
+            return None
+        futs: list[tuple[Future[Any], int, int]] = []
+        for f, i, n in jobs:
+            done: _Future[Any] = _Future()
+            done.set_result(f.result())
+            futs.append((done, i, n))
+        return {"codec": codec, "sample_rate": rate}, futs
 
     def _depth_unit(self, episode: Episode, name: str, data: np.ndarray[Any, Any]) -> float:
         """Metres per depth value: from the reader, else the dataset, else the pack option,
@@ -728,6 +866,8 @@ def _pack_dict(opts: PackOptions) -> dict[str, Any]:
     if opts.renditions:
         d["renditions"] = list(opts.renditions)
         d["rendition_mode"] = opts.rendition_mode
+    if opts.audio_codec != "flac":
+        d["audio_codec"] = opts.audio_codec
     return d
 
 
@@ -749,6 +889,8 @@ def _options_dict(opts: PackOptions) -> dict[str, Any]:
     if opts.renditions:
         d["renditions"] = list(opts.renditions)
         d["rendition_mode"] = opts.rendition_mode
+    if opts.audio_codec != "flac":
+        d["audio_codec"] = opts.audio_codec
     return d
 
 
@@ -772,6 +914,7 @@ def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = No
         opts.depth_unit = float(p["depth_unit"])
     opts.renditions = tuple(p.get("renditions", ()))
     opts.rendition_mode = str(p.get("rendition_mode", "stretch"))
+    opts.audio_codec = str(p.get("audio_codec", "flac"))
     return opts
 
 

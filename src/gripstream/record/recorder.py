@@ -497,6 +497,8 @@ class Recorder:
         self.takes_dir = self.spill / TAKES_DIR
         self.live_encoder = self._live_encoder()
         self.encoder_errors: list[str] = []
+        # live checks and previews (`gripstream.record.live.LiveMonitor`); sees every sample
+        self.monitor: Any = None
         self._quality = self._make_quality(quality, quality_video)
         self.spill.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -610,6 +612,8 @@ class Recorder:
                 task if task is not None else self.task,
                 meta,
             )
+            if self.monitor is not None:
+                self.monitor.episode_started()
             self._emit(self._ep.info("recording"))
             return idx
 
@@ -647,6 +651,9 @@ class Recorder:
         """
         if t_ns is None:
             t_ns = self.clock() if t is None else int(round(t * 1e9))
+        mon = self.monitor
+        if mon is not None:
+            mon.sample(stream, value, self._ep is not None)
         with self._lock:
             ep = self._ep
             if ep is None:
@@ -674,6 +681,13 @@ class Recorder:
         with self._lock:
             for name, value in values.items():
                 self.add(name, value, t_ns=t_ns)
+
+    def observe_frame(self, values: Mapping[str, Any]) -> None:
+        """Show samples to the live monitor without recording them (between episodes)."""
+        mon = self.monitor
+        if mon is not None:
+            for name, value in values.items():
+                mon.sample(name, value, False)
 
     def _new_stream(self, ep: _OpenEpisode, name: str, arr: npt.NDArray[Any]) -> Any:
         spec = self._specs.get(name)
@@ -743,6 +757,8 @@ class Recorder:
             for s in ep.streams.values():
                 s.close(sync=True)
             info = ep.info("closed")
+            if self.monitor is not None:
+                self.monitor.episode_stopped(info.duration_s, info.index)
             if not any(info.samples.values()):  # nothing arrived: nothing to keep
                 shutil.rmtree(ep.folder, ignore_errors=True)
                 info.status = "discarded"
@@ -847,6 +863,8 @@ class Recorder:
                 s.close(sync=False)
             shutil.rmtree(ep.folder, ignore_errors=True)
             info = ep.info("discarded")
+            if self.monitor is not None:
+                self.monitor.episode_stopped(float("inf"), info.index)  # no "too short" warning
             self._emit(info)
             return info
 

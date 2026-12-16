@@ -101,6 +101,7 @@ class GsxFrameDataset:
         use_renditions: bool = True,
         language: Any = None,
         edits: Any = True,
+        audio_window: float | None = None,
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -186,14 +187,31 @@ class GsxFrameDataset:
                 if plan.edited:
                     self.plan = plan
         if self.plan is None:
-            lengths = [e["length"] for e in self.ds.episodes]
-            self.index = FrameIndex(lengths, episodes)
+            self.index = FrameIndex(self._anchor_lengths(meta), episodes)
         else:
             pieces = self.plan.pieces
             self.index = FrameIndex.from_pieces([p.pos for p in pieces], [p.length for p in pieces])
-        rates = [float(meta[s]["rate_hz"]) for s in meta if float(meta[s]["rate_hz"]) > 0]
+        rates = [
+            float(meta[s]["rate_hz"])
+            for s in meta
+            if float(meta[s]["rate_hz"]) > 0 and meta[s]["kind"] != StreamKind.AUDIO.value
+        ]
+        anchor_rate = float(meta[self.anchor]["rate_hz"]) or 10.0
+        self.audio_window = float(audio_window) if audio_window is not None else 1.0 / anchor_rate
+        self._audio_n: dict[str, int] = {}
+        for s in self.streams:
+            if self.kinds[s] is StreamKind.AUDIO:
+                if s in self.delta:
+                    raise ValueError(f"{s!r} is audio: use audio_window, not delta_timestamps")
+                sr = float(meta[s].get("sample_rate") or meta[s]["rate_hz"] or 1.0)
+                self._audio_n[s] = max(1, int(round(self.audio_window * sr)))
         self.tolerance = 0.5 / max(rates) if rates else 1e-4
         self._aligned: dict[tuple[Any, ...], bool] = {}
+        self._tactile_2d = {  # tactile frames stored as (H, W): one channel is added
+            s: len(meta[s]["shape"]) == 2
+            for s in self.streams
+            if self.kinds[s] is StreamKind.TACTILE
+        }
         self.language: LanguageTable | None = None
         if language is not None and language is not False:
             self.language = LanguageTable.for_dataset(self.ds, LanguageConfig.coerce(language))
@@ -204,6 +222,21 @@ class GsxFrameDataset:
             )
             for k, v in self.ds.norm_stats.items()
         }
+
+    def _anchor_lengths(self, meta: dict[str, Any]) -> list[int]:
+        """Frames of the anchor stream per episode. The manifest's episode length counts the
+        longest frame stream, so when another stream runs faster than the anchor (500 Hz
+        force-torque next to 10 Hz actions) the anchor's own length is read from the footers."""
+        lengths = [int(e["length"]) for e in self.ds.episodes]
+        rate = float(meta[self.anchor].get("rate_hz") or 0.0)
+        faster = any(
+            float(m.get("rate_hz") or 0.0) > rate * 1.01
+            for m in meta.values()
+            if m["kind"] != StreamKind.AUDIO.value
+        )
+        if not faster:
+            return lengths
+        return [self.ds._stream(pos, self.anchor).length for pos in range(len(lengths))]
 
     def __len__(self) -> int:
         return len(self.index)
@@ -250,6 +283,21 @@ class GsxFrameDataset:
             )
         if kind is StreamKind.POINTS:
             return np.nan_to_num(np.asarray(arr, dtype=np.float32), copy=False)
+        if kind is StreamKind.AUDIO:
+            if arr.dtype.kind in "iu":
+                scale = np.float32(2 ** (8 * arr.dtype.itemsize - 1))
+                pcm: npt.NDArray[np.float32] = arr.astype(np.float32) / scale
+                return pcm
+            return np.ascontiguousarray(arr, dtype=np.float32)
+        if kind is StreamKind.TACTILE:
+            if self._tactile_2d.get(name, False):
+                arr = arr[..., None]
+            if self.image_layout == "chw":
+                arr = np.moveaxis(arr, -1, -3)
+            arr = np.ascontiguousarray(arr)
+            if arr.dtype == np.uint8:
+                return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+            return arr.astype(np.float32)
         if self.normalize and name in self._norm:
             mean, std = self._norm[name]
             arr = ((arr - mean) / std).astype(np.float32)
@@ -294,7 +342,9 @@ class GsxFrameDataset:
         for name in self.streams:
             ts, lo = self._ts(piece, ep, name)
             refs = self.video_decode == "device" and self.kinds[name] is StreamKind.CAMERA
-            if name in self.delta:
+            if name in self._audio_n:
+                self._add_audio(item, ep, ts, lo, t0, name)
+            elif name in self.delta:
                 idx, pad = nearest_indices(ts, t0 + self.delta[name], self.tolerance)
                 idx = idx + lo
                 if refs:
@@ -329,6 +379,30 @@ class GsxFrameDataset:
         for pc_name, spec in self.point_clouds.items():
             self._add_cloud(item, int(i), ep, piece, t0, pc_name, spec)
         return item
+
+    def _add_audio(
+        self,
+        item: dict[str, Any],
+        ep: int,
+        ts: npt.NDArray[np.float64],
+        lo: int,
+        t0: float,
+        name: str,
+    ) -> None:
+        """The `audio_window` seconds of audio that end at the sample nearest `t0`: `name` is
+        (samples, channels) float32 and `<name>_is_pad` marks samples before the start."""
+        n_win = self._audio_n[name]
+        (j,), _ = nearest_indices(ts, np.array([t0]), 0.0)
+        end = int(j) + 1
+        start = end - n_win
+        got = self.ds.read(ep, name, lo + max(start, 0), lo + end)
+        pad = np.zeros(n_win, dtype=bool)
+        if start < 0:
+            pad[:-start] = True
+            fill = np.zeros((-start, *got.shape[1:]), dtype=got.dtype)
+            got = np.concatenate([fill, got])
+        item[name] = self.convert(name, got)
+        item[f"{name}_is_pad"] = pad
 
     def _frame_at(
         self, ep: int, piece: Piece | None, name: str, t: npt.NDArray[np.float64]

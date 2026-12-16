@@ -25,36 +25,14 @@ console = Console()
 
 
 def _open(source: str, fmt: str, layout: str, mapping: Path | None, fps: float | None) -> Any:
-    from gripstream.ingest import detect_format, open_dataset
+    from gripstream.ingest import open_source
 
-    kwargs: dict[str, Any] = {}
-    if fmt == "auto" and (
-        layout != "auto" or (mapping is not None and Path(source).suffix in (".hdf5", ".h5"))
-    ):
-        fmt = "hdf5"
-    if fmt == "auto":
-        fmt = detect_format(source)
-    if fps is not None and fmt in ("hdf5", "zarr", "rlds", "video"):
-        kwargs["fps"] = fps
-    if fmt == "hdf5":
-        from gripstream.ingest.hdf5 import HDF5Mapping
-
-        kwargs["layout"] = layout
-        if mapping is not None:
-            kwargs["mapping"] = HDF5Mapping.from_json(mapping)
-    elif mapping is not None:
-        m = json.loads(mapping.read_text())
-        if fmt == "zarr":
-            kwargs["streams"] = m["streams"]
-        elif fmt == "ros":
-            kwargs["topics"] = m["topics"]
-        else:
-            raise typer.BadParameter(f"--mapping is not used for {fmt} sources")
-        if m.get("task"):
-            kwargs["task"] = m["task"]
-        if fmt == "zarr" and "fps" in m and fps is None:
-            kwargs["fps"] = float(m["fps"])
-    return open_dataset(source, fmt, **kwargs)
+    try:
+        return open_source(source, fmt, layout, mapping, fps)
+    except ValueError as e:
+        if "mapping file is not used" in str(e):
+            raise typer.BadParameter(f"--mapping is not used for {fmt} sources") from e
+        raise
 
 
 def _progress() -> Progress:
@@ -237,6 +215,11 @@ def pack(
     depth_codec: str | None = typer.Option(
         None, help="Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger)."
     ),
+    audio_codec: str | None = typer.Option(
+        None,
+        help="Audio codec: flac (default, lossless for int16 audio) or opus (lossy, smaller; "
+        "8, 12, 16, 24 or 48 kHz). Other audio dtypes are stored with zstd.",
+    ),
     rendition: list[str] | None = typer.Option(
         None,
         "--rendition",
@@ -248,17 +231,71 @@ def pack(
         None, help="How frames fit a rendition size: stretch (default), pad or crop."
     ),
     encoder: str = EncoderOpt,
+    distributed: str | None = typer.Option(
+        None,
+        help="Pack on many worker processes: local (this machine), slurm (sbatch array job "
+        "plus a merge job) or ray (Ray cluster). Workers share --out; see "
+        "gripstream.format.distributed.",
+    ),
+    procs: int = typer.Option(4, help="Worker processes with --distributed."),
+    unit_episodes: int | None = typer.Option(
+        None, help="Episodes per work unit with --distributed (default: about 4 per worker)."
+    ),
+    slurm_arg: list[str] | None = typer.Option(
+        None, "--slurm-arg", help="Extra #SBATCH line, e.g. --partition=cpu; repeatable."
+    ),
+    no_submit: bool = typer.Option(
+        False, "--no-submit", help="With --distributed slurm: write the job scripts only."
+    ),
+    ray_address: str | None = typer.Option(
+        None, help="With --distributed ray: cluster address (default: start Ray locally)."
+    ),
 ) -> None:
     """Read a source dataset and write .gsx shards, manifest and norm stats.
 
     Packing is checkpointed after every shard: if it stops, run the same command with
-    --resume to carry on from the last finished shard.
+    --resume to carry on from the last finished shard. RLDS sources can be read straight
+    from a bucket or URL (gs://gresearch/robotics/<dataset>/0.1.0).
     """
     from gripstream.format import PackOptions
     from gripstream.format.writer import human_bytes, pack_reader, parse_bytes
 
     if append and resume:
         raise typer.BadParameter("use --append or --resume, not both")
+    if distributed is not None:
+        if distributed not in ("local", "slurm", "ray"):
+            raise typer.BadParameter("--distributed takes local, slurm or ray")
+        if append or check:
+            raise typer.BadParameter("--distributed does not combine with --append or --check")
+        _pack_distributed(
+            source,
+            out,
+            fmt,
+            layout,
+            mapping,
+            fps,
+            distributed,
+            procs,
+            unit_episodes,
+            max_episodes,
+            resume,
+            slurm_arg or [],
+            no_submit,
+            ray_address,
+            PackOptions(
+                profile=profile or "compact",
+                codec=codec or "h264",
+                crf=23 if crf is None else crf,
+                shard_bytes=shard_mb * 1024 * 1024,
+                depth_codec=depth_codec or "ffv1",
+                depth_resolution=depth_resolution,
+                depth_unit=depth_unit,
+                renditions=tuple(rendition or ()),
+                rendition_mode=rendition_mode or "stretch",
+                encoder=encoder,
+            ),
+        )
+        return
     if workers != "auto" and not workers.isdigit():
         raise typer.BadParameter("--workers takes a number or auto")
     _check_encoder(encoder, codec)
@@ -269,7 +306,16 @@ def pack(
     t0 = time.perf_counter()
     given = any(
         v is not None
-        for v in (profile, codec, crf, depth_resolution, depth_unit, depth_codec, rendition_mode)
+        for v in (
+            profile,
+            codec,
+            crf,
+            depth_resolution,
+            depth_unit,
+            depth_codec,
+            rendition_mode,
+            audio_codec,
+        )
     ) or bool(rendition)
     opts = (
         None  # keep the existing dataset's settings
@@ -284,6 +330,7 @@ def pack(
             depth_unit=depth_unit,
             renditions=tuple(rendition or ()),
             rendition_mode=rendition_mode or "stretch",
+            audio_codec=audio_codec or "flac",
         )
     )
     collector = None
@@ -364,6 +411,150 @@ def pack(
             "[yellow]note[/yellow]: quality.json does not cover the new episodes; run "
             f"`gripstream check {out}`"
         )
+
+
+def _pack_distributed(
+    source: str,
+    out: Path,
+    fmt: str,
+    layout: str,
+    mapping: Path | None,
+    fps: float | None,
+    backend: str,
+    procs: int,
+    unit_episodes: int | None,
+    max_episodes: int | None,
+    resume: bool,
+    slurm_args: list[str],
+    no_submit: bool,
+    ray_address: str | None,
+    opts: Any,
+) -> None:
+    from gripstream.format import distributed as dist
+    from gripstream.format.writer import human_bytes
+
+    spec = dist.SourceSpec(source, fmt, layout, str(mapping) if mapping else None, fps)
+    t0 = time.perf_counter()
+    reader = None
+    positions = None
+    if not (resume and (dist.plan_dir(out) / "plan.json").exists()):
+        reader = _open(source, fmt, layout, mapping, fps)
+        n = reader.num_episodes
+        positions = range(n if max_episodes is None else min(max_episodes, n))
+    with _progress() as prog:
+        task = prog.add_task(f"packing on {procs} {backend} workers", total=None)
+
+        def tick(st: dict[str, Any]) -> None:
+            prog.update(task, completed=st["episodes_done"], total=st["episodes"])
+
+        try:
+            res = dist.pack_distributed(
+                spec,
+                out,
+                opts,
+                backend=backend,
+                workers=procs,
+                positions=positions,
+                unit_episodes=unit_episodes,
+                resume=resume,
+                progress=tick,
+                slurm_args=slurm_args,
+                submit=not no_submit,
+                ray_address=ray_address,
+                reader=reader,
+            )
+        except (ValueError, FileNotFoundError, RuntimeError, ImportError) as e:
+            console.print(f"[red]error[/red]: {escape(str(e))}")
+            raise typer.Exit(code=2) from e
+        except KeyboardInterrupt:
+            console.print(
+                f"[yellow]stopped[/yellow]: packed work units are kept; run again with "
+                f"--resume to continue packing into {out}"
+            )
+            raise typer.Exit(code=130) from None
+    if backend == "slurm":
+        if "array_job" in res:
+            console.print(
+                f"submitted worker array job {res['array_job']} and merge job "
+                f"{res['merge_job']}; follow with `gripstream distributed status {out}`"
+            )
+        else:
+            console.print(
+                "wrote " + ", ".join(res["scripts"]) + " (submit the merge job after "
+                "the array job finishes)"
+            )
+        return
+    step = res["lineage"][-1].get("distributed", {})
+    console.print(
+        f"[green]packed[/green] {res['num_episodes']} episodes, {res['num_frames']} frames in "
+        f"{time.perf_counter() - t0:.1f} s on {step.get('workers', procs)} worker(s), "
+        f"{step.get('units', '?')} work units ({step.get('lost_units', 0)} redone): "
+        f"{human_bytes(res['total_bytes'])} on disk, {len(res['shards'])} shard(s)"
+    )
+
+
+distributed_app = typer.Typer(
+    help="Run, follow and finish distributed packs (gripstream pack --distributed).",
+    no_args_is_help=True,
+)
+app.add_typer(distributed_app, name="distributed")
+
+
+@distributed_app.command("worker")
+def distributed_worker(
+    out: Path = typer.Argument(..., help="Output folder of a distributed pack."),
+    worker_id: str | None = typer.Option(None, help="Name shown in the event log."),
+) -> None:
+    """Claim and pack work units until none are left (run on as many machines as you like)."""
+    from gripstream.format import distributed as dist
+
+    res = dist.run_worker(out, worker_id=worker_id)
+    console.print(f"packed {res['units']} unit(s), {res['failed']} failed")
+    if res["failed"]:
+        raise typer.Exit(code=1)
+
+
+@distributed_app.command("status")
+def distributed_status(
+    out: Path = typer.Argument(..., help="Output folder of a distributed pack."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+) -> None:
+    """Show units done, running and given up on."""
+    from gripstream.format import distributed as dist
+
+    try:
+        st = dist.status(out)
+    except FileNotFoundError as e:
+        console.print(f"[red]error[/red]: {escape(str(e))}")
+        raise typer.Exit(code=2) from e
+    if as_json:
+        print(json.dumps(st, indent=1))
+        return
+    console.print(
+        f"{st['done']}/{st['units']} units done ({st['episodes_done']}/{st['episodes']} "
+        f"episodes), {len(st['running'])} running, {len(st['failed'])} given up, "
+        f"{st['attempts']} attempts"
+    )
+    for ev in st["last_errors"]:
+        console.print(f"[red]unit {ev['unit']}[/red] ({ev['worker']}): {escape(ev['error'])}")
+
+
+@distributed_app.command("merge")
+def distributed_merge(
+    out: Path = typer.Argument(..., help="Output folder of a distributed pack."),
+) -> None:
+    """Merge the packed units into one dataset (Slurm's merge job runs this)."""
+    from gripstream.format import distributed as dist
+
+    try:
+        m = dist.merge(out)
+    except (FileNotFoundError, RuntimeError) as e:
+        console.print(f"[red]error[/red]: {escape(str(e))}")
+        raise typer.Exit(code=2) from e
+    console.print(
+        f"[green]merged[/green] {m['num_episodes']} episodes into {len(m['shards'])} shard(s), "
+        f"fingerprint {m['fingerprint'][:12]}"
+    )
 
 
 def _default_budget() -> int:
@@ -1418,6 +1609,10 @@ app.command("record")(record_cmd)
 from gripstream.server.cli import serve_cmd  # noqa: E402
 
 app.command("serve")(serve_cmd)
+
+from gripstream.play.cli import play_cmd  # noqa: E402
+
+app.command("play")(play_cmd)
 
 
 if __name__ == "__main__":
