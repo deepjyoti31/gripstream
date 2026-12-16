@@ -51,6 +51,15 @@ about 2 minutes per fold on 4 cores). It is a stand-in for your policy: episodes
 wrong, late or noisy actions disagree with the rest of the data for any policy that learns
 from actions.
 
+## What the scores are good for
+
+On PushT with planted bad actions, 84% to 89% of them land in the lowest-scored 10%. But the
+lowest scores also catch some clean, hard demonstrations (a high loss means unusual, not
+wrong), and removing those costs as much as removing the bad ones gains: retraining without
+the whole lowest 10% did not beat removing random episodes (see
+[the benchmark](../benchmarks.md#episode-influence-m40)). Sort the dashboard by influence and
+review the lowest episodes before cutting them, and check a cut with `--confirm`.
+
 ## With your own policy
 
 ```bash

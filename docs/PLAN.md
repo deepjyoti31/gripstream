@@ -383,7 +383,11 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     (shifted or noisy actions) planted in a real dataset, at least 80 percent of them land in
     the lowest-scored 10 percent, and retraining without the lowest-scored episodes gives a
     lower held-out loss and an equal or higher PushT sim success rate than removing the same
-    number at random.
+    number at random. Result: detection met (16 and 17 of 19 planted in the lowest 10% for
+    two corruption seeds); the retraining part was not met. Clean hard demonstrations score
+    low too, and removing them cancels the gain from removing the bad ones (probe policy over
+    5 seeds); the CPU-trained diffusion example cannot separate the arms at all, even with
+    perfect removal. See the M40 section of `docs/benchmarks.md`.
 42. **M41 Training inputs for VLA models.** Action tokenizers (uniform binning and a
     FAST-style DCT plus byte-pair tokenizer, fitted per dataset or per M36 action layout and
     saved with the dataset), pre-tokenized language from M21, and `MixtureDataset` recipes for

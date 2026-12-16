@@ -15,7 +15,9 @@ exists, so a stopped run continues where it was):
    episodes, and without the same number of random episodes (same seeds and steps);
    `--train-seeds K` trains every arm with K seeds, `--oracle` adds an arm without exactly
    the planted episodes (what perfect detection would give), `--parallel` runs at once
-6. compare: held-out diffusion loss on the clean held-out set (fixed noise and timesteps,
+6. probe retrain: the same removals (and none, all planted, only the found planted, only the
+   clean flagged ones) with the influence probe policy over `--probe-seeds` seeds
+7. compare: held-out diffusion loss on the clean held-out set (fixed noise and timesteps,
    so the two checkpoints see identical draws) and PushT sim success over `--episodes`
    rollouts recorded with `gripstream.evals`
 
@@ -218,6 +220,9 @@ def main() -> None:
     ap.add_argument("--train-steps", type=int, default=2500)
     ap.add_argument("--train-threads", type=int, default=0, help="torch threads for training")
     ap.add_argument("--train-seeds", type=int, default=1, help="training seeds per arm")
+    ap.add_argument(
+        "--probe-seeds", type=int, default=5, help="seeds for the probe-policy retraining"
+    )
     ap.add_argument("--parallel", type=int, default=1, help="training runs at once")
     ap.add_argument(
         "--oracle", action="store_true", help="also retrain without exactly the planted episodes"
@@ -335,6 +340,43 @@ def main() -> None:
             mean_max_coverage=(s.get("metrics") or {}).get("max_coverage"),
         )
         save()
+    # -- the same removals with the probe policy, over more seeds (cheap) ------------------------
+    if args.probe_seeds:
+        import torch
+
+        from gripstream.influence.probe import ProbeConfig, load_probe_data, train_probe
+        from gripstream.influence.probe import heldout_loss as probe_heldout_loss
+
+        torch.set_num_threads(max(1, args.probe_threads))
+        low, pl = set(arms["drop_lowest"]), set(planted)
+        probe_arms = {
+            "drop_none": set(),
+            "drop_random": set(arms["drop_random"]),
+            "drop_lowest": low,
+            "drop_planted": pl,
+            "drop_lowest_planted_only": low & pl,  # the bad episodes the score found
+            "drop_lowest_clean_only": low - pl,  # the clean episodes it also flagged
+        }
+        pr = results.setdefault("probe_retrain", {})
+        cfg0 = ProbeConfig(threads=max(1, args.probe_threads))
+        pdata = load_probe_data(bad, cfg0)
+        phold = load_probe_data(held, cfg0)
+        hidx = phold.indices(sorted({int(p) for p in phold.pos}))
+        for sd in range(args.probe_seeds):
+            for arm, gone in probe_arms.items():
+                vals = pr.setdefault(arm, [])
+                if len(vals) > sd:
+                    continue
+                cfg = ProbeConfig(threads=cfg0.threads, seed=sd)
+                keep = [p for p in range(n) if p not in gone]
+                model, *_ = train_probe(pdata, pdata.indices(keep), cfg)
+                vals.append(probe_heldout_loss(model, phold, hidx))
+                save()
+        say(
+            "probe held-out loss: "
+            + ", ".join(f"{a} {np.mean(v):.4f}" for a, v in pr.items() if a in probe_arms)
+        )
+
     lo, ra = retrain["drop_lowest"], retrain["drop_random"]
     results["checks"] = {
         "at least 80% of planted episodes in the lowest 10%": det[main_m]["share"] >= 0.8,

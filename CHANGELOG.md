@@ -83,7 +83,9 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   with your own policy. Scores go to `influence.json`; the dashboard shows an influence card,
   a badge on harmful episodes and influence sorting; `subset`/`split --min-influence` drop
   low scorers. On PushT with 19 planted bad episodes (shifted, offset or noisy actions), 16
-  and 17 of 19 land in the lowest-scored 10% for two corruption seeds.
+  and 17 of 19 land in the lowest-scored 10% for two corruption seeds; retraining without
+  the lowest 10% did not beat removing random episodes, because clean hard demonstrations
+  score low too, so the scores are a review queue rather than an automatic filter.
 - `examples/train_diffusion.py --resume-every N` writes a resume file next to `--save` and a
   restarted run continues from it.
 
