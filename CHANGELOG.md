@@ -15,6 +15,21 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   `OperatorApp`, `PromptQueue`; `record_lerobot(wait_for_start=True)` and
   `examples/record_lerobot.py --operator-port`. Checked in headless Chromium against the
   PushT sim (`benchmarks/m43_operator_pusht.py`).
+- Force-torque, tactile and audio streams (M46): stream kinds `wrench` (6-axis), `tactile`
+  (FFV1 keyframes, lossless) and `audio` (FLAC for int16, bit-exact; `--audio-codec opus`
+  for smaller lossy audio; zstd for other dtypes), shard format v5; older versions cannot
+  read v5 datasets. Readers: ROS `WrenchStamped`/`Wrench`, `audio_common_msgs` audio and
+  tactile-named image topics; RLDS, HDF5 and Zarr features named like force/wrench/ft,
+  tactile/gelsight/digit and audio/mic, with per-step force batches unrolled and sliding
+  microphone windows stitched into one track (`gripstream.sensors`). Audio timestamps are
+  stored as runs. The loader returns an `audio_window` of samples ending at each frame with
+  a pad mask; the dashboard plays tactile streams as videos and audio as a waveform with
+  sound. Real-data check: `benchmarks/m46_sensors_real.py`.
+
+### Changed
+- The loader counts frames of the anchor stream when another stream runs faster than it, so
+  an episode no longer yields repeated last frames (or fails) when a faster stream sets the
+  manifest's episode length.
 
 ## Unreleased (v0.4)
 

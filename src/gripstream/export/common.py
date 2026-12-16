@@ -131,7 +131,9 @@ class StreamPlan:
         intrinsics = metadata_map(first, "intrinsics")
         used: set[str] = set()
         for name, s in first.streams.items():
-            key = None if s.kind in skip_kinds else key_of(s, used)
+            # audio has one sample per PCM sample, not per step: it does not fit a step grid
+            skip = s.kind in skip_kinds or s.kind is StreamKind.AUDIO
+            key = None if skip else key_of(s, used)
             if key is None:
                 self.skipped.append(name)
                 continue

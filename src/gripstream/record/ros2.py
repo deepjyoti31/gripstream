@@ -215,6 +215,9 @@ class RosTopicRecorder:
         for p in plans:
             if p.name in self.skipped:
                 continue
+            if p.kind is StreamKind.AUDIO:
+                self._skip(p.name, "live audio is not recorded yet; pack the bag with the audio")
+                continue
             try:
                 value = ROSReader._convert(p, msg, msgtype)
             except UnsupportedImage as e:  # e.g. a Bayer image: not a camera stream
@@ -224,7 +227,7 @@ class RosTopicRecorder:
                 self._depth_unit(p, msg)
             elif p.kind is StreamKind.POINTS and p.num_points is not None:
                 value = resample_points(value, p.num_points)
-            elif p.kind in (StreamKind.STATE, StreamKind.ACTION):
+            elif p.kind in (StreamKind.STATE, StreamKind.ACTION, StreamKind.WRENCH):
                 value = np.asarray(value, dtype=np.float32)
                 if value.size == 0:  # e.g. JointState without velocity, as offline
                     continue

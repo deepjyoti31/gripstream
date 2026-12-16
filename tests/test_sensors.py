@@ -1,0 +1,373 @@
+"""Wrench, tactile and audio streams (format v5): codecs, pack/read, loader, readers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from gripstream.format import GsxDataset
+from gripstream.format.shard import FORMAT_VERSION
+from gripstream.format.writer import PackOptions, pack
+from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.sensors import (
+    audio_codec_for,
+    decode_audio,
+    encode_audio,
+    encode_tactile,
+    even_times,
+    guess_sensor,
+    per_step_sensor,
+    run_times,
+    stitch_windows,
+    tactile_frame,
+    tactile_pix_fmt,
+    timestamp_runs,
+)
+from gripstream.testing import make_episode
+
+pytest.importorskip("av")
+
+RATE = 16000
+
+
+def _sensor_episode(index: int = 0, seconds: float = 2.0) -> Episode:
+    """Camera-free episode with every sensor kind; each sample encodes its own position or
+    time, so the loader test can check which sample it got."""
+    base = make_episode(index, num_frames=int(10 * seconds), fps=10.0, num_cameras=0)
+    rng = np.random.default_rng(index)
+    n_w = int(500 * seconds)
+    t_w = np.arange(n_w) / 500.0
+    wrench = rng.normal(0, 1, (n_w, 6))
+    wrench[:, 0] = t_w  # column 0 is the reading's own time
+    n_t = int(30 * seconds)
+    t_t = np.arange(n_t) / 30.0
+    tac_rgb = rng.integers(0, 256, (n_t, 12, 16, 3), dtype=np.uint8)
+    tac_rgb[:, 0, 0, 0] = np.arange(n_t)  # frame index in the corner
+    tac_16 = rng.integers(0, 65535, (n_t, 8, 8), dtype=np.uint16)
+    tac_f = rng.normal(0, 1, (n_t, 4, 4)).astype(np.float32)
+    n_a = int(RATE * seconds)
+    audio = rng.integers(-20000, 20000, (n_a, 2), dtype=np.int16)
+    audio[:, 1] = np.arange(n_a) % 30000  # channel 1 counts samples
+    mic = rng.uniform(-1, 1, (int(8000 * seconds), 1)).astype(np.float32)
+    streams = dict(base.streams)
+    streams.update(
+        {
+            "observation.wrench.ft": Stream(
+                "observation.wrench.ft", StreamKind.WRENCH, wrench, t_w
+            ),
+            "observation.tactile.gel": Stream(
+                "observation.tactile.gel", StreamKind.TACTILE, tac_rgb, t_t
+            ),
+            "observation.tactile.taxels": Stream(
+                "observation.tactile.taxels", StreamKind.TACTILE, tac_16, t_t.copy()
+            ),
+            "observation.tactile.raw": Stream(
+                "observation.tactile.raw", StreamKind.TACTILE, tac_f, t_t.copy()
+            ),
+            "observation.audio.mic": Stream(
+                "observation.audio.mic", StreamKind.AUDIO, audio, even_times(n_a, RATE, 0.0)
+            ),
+            "observation.audio.float": Stream(
+                "observation.audio.float",
+                StreamKind.AUDIO,
+                mic,
+                even_times(mic.shape[0], 8000.0, 0.01),
+            ),
+        }
+    )
+    return Episode(index=index, streams=streams, task="touch")
+
+
+# -- helpers -----------------------------------------------------------------------------------
+
+
+def test_timestamp_runs_roundtrip() -> None:
+    a = even_times(1000, RATE, 0.25)
+    b = even_times(500, RATE, 0.25 + 1200 / RATE)  # a gap of 200 samples
+    ts = np.concatenate([a, b])
+    runs = timestamp_runs(ts, RATE)
+    assert runs is not None and runs.shape == (2, 2)
+    np.testing.assert_array_equal(run_times(runs, RATE, ts.shape[0]), ts)
+    jitter = ts + np.random.default_rng(0).normal(0, 1e-5, ts.shape)
+    assert timestamp_runs(np.sort(jitter), RATE) is None
+
+
+def test_audio_codecs() -> None:
+    rng = np.random.default_rng(0)
+    pcm = rng.integers(-32768, 32767, (RATE, 2), dtype=np.int16)
+    assert audio_codec_for(np.int16, "flac", RATE) == "flac"
+    assert audio_codec_for(np.float32, "flac", RATE).startswith("zstd")
+    with pytest.raises(ValueError, match="Opus"):
+        audio_codec_for(np.int16, "opus", 44100)  # Opus has no 44.1 kHz
+    data = encode_audio(pcm, RATE, "flac")
+    assert data is not None  # white noise: FLAC cannot shrink it, but it must round-trip
+    out = decode_audio(data, "flac", np.dtype(np.int16), 2, RATE, pcm.shape[0])
+    np.testing.assert_array_equal(out, pcm)
+    tone = (np.sin(2 * np.pi * 440 * np.arange(RATE) / RATE) * 10000).astype(np.int16)[:, None]
+    lossy = encode_audio(tone, RATE, "opus")
+    assert lossy is not None and len(lossy) < tone.nbytes / 2
+    back = decode_audio(lossy, "opus", np.dtype(np.int16), 1, RATE, tone.shape[0])
+    assert back.shape == tone.shape
+    err = back.astype(np.float64) - tone
+    snr = 10 * np.log10(np.mean(tone.astype(np.float64) ** 2) / np.mean(err[2000:] ** 2))
+    assert snr > 20
+
+
+@pytest.mark.parametrize(
+    ("dtype", "shape", "fmt"),
+    [
+        (np.uint8, (12, 16, 3), "bgr0"),
+        (np.uint8, (12, 16), "gray"),
+        (np.uint16, (8, 8), "gray16le"),
+        (np.float32, (4, 4), None),
+    ],
+)
+def test_tactile_codec(dtype: type, shape: tuple[int, ...], fmt: str | None) -> None:
+    assert tactile_pix_fmt(dtype, shape) == fmt
+    if fmt is None:
+        return
+    info = np.iinfo(dtype)
+    frames = np.random.default_rng(1).integers(0, info.max, (5, *shape), dtype=dtype)
+    data = encode_tactile(frames, fmt, 30.0)
+    import av
+
+    from gripstream.video import split_packets
+
+    extradata, packets = split_packets(data)
+    codec = av.CodecContext.create("ffv1", "r")
+    if extradata:
+        codec.extradata = extradata
+    codec.height, codec.width = shape[0], shape[1]  # FFV1 needs these to open
+    got = [tactile_frame(fr, fmt, shape) for p in packets for fr in codec.decode(av.Packet(p))]
+    np.testing.assert_array_equal(np.stack(got), frames)
+
+
+def test_guess_and_stitch() -> None:
+    assert guess_sensor("observation/digit_left", (240, 320, 3), True) is StreamKind.TACTILE
+    assert guess_sensor("ee_forces_continuous", (50, 6), False) is StreamKind.WRENCH
+    assert guess_sensor("robot0_ft", (6,), False) is StreamKind.WRENCH
+    assert guess_sensor("mic", (44100,), False) is StreamKind.AUDIO
+    assert guess_sensor("agentview_image", (84, 84, 3), True) is None
+    assert guess_sensor("joint_pos", (6,), False) is None
+    track = np.random.default_rng(2).normal(size=(5000, 1)).astype(np.float32)
+    windows = np.stack([track[k * 300 : k * 300 + 1000] for k in range(14)])
+    got, hop = stitch_windows(windows)
+    assert hop == 300
+    np.testing.assert_array_equal(got, track[: 1000 + 13 * 300])
+    steps = np.arange(14) / 10.0
+    audio, ts, meta = per_step_sensor(StreamKind.AUDIO, windows, steps, 0.1)
+    assert meta["sample_rate"] == pytest.approx(3000.0)
+    assert ts[999] == pytest.approx(0.0) and ts.shape[0] == audio.shape[0]
+    forces = np.random.default_rng(3).normal(size=(14, 5, 6)).astype(np.float32)
+    w, wt, _ = per_step_sensor(StreamKind.WRENCH, forces, steps, 0.1)
+    assert w.shape == (70, 6) and wt[5] == pytest.approx(0.1)
+
+
+# -- pack and read -----------------------------------------------------------------------------
+
+
+def test_pack_read_bit_exact(tmp_path: Path) -> None:
+    eps = [_sensor_episode(0), _sensor_episode(1, seconds=1.3)]
+    man = pack(eps, tmp_path / "ds")
+    assert man["version"] == FORMAT_VERSION == 5
+    streams = man["streams"]
+    assert streams["observation.wrench.ft"]["names"][0] == "force.x"
+    assert streams["observation.audio.mic"]["sample_rate"] == RATE
+    ds = GsxDataset(tmp_path / "ds")
+    for pos, src in enumerate(eps):
+        for name, s in src.streams.items():
+            got = ds.read(pos, name)
+            np.testing.assert_array_equal(got, s.data, err_msg=name)
+            assert got.dtype == s.data.dtype, name
+            np.testing.assert_array_equal(ds.timestamps(pos, name), s.timestamps, err_msg=name)
+        # partial reads cut across chunks
+        a = src.streams["observation.audio.mic"].data
+        np.testing.assert_array_equal(
+            ds.read(pos, "observation.audio.mic", 15990, 16010), a[15990:16010]
+        )
+        idx = np.array([3, 1, 17])
+        tac = src.streams["observation.tactile.taxels"].data
+        np.testing.assert_array_equal(
+            ds.read_indices(pos, "observation.tactile.taxels", idx), tac[idx]
+        )
+    ep = ds.episode(0)
+    assert ep.metadata["sample_rates"]["observation.audio.mic"] == RATE
+    footer = ds._episode_footer(0)["streams"]
+    assert footer["observation.audio.mic"]["codec"] == "flac"
+    assert footer["observation.tactile.gel"]["codec"] == "ffv1"
+    assert footer["observation.tactile.raw"]["codec"] != "ffv1"
+
+
+def test_pack_opus(tmp_path: Path) -> None:
+    ep = _sensor_episode(0)
+    pack([ep], tmp_path / "ds", PackOptions(audio_codec="opus"))
+    ds = GsxDataset(tmp_path / "ds")
+    assert ds._episode_footer(0)["streams"]["observation.audio.mic"]["codec"] == "opus"
+    got = ds.read(0, "observation.audio.mic")
+    assert got.shape == ep.streams["observation.audio.mic"].data.shape
+    assert ds.manifest["pack"]["audio_codec"] == "opus"
+
+
+# -- loader ------------------------------------------------------------------------------------
+
+
+def test_loader_alignment(tmp_path: Path) -> None:
+    from gripstream.loader import GsxFrameDataset
+
+    pack([_sensor_episode(0)], tmp_path / "ds")
+    fd = GsxFrameDataset(tmp_path / "ds", anchor="action", audio_window=0.05, image_dtype="uint8")
+    seen = 0
+    for i in range(len(fd)):
+        item = fd[i]
+        t = float(item["timestamp"])
+        assert abs(float(item["observation.wrench.ft"][0]) - t) <= 1 / 500 + 1e-6
+        tac = item["observation.tactile.gel"]  # chw uint8
+        assert tac.dtype == np.uint8
+        assert abs(int(tac[0, 0, 0]) / 30.0 - t) <= 1 / 30 + 1e-6
+        audio = item["observation.audio.mic"]
+        assert audio.shape == (800, 2) and audio.dtype == np.float32
+        last = int(round(float(audio[-1, 1]) * 32768))
+        want = round(t * RATE) % 30000  # channel 1 counts samples modulo 30000
+        assert min(abs(last - want), 30000 - abs(last - want)) <= 1
+        pad = item["observation.audio.mic_is_pad"]
+        assert pad.shape == (800,)
+        if i == 0:
+            assert pad[:-1].all() and not pad[-1]
+        seen += 1
+    assert seen == 20
+
+
+# -- readers -----------------------------------------------------------------------------------
+
+
+def test_ros_sensors(tmp_path: Path) -> None:
+    pytest.importorskip("rosbags")
+    from gripstream.ingest.ros import ROSReader
+    from gripstream.testing.ros_fake import AUDIO_RATE, fake_sensor_data, write_fake_rosbag
+
+    p = write_fake_rosbag(tmp_path / "bag", "mcap", sensors=True)
+    ep = ROSReader(p).read_episode(0)
+    exp = fake_sensor_data()
+    w = ep.streams["observation.wrench.ft_sensor"]
+    assert w.kind is StreamKind.WRENCH
+    np.testing.assert_array_equal(w.data, exp["wrench"].astype(np.float32))
+    t = ep.streams["observation.tactile.gelsight"]
+    assert t.kind is StreamKind.TACTILE
+    np.testing.assert_array_equal(t.data, exp["tactile"])
+    a = ep.streams["observation.audio.audio"]
+    np.testing.assert_array_equal(a.data, exp["audio"])
+    assert a.rate_hz == pytest.approx(AUDIO_RATE)
+    assert ep.metadata["sample_rates"]["observation.audio.audio"] == AUDIO_RATE
+    pack([ep], tmp_path / "ds")
+    ds = GsxDataset(tmp_path / "ds")
+    for name in ("observation.wrench.ft_sensor", "observation.tactile.gelsight"):
+        np.testing.assert_array_equal(ds.read(0, name), ep.streams[name].data)
+    np.testing.assert_array_equal(ds.read(0, "observation.audio.audio"), exp["audio"])
+    np.testing.assert_array_equal(ds.timestamps(0, "observation.audio.audio"), a.timestamps)
+
+
+def test_rlds_sensors(tmp_path: Path) -> None:
+    from gripstream.ingest.rlds import RLDSReader
+    from gripstream.testing.rlds_fake import fake_rlds_sensors, write_fake_rlds
+
+    root = write_fake_rlds(tmp_path, num_episodes=2, sensors=True)
+    r = RLDSReader(root, fps=10.0)
+    ep = r.read_episode(1)
+    n = ep.streams["action"].num_samples
+    exp = fake_rlds_sensors(1, n)
+    w = ep.streams["observation.wrench.ee_forces_continuous"]
+    np.testing.assert_array_equal(w.data, exp["wrench"].reshape(-1, 6))
+    assert w.rate_hz == pytest.approx(50.0)
+    np.testing.assert_array_equal(ep.streams["observation.tactile.digit_left"].data, exp["tactile"])
+    a = ep.streams["observation.audio.mic"]
+    np.testing.assert_array_equal(a.data[:, 0], exp["audio"])
+    assert ep.metadata["sample_rates"]["observation.audio.mic"] == pytest.approx(4000.0)
+
+
+def test_hdf5_sensors(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    from gripstream.ingest.hdf5 import HDF5Mapping, HDF5Reader
+
+    rng = np.random.default_rng(4)
+    p = tmp_path / "demo.hdf5"
+    n = 12
+    forces = rng.normal(size=(n, 6)).astype(np.float32)
+    tactile = rng.integers(0, 256, (n, 12, 16, 3), dtype=np.uint8)
+    with h5py.File(p, "w") as f:
+        g = f.create_group("data/demo_0")
+        g.create_dataset("actions", data=np.zeros((n, 7), dtype=np.float32))
+        obs = g.create_group("obs")
+        obs.create_dataset("robot0_eef_force_torque", data=forces)
+        obs.create_dataset("gelsight_left", data=tactile)
+        f["data"].attrs["env_args"] = json.dumps({"env_name": "Touch"})
+        r2 = f.create_group("runs/ep0")
+        r2.create_dataset("mic", data=rng.integers(-3000, 3000, 8000, dtype=np.int16))
+        r2.create_dataset("cmd", data=np.zeros((10, 2)))
+    ep = HDF5Reader(p, fps=10.0).read_episode(0)
+    np.testing.assert_array_equal(
+        ep.streams["observation.wrench.robot0_eef_force_torque"].data, forces
+    )
+    np.testing.assert_array_equal(ep.streams["observation.tactile.gelsight_left"].data, tactile)
+    mapping = HDF5Mapping.from_dict(
+        {
+            "episodes": "runs",
+            "fps": 10,
+            "streams": {
+                "action": {"path": "cmd", "kind": "action"},
+                "observation.audio.mic": {"path": "mic", "kind": "audio", "sample_rate": 8000},
+            },
+        }
+    )
+    ep2 = HDF5Reader(p, mapping=mapping).read_episode(0)
+    mic = ep2.streams["observation.audio.mic"]
+    assert mic.data.shape == (8000, 1) and mic.data.dtype == np.int16
+    assert mic.rate_hz == pytest.approx(8000.0)
+    assert ep2.metadata["sample_rates"]["observation.audio.mic"] == 8000.0
+
+
+def test_zarr_sensors(tmp_path: Path) -> None:
+    pytest.importorskip("zarr")
+    from gripstream.ingest.zarr import ZarrReader
+    from gripstream.testing.zarr_fake import write_fake_zarr
+
+    rng = np.random.default_rng(5)
+    rows = 12 + 13 + 14
+    forces = rng.normal(size=(rows, 6)).astype(np.float32)
+    tactile = rng.integers(0, 256, (rows, 12, 16, 3), dtype=np.uint8)
+    p = write_fake_zarr(tmp_path / "t.zarr", extra={"ft_wrench": forces, "tactile_img": tactile})
+    r = ZarrReader(p, fps=10.0)
+    ep = r.read_episode(1)
+    np.testing.assert_array_equal(ep.streams["observation.wrench.ft_wrench"].data, forces[12:25])
+    np.testing.assert_array_equal(
+        ep.streams["observation.tactile.tactile_img"].data, tactile[12:25]
+    )
+
+
+# -- dashboard ---------------------------------------------------------------------------------
+
+
+def test_review_sensors(tmp_path: Path) -> None:
+    from gripstream.review.server import ReviewApp
+
+    pack([_sensor_episode(0)], tmp_path / "ds")
+    app = ReviewApp([tmp_path / "ds"], cache_dir=tmp_path / "cache")
+    ds_id = next(iter(app.datasets))
+    ep = app.dataset(ds_id).episode(0)
+    assert "observation.wrench.ft" in ep["lowdim"]
+    assert ep["cameras"]["observation.tactile.gel"]["kind"] == "tactile"
+    assert "observation.audio.mic" not in ep["lowdim"]
+    au = ep["audio"]["observation.audio.mic"]
+    assert au["sample_rate"] == RATE and au["channels"] == 2 and au["bins"] == 2000
+    wav = app.audio_path(ds_id, 0, "observation.audio.mic")
+    import wave
+
+    with wave.open(str(wav)) as w:
+        assert w.getframerate() == RATE and w.getnchannels() == 2 and w.getnframes() == 2 * RATE
+        got = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 2)
+    np.testing.assert_array_equal(got, _sensor_episode(0).streams["observation.audio.mic"].data)
+    for cam in ("observation.tactile.gel", "observation.tactile.taxels", "observation.tactile.raw"):
+        mp4 = app.video_path(ds_id, 0, cam)
+        assert mp4.stat().st_size > 0

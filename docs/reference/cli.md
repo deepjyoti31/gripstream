@@ -115,6 +115,7 @@ gripstream pack [OPTIONS] SOURCE
 | `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
 | `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
 | `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
+| `--audio-codec` |  | Audio codec: flac (default, lossless for int16 audio) or opus (lossy, smaller; 8, 12, 16, 24 or 48 kHz). Other audio dtypes are stored with zstd. |
 | `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
 | `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
 | `--encoder` | `auto` | Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a Jetson with it, else the CPU), jetson or cpu. |

@@ -17,10 +17,12 @@ def write_fake_zarr(
     image_size: tuple[int, int] = (16, 16),
     float_images: bool = True,
     zip_store: bool = False,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     """Episodes from `make_episode(i, num_frames=num_frames + i)` under `data/` keys `img`,
     `state` and `action`, plus `meta/episode_ends`. Images are stored as float32 in [0, 255]
-    like the diffusion-policy Push-T data when `float_images` is true."""
+    like the diffusion-policy Push-T data when `float_images` is true. `extra` adds more
+    `data/` arrays (one row per frame over all episodes)."""
     import zarr
 
     z: Any = zarr
@@ -35,6 +37,7 @@ def write_fake_zarr(
         "img": img.astype(np.float32) if float_images else img,
         "state": np.concatenate([e.streams["observation.state"].data for e in eps]),
         "action": np.concatenate([e.streams["action"].data for e in eps]),
+        **(extra or {}),
     }
     ends = np.cumsum([e.streams["action"].num_samples for e in eps]).astype(np.int64)
     if zip_store:

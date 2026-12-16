@@ -414,7 +414,8 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
 47. **M46 New sensors.** Stream kinds `wrench` (6-axis force-torque), `tactile` (image-like
     tactile sensors, lossless) and `audio` (FLAC, or Opus where chosen), with readers for ROS
     (`WrenchStamped`, audio messages), HDF5, Zarr and RLDS, loader alignment by timestamp, and
-    dashboard plots and playback. Shard format v4. Done when: a real public dataset with
+    dashboard plots and playback. Shard format v5 (v4 went to H.265 in M31). Done when: a
+    real public dataset with
     force-torque and one with tactile images pack and read back bit-exact, FLAC audio
     round-trips bit-exact, and loader samples align each sensor within one sample period of
     the requested timestamp.

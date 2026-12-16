@@ -23,6 +23,7 @@ import numpy.typing as npt
 
 from gripstream.ingest.base import ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.sensors import guess_sensor, per_step_sensor, sensor_stream_name
 
 # RLDS step fields that do not become streams: they only mark episode boundaries
 _SKIP_STEP_FIELDS = {"is_first", "is_last"}
@@ -150,7 +151,7 @@ class _Leaf:
 def _leaves(feature: dict[str, Any], prefix: str = "") -> list[_Leaf]:
     if "featuresDict" in feature:
         out: list[_Leaf] = []
-        for k, v in feature["featuresDict"]["features"].items():
+        for k, v in feature["featuresDict"].get("features", {}).items():
             out.extend(_leaves(v, f"{prefix}/{k}" if prefix else k))
         return out
     if "sequence" in feature:
@@ -346,7 +347,14 @@ class RLDSReader(Reader):
     """Read an RLDS (TFDS) dataset folder, one `Episode` per TFRecord record.
 
     RLDS stores no timestamps, so `fps` sets the step rate (look it up in the dataset card;
-    Open X-Embodiment datasets range from 3 to 30 Hz; default 10). `split` picks the TFDS
+    Open X-Embodiment datasets range from 3 to 30 Hz; default 10).
+
+    Sensor features are found by name and shape (`gripstream.sensors.guess_sensor`): tactile
+    images (`digit_0`, `gelsight`, ...) become `observation.tactile.*`, force-torque features
+    (`ee_forces_continuous`, `wrist_ft`, ...) become `observation.wrench.*` (K readings per step
+    are unrolled over the step), and per-step microphone windows become one
+    `observation.audio.*` track, stitched where consecutive windows overlap. `audio_rate`
+    sets the audio sample rate when the window length does not say it. `split` picks the TFDS
     split. Folders written by `gripstream export` hold a `gripstream.json` stream map that
     restores the original names, kinds, dtypes and rate.
     """
@@ -354,6 +362,7 @@ class RLDSReader(Reader):
     path: Path
     split: str = "train"
     fps: float | None = None
+    audio_rate: float | None = None
     _dir: Path = field(init=False, repr=False)
     _export: ExportMap | None = field(default=None, init=False, repr=False)
     _info: dict[str, Any] = field(init=False, repr=False)
@@ -531,6 +540,7 @@ class RLDSReader(Reader):
         task: str | None = None
         m = self._export
         mapped = m.by_key() if m is not None else {}
+        rates: dict[str, float] = {}
         for step_path, leaf in self._step_leaves:
             raw = ex.get(leaf.path)
             if raw is None:
@@ -546,6 +556,24 @@ class RLDSReader(Reader):
                 name = mapped[leaf.path]
                 kind = m.kind(name)
             else:
+                parts = step_path.split("/")
+                sensor = None
+                if parts[0] == "observation" and len(parts) > 1:
+                    sensor = guess_sensor(parts[-1], leaf.shape, leaf.kind == "image")
+                if sensor is not None:
+                    name = sensor_stream_name("/".join(parts[1:]), sensor)
+                    if leaf.kind == "image":
+                        assert isinstance(raw, list)
+                        frames = _decode_images(raw)
+                    else:
+                        frames = _tensor(raw, leaf, n)
+                    arr, ts, extra = per_step_sensor(
+                        sensor, frames, t, 1.0 / float(self.fps or 10.0), self.audio_rate
+                    )
+                    if "sample_rate" in extra:
+                        rates[name] = float(extra["sample_rate"])
+                    streams[name] = Stream(name, sensor, arr, ts)
+                    continue
                 found_name = _stream_name(step_path, leaf)
                 if found_name is None:
                     continue
@@ -578,6 +606,8 @@ class RLDSReader(Reader):
                 raise ValueError(f"episode {index}, {name}: {data.shape[0]} steps, expected {n}")
             streams[name] = Stream(name, kind, data, t.copy())
         metadata: dict[str, object] = {"source_file": self._source_file(index)}
+        if rates:
+            metadata["sample_rates"] = rates
         if m is not None:
             metadata.update(m.metadata())
         for key, raw in ex.items():
