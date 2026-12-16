@@ -47,8 +47,8 @@ from gripstream.loader import GsxFrameDataset
 
 ds = GsxFrameDataset("data/pusht_gsx", masks=True, image_size=(96, 96))
 item = ds[0]
-item["observation.image_mask"]   # uint8 (96, 96): 0 background, k = ds.mask_labels[k - 1]
-ds.mask_labels                   # ["block", "agent"]
+item["observation.image_mask"]  # uint8 (96, 96): 0 background, k = ds.mask_labels[k - 1]
+ds.mask_labels  # ["block", "agent"]
 ```
 
 `masks=True` adds `<camera>_mask` for every loaded camera that has masks (or pass a list of

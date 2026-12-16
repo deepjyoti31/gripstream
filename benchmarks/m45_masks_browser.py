@@ -109,14 +109,30 @@ def main() -> int:
     fa, fb, fc = have[len(have) // 5], have[len(have) // 2], have[(4 * len(have)) // 5]
     fd = min(n_frames - 1, fa + 7)
     h, w = before.sizes[cam]
-    print(f"{root.name}: camera {cam} {w}x{h}, object {obj0} on {len(have)} frames; edit {fa}, {fb}, {fc}, new object on {fa} and {fd}")
+    print(
+        f"{root.name}: camera {cam} {w}x{h}, object {obj0} on {len(have)} frames; "
+        f"edit {fa}, {fb}, {fc}, new object on {fa} and {fd}"
+    )
 
     port = free_port()
     srv = subprocess.Popen(
-        [sys.executable, "-m", "gripstream.cli", "review", str(root), "--no-open", "--port", str(port)],
+        [
+            sys.executable,
+            "-m",
+            "gripstream.cli",
+            "review",
+            str(root),
+            "--no-open",
+            "--port",
+            str(port),
+        ],
     )
     base = f"http://127.0.0.1:{port}"
-    report: dict[str, Any] = {"dataset": str(args.data or "synthetic"), "camera": cam, "episode": pos}
+    report: dict[str, Any] = {
+        "dataset": str(args.data or "synthetic"),
+        "camera": cam,
+        "episode": pos,
+    }
     failures: list[str] = []
     try:
         wait_up(base + "/api/datasets")
@@ -146,7 +162,9 @@ def main() -> int:
                 page.locator("#masks-brush").fill(str(brush))
                 box = canvas.bounding_box()
                 assert box is not None
-                pts = [(box["x"] + x * box["width"], box["y"] + y * box["height"]) for x, y in points]
+                pts = [
+                    (box["x"] + x * box["width"], box["y"] + y * box["height"]) for x, y in points
+                ]
                 page.mouse.move(*pts[0])
                 page.mouse.down()
                 for p in pts[1:]:
@@ -194,7 +212,9 @@ def main() -> int:
                   }
                   return out; }"""
             )
-            with page.expect_request(lambda r: r.method == "PUT" and r.url.endswith("/masks")) as rq:
+            with page.expect_request(
+                lambda r: r.method == "PUT" and r.url.endswith("/masks")
+            ) as rq:
                 page.click("#masks-save")
             body = rq.value.post_data_json
             page.wait_for_function("document.querySelector('#masks-state').textContent === 'saved'")
@@ -223,7 +243,9 @@ def main() -> int:
         if np.array_equal(got, arr):
             stored_equal += 1
         else:
-            failures.append(f"object {oid} frame {f}: stored mask differs in {(got != arr).sum()} px")
+            failures.append(
+                f"object {oid} frame {f}: stored mask differs in {(got != arr).sum()} px"
+            )
     report["stored_equal_browser"] = stored_equal
     if (obj0, fc) in browser_masks and browser_masks[(obj0, fc)].any():
         failures.append("frame C should have been erased completely")
@@ -247,7 +269,11 @@ def main() -> int:
         for oid in sorted(expected_objs):
             m = browser_masks.get((oid, f))
             if m is None:
-                m = before.mask(cam, oid, f) if oid in before.objects[cam] else np.zeros((h, w), bool)
+                m = (
+                    before.mask(cam, oid, f)
+                    if oid in before.objects[cam]
+                    else np.zeros((h, w), bool)
+                )
             want[m] = labels.index(expected_objs[oid]) + 1
         got = item[f"{cam}_mask"]
         if np.array_equal(got, want):

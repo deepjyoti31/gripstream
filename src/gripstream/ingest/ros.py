@@ -14,6 +14,13 @@ Without a topic mapping every topic with a supported message type becomes a stre
   the episode has the same number of points (organised clouds from depth cameras do); for
   clouds whose size varies, set `num_points` in a topic mapping.
 - `sensor_msgs/JointState`: `position` (plus `velocity` and `effort` when present).
+- `geometry_msgs/WrenchStamped` and `Wrench`: wrench streams `observation.wrench.<topic>`
+  (force x, y, z, torque x, y, z).
+- Image topics named like a tactile sensor (`tactile`, `gelsight`, `digit`, `taxel`): tactile
+  streams `observation.tactile.<topic>`, kept as stored (mono8, mono16 or RGB).
+- `audio_common_msgs/AudioData` and `AudioDataStamped` (raw PCM, the `wave` coding): one
+  audio track `observation.audio.<topic>`; channels, rate and sample format come from the
+  first `AudioInfo` message in the recording (default mono, 16 kHz, `S16LE`).
 - Any other message whose numeric fields have a fixed size (poses, twists, wrenches,
   `Float64MultiArray`, ...): one flat float vector per message.
 
@@ -44,6 +51,9 @@ _COMPRESSED_TYPES = {"sensor_msgs/msg/CompressedImage", "sensor_msgs/CompressedI
 _JOINT_TYPES = {"sensor_msgs/msg/JointState", "sensor_msgs/JointState"}
 _CLOUD_TYPES = {"sensor_msgs/msg/PointCloud2", "sensor_msgs/PointCloud2"}
 _INFO_TYPE = "sensor_msgs/msg/CameraInfo"
+_WRENCH_TYPES = {"geometry_msgs/msg/WrenchStamped", "geometry_msgs/msg/Wrench"}
+_AUDIO_TYPES = {"audio_common_msgs/msg/AudioData", "audio_common_msgs/msg/AudioDataStamped"}
+_AUDIO_INFO_TYPE = "audio_common_msgs/msg/AudioInfo"
 # never streamed by default: static or log data
 _SKIP_TYPES = {
     "sensor_msgs/msg/CameraInfo",
@@ -56,6 +66,7 @@ _SKIP_TYPES = {
     "rcl_interfaces/msg/ParameterEvent",
     "diagnostic_msgs/msg/DiagnosticArray",
     "std_msgs/msg/String",
+    _AUDIO_INFO_TYPE,
 }
 _ACTION_HINTS = ("action", "cmd", "command", "target", "goal")
 _RECORDING_SUFFIXES = (".bag", ".mcap", ".db3")
@@ -123,6 +134,14 @@ def _stream_name(topic: str, kind: StreamKind, suffix: str = "") -> str:
     if kind is StreamKind.POINTS:
         clean = re.sub(r"_(points|point_cloud|pointcloud|cloud)$", "", clean) or "points"
         return f"observation.points.{clean}"
+    if kind is StreamKind.TACTILE:
+        clean = re.sub(_IMAGE_SUFFIX + r"(_compressed)?$", "", clean)
+        return f"observation.tactile.{clean}"
+    if kind in (StreamKind.WRENCH, StreamKind.AUDIO):
+        # /ft_sensor/wrench -> observation.wrench.ft_sensor, /audio/audio -> observation.audio.audio
+        word = kind.value
+        clean = re.sub(rf"_(?:{word}|{word}_stamped|data)$", "", clean) or word
+        return f"observation.{word}.{clean}"
     base = "action" if kind is StreamKind.ACTION else "observation"
     return f"{base}.{clean}{suffix}"
 
@@ -182,6 +201,56 @@ def _stamp_ns(msg: Any) -> int | None:
     return ns or None
 
 
+def leaf_sizes(value: Any) -> list[int]:
+    """Lengths of the array and sequence leaves `flatten_numeric` walks, in the same order, so
+    a flat vector can be put back into a message of the same shape (`gripstream play`)."""
+    if isinstance(value, np.ndarray):
+        return [int(value.size)] if value.dtype.kind in "biuf" else []
+    if isinstance(value, (list, tuple)):
+        if value and all(isinstance(v, (int, float, bool, np.number)) for v in value):
+            return [len(value)]
+        out: list[int] = []
+        for v in value:
+            out.extend(leaf_sizes(v))
+        return out
+    if is_dataclass(value):
+        names = {f.name for f in fields(value)}
+        if {"layout", "data"} <= names:
+            return leaf_sizes(cast(Any, value).data)
+        out = []
+        for f in fields(value):
+            if f.name in ("header", "__msgtype__") or f.name.endswith("covariance"):
+                continue
+            out.extend(leaf_sizes(getattr(value, f.name)))
+        return out
+    return []
+
+
+def ros_origin(p: _Plan, msg: Any, msgtype: str) -> dict[str, Any]:
+    """Where a stream came from, kept in the manifest (`"ros"`) so `gripstream play` can
+    publish it back with its topic and message type: topic, type, field, frame id, image
+    encoding or compressed format, joint names and the flat vector's leaf sizes."""
+    out: dict[str, Any] = {"topic": p.topic, "type": _norm_type(msgtype)}
+    if p.field:
+        out["field"] = p.field
+    header = getattr(msg, "header", None)
+    frame = getattr(header, "frame_id", None)
+    if frame:
+        out["frame_id"] = str(frame)
+    sub = _get(msg, p.field)
+    if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
+        if hasattr(sub, "encoding"):
+            out["encoding"] = str(sub.encoding)
+        elif hasattr(sub, "format"):
+            out["format"] = str(sub.format)
+    elif p.kind not in (StreamKind.POINTS, StreamKind.AUDIO):
+        names = getattr(sub, "name", None)
+        if isinstance(names, (list, tuple)) and names and all(isinstance(n, str) for n in names):
+            out["names"] = [str(n) for n in names]
+        out["sizes"] = leaf_sizes(sub)
+    return out
+
+
 class UnsupportedImage(ValueError):
     """An Image message that cannot become the stream it was planned as."""
 
@@ -212,6 +281,17 @@ def decode_depth_msg(msg: Any) -> npt.NDArray[Any]:
     rows = raw.reshape(h, step)[:, : w * dt.itemsize]
     out = np.frombuffer(np.ascontiguousarray(rows).tobytes(), dtype=dt).reshape(h, w)
     return out.astype(dt.newbyteorder("="))
+
+
+def decode_tactile_msg(msg: Any) -> npt.NDArray[Any]:
+    """sensor_msgs/Image of a tactile sensor as stored: (H, W) for mono8 and mono16
+    (16UC1), else (H, W, 3) RGB."""
+    enc = str(msg.encoding).lower()
+    if enc in ("mono8", "8uc1"):
+        return decode_image_msg(msg)[..., 0]
+    if enc in ("mono16", "16uc1"):
+        return decode_depth_msg(msg)
+    return decode_image_msg(msg)
 
 
 def decode_image_msg(msg: Any) -> npt.NDArray[np.uint8]:
@@ -300,6 +380,44 @@ class _Plan:
     unit: float | None = None  # depth: metres per step of integer depth (default by encoding)
 
 
+def _is_tactile_topic(topic: str) -> bool:
+    from gripstream.sensors import guess_sensor
+
+    return guess_sensor(topic, (64, 64), True) is StreamKind.TACTILE
+
+
+def _audio_track(
+    blocks: list[bytes], stamps_ns: npt.NDArray[np.int64], t0_ns: int, info: dict[str, Any]
+) -> tuple[npt.NDArray[Any], npt.NDArray[np.float64]]:
+    """Audio messages (raw PCM blocks, in time order) as one track with a timestamp per
+    sample. Samples run on at the sample rate from the first message's time; a message that
+    arrives more than half a block away from where the track has got to starts a new run at
+    its own time (a gap or a restart)."""
+    from gripstream.sensors import even_times, pcm_from_bytes
+
+    rate = float(info["sample_rate"])
+    ch = int(info["channels"])
+    runs: list[tuple[float, list[npt.NDArray[Any]]]] = []  # (start time, blocks)
+    expect: float | None = None
+    for raw, ns in zip(blocks, stamps_ns, strict=True):
+        pcm = pcm_from_bytes(raw, str(info["sample_format"]), ch)
+        if pcm.shape[0] == 0:
+            continue
+        t = (int(ns) - t0_ns) / 1e9
+        if expect is None or abs(t - expect) > pcm.shape[0] / rate / 2:
+            runs.append((t, []))
+            expect = t
+        runs[-1][1].append(pcm)
+        expect += pcm.shape[0] / rate
+    if not runs:
+        return np.zeros((0, ch), dtype=np.int16), np.zeros(0)
+    data = np.concatenate([b for _, bl in runs for b in bl])
+    times = np.concatenate(
+        [even_times(sum(b.shape[0] for b in bl), rate, start) for start, bl in runs]
+    )
+    return data, times
+
+
 # -- reader ----------------------------------------------------------------------------------
 
 
@@ -359,6 +477,10 @@ class ROSReader(Reader):
             convert = "depth"
         elif kind is StreamKind.POINTS:
             convert = "points"
+        elif kind is StreamKind.TACTILE:
+            convert = d.get("convert", "tactile")
+        elif kind is StreamKind.AUDIO:
+            convert = "audio"
         num = d.get("num_points")
         unit = d.get("unit")
         return _Plan(
@@ -386,6 +508,19 @@ class ROSReader(Reader):
             seen.add(conn.topic)
             t = _norm_type(conn.msgtype)
             if t in _SKIP_TYPES:
+                continue
+            if t in _WRENCH_TYPES:
+                k = StreamKind.WRENCH
+                plans.append(_Plan(_stream_name(conn.topic, k), conn.topic, k, "field"))
+                continue
+            if t in _AUDIO_TYPES:
+                k = StreamKind.AUDIO
+                plans.append(_Plan(_stream_name(conn.topic, k), conn.topic, k, "audio"))
+                continue
+            image_like = _IMAGE_TYPES | _COMPRESSED_TYPES
+            if t in {_norm_type(x) for x in image_like} and _is_tactile_topic(conn.topic):
+                k = StreamKind.TACTILE
+                plans.append(_Plan(_stream_name(conn.topic, k), conn.topic, k, "tactile"))
                 continue
             if t in {_norm_type(x) for x in _IMAGE_TYPES}:
                 first = self._first_message(reader, conn)
@@ -445,6 +580,25 @@ class ROSReader(Reader):
             joints[0].name = "observation.state"
         return plans
 
+    @staticmethod
+    def _audio_info(reader: Any) -> dict[str, Any]:
+        """Channels, sample rate and sample format from the first AudioInfo message."""
+        out: dict[str, Any] = {"channels": 1, "sample_rate": 16000.0, "sample_format": "S16LE"}
+        for c in reader.connections:
+            if _norm_type(c.msgtype) != _AUDIO_INFO_TYPE:
+                continue
+            msg = ROSReader._first_message(reader, c)
+            if msg is None:
+                continue
+            out["channels"] = int(getattr(msg, "channels", 1) or 1)
+            out["sample_rate"] = float(getattr(msg, "sample_rate", 16000) or 16000)
+            out["sample_format"] = str(getattr(msg, "sample_format", "S16LE") or "S16LE")
+            coding = str(getattr(msg, "coding_format", "wave") or "wave").lower()
+            if coding not in ("wave", "raw", "pcm", ""):
+                raise UnsupportedImage(f"audio coding {coding!r}: only raw PCM (wave) is read")
+            break
+        return out
+
     def plans(self) -> list[_Plan]:
         """The topic to stream plan, from the mapping or from the first recording."""
         if self._plans is None:
@@ -463,7 +617,16 @@ class ROSReader(Reader):
         times: dict[str, list[int]] = {p.name: [] for p in plans}
         intrinsics: dict[str, dict[str, Any]] = {}
         units: dict[str, float] = {}
+        audio: dict[str, Any] | None = None
+        origin: dict[str, dict[str, Any]] = {}
         with self._open(rec) as reader:
+            if any(p.kind is StreamKind.AUDIO for p in plans):
+                try:
+                    audio = self._audio_info(reader)
+                except UnsupportedImage as e:
+                    for p in plans:
+                        if p.kind is StreamKind.AUDIO:
+                            skipped[p.name] = str(e)
             infos = {c.topic: c for c in reader.connections if _norm_type(c.msgtype) == _INFO_TYPE}
             for p in plans:
                 if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
@@ -480,6 +643,8 @@ class ROSReader(Reader):
                 for p in by_topic[conn.topic]:
                     if p.name in skipped:
                         continue
+                    if p.name not in origin:
+                        origin[p.name] = ros_origin(p, msg, conn.msgtype)
                     try:
                         v = self._convert(p, msg, conn.msgtype)
                         if p.kind is StreamKind.DEPTH and p.name not in units:
@@ -497,13 +662,24 @@ class ROSReader(Reader):
             raise ValueError(f"{rec}: no messages on the selected topics")
         t0 = min(min(ts) for ts in times.values() if ts)
         streams: dict[str, Stream] = {}
+        rates: dict[str, float] = {}
         for p in plans:
             vals, ts = values[p.name], times[p.name]
             if not vals:
                 continue
             order = np.argsort(np.asarray(ts, dtype=np.int64), kind="stable")
             t = (np.asarray(ts, dtype=np.int64)[order] - t0).astype(np.float64) / 1e9
-            if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+            if p.kind is StreamKind.AUDIO:
+                assert audio is not None
+                pcm, t = _audio_track(
+                    [vals[k] for k in order], np.asarray(ts, dtype=np.int64)[order], t0, audio
+                )
+                if pcm.shape[0] == 0:
+                    continue
+                rates[p.name] = float(audio["sample_rate"])
+                streams[p.name] = Stream(p.name, p.kind, pcm, t)
+                continue
+            if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
                 shapes = {v.shape for v in vals}
                 if len(shapes) != 1:
                     skipped[p.name] = f"image size changes: {sorted(shapes)}"
@@ -543,6 +719,8 @@ class ROSReader(Reader):
                 "skipped_streams": skipped,
                 "intrinsics": {k: v for k, v in intrinsics.items() if k in streams},
                 "depth_units": {k: v for k, v in units.items() if k in streams},
+                "ros": {k: v for k, v in origin.items() if k in streams},
+                **({"sample_rates": rates} if rates else {}),
             },
         )
 
@@ -564,6 +742,15 @@ class ROSReader(Reader):
 
     @staticmethod
     def _convert(p: _Plan, msg: Any, msgtype: str) -> Any:
+        if p.kind is StreamKind.AUDIO:
+            m = _get(msg, p.field)
+            m = getattr(m, "audio", m)  # AudioDataStamped holds an AudioData
+            return bytes(np.asarray(m.data, dtype=np.uint8).tobytes())
+        if p.kind is StreamKind.TACTILE:
+            t = _norm_type(msgtype)
+            if p.convert == "compressed" or t in {_norm_type(x) for x in _COMPRESSED_TYPES}:
+                return decode_compressed_msg(_get(msg, p.field))
+            return decode_tactile_msg(_get(msg, p.field))
         if p.kind is StreamKind.DEPTH:
             return decode_depth_msg(_get(msg, p.field))
         if p.kind is StreamKind.POINTS:

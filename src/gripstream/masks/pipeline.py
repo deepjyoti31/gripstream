@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 from gripstream.masks.store import Masks, _now
 from gripstream.masks.track import Prompt, Tracker

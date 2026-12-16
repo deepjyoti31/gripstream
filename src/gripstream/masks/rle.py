@@ -81,8 +81,9 @@ def decode(rle: dict[str, Any]) -> npt.NDArray[np.bool_]:
         raise ValueError(f"RLE counts sum to {int(runs.sum())}, expected {h * w}")
     values = np.zeros(len(runs), dtype=bool)
     values[1::2] = True
-    flat = np.repeat(values, runs)
-    return flat.reshape((w, h)).T
+    flat: npt.NDArray[np.bool_] = np.repeat(values, runs)
+    out: npt.NDArray[np.bool_] = flat.reshape((w, h)).T
+    return out
 
 
 def area(rle: dict[str, Any]) -> int:

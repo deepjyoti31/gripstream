@@ -44,6 +44,42 @@ def depth_display_range(ds: GsxDataset, ep: int, name: str) -> tuple[float, floa
     return depth_range(depth_in_metres(frames, unit))
 
 
+def tactile_display_range(ds: GsxDataset, ep: int, name: str) -> tuple[float, float]:
+    """Value range for showing a tactile stream as 8-bit video (uint8 keeps 0..255)."""
+
+    idx = ds._stream(ep, name)
+    if np.dtype(idx.dtype) == np.uint8:
+        return 0.0, 255.0
+    n = idx.length
+    if n == 0:
+        return 0.0, 1.0
+    picks = np.unique(np.linspace(0, n - 1, min(n, 8)).round().astype(np.int64))
+    vals = ds.read_indices(ep, name, picks).astype(np.float64)
+    vals = vals[np.isfinite(vals)]
+    if vals.size == 0:
+        return 0.0, 1.0
+    lo, hi = float(np.percentile(vals, 1)), float(np.percentile(vals, 99))
+    return (lo, hi) if hi > lo else (lo, lo + 1.0)
+
+
+def tactile_rgb(frames: Any, lo: float, hi: float) -> Any:
+    """(n, h, w[, c]) tactile frames of any dtype to (n, h, w, 3) uint8 for display."""
+
+    if frames.ndim == 3:
+        frames = frames[..., None]
+    if frames.dtype != np.uint8 or (lo, hi) != (0.0, 255.0):
+        scaled = (frames.astype(np.float32) - lo) * (255.0 / (hi - lo))
+        frames = np.nan_to_num(scaled).clip(0, 255).astype(np.uint8)
+    c = frames.shape[-1]
+    if c == 1:
+        frames = np.repeat(frames, 3, axis=-1)
+    elif c == 2:
+        frames = np.concatenate([frames, frames[..., :1]], axis=-1)
+    elif c > 3:
+        frames = frames[..., :3]
+    return np.ascontiguousarray(frames)
+
+
 def export_mp4(ds: GsxDataset, ep: int, name: str, out: Path) -> None:
     """Write episode `ep`, camera `name` to `out` as MP4 (moov first, so it streams).
 
@@ -52,8 +88,8 @@ def export_mp4(ds: GsxDataset, ep: int, name: str, out: Path) -> None:
     """
 
     idx = ds._stream(ep, name)
-    if idx.kind not in (StreamKind.CAMERA, StreamKind.DEPTH):
-        raise ValueError(f"{name!r} is not a camera or depth stream")
+    if idx.kind not in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
+        raise ValueError(f"{name!r} is not a camera, depth or tactile stream")
     rate = Fraction(camera_fps(ds, ep, name)).limit_denominator(1000)
     out.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(suffix=".mp4", dir=out.parent)
@@ -110,6 +146,9 @@ def _transcode(ds: GsxDataset, ep: int, name: str, path: Path, rate: Fraction) -
     idx = ds._stream(ep, name)
     h, w = idx.shape[0], idx.shape[1]
     depth = idx.kind is StreamKind.DEPTH
+    tactile = idx.kind is StreamKind.TACTILE
+    if tactile:
+        t_lo, t_hi = tactile_display_range(ds, ep, name)
     if depth:
         from gripstream.depth import colorize, depth_in_metres
 
@@ -128,6 +167,8 @@ def _transcode(ds: GsxDataset, ep: int, name: str, path: Path, rate: Fraction) -
             frames = ds.read(ep, name, start, start + step)
             if depth:
                 frames = colorize(depth_in_metres(frames, unit), lo, hi)
+            elif tactile:
+                frames = tactile_rgb(frames, t_lo, t_hi)
             if h % 2 or w % 2:
                 frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
             for i, fr in enumerate(frames):

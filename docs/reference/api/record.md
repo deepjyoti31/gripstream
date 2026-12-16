@@ -60,3 +60,27 @@
 ::: gripstream.record.record_lerobot
 
 ::: gripstream.record.LeRobotFrames
+
+## Operator app and live checks
+
+::: gripstream.record.operator
+    options:
+      members: false
+
+::: gripstream.record.OperatorApp
+
+::: gripstream.record.PromptQueue
+
+::: gripstream.record.load_prompts
+
+::: gripstream.record.operator_stats
+
+::: gripstream.record.read_operators
+
+::: gripstream.record.live
+    options:
+      members: false
+
+::: gripstream.record.LiveMonitor
+
+::: gripstream.record.LiveChecks

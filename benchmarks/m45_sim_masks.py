@@ -2,7 +2,8 @@
 ground-truth segmentation.
 
     python benchmarks/m45_pusht_render.py ../data/pusht_sim.npz 8 256 100   # gym-pusht Python
-    uv run python benchmarks/m45_sim_masks.py --sim ../data/pusht_sim.npz --out ../data/pusht_sim_gsx
+    uv run python benchmarks/m45_sim_masks.py --sim ../data/pusht_sim.npz \
+        --out ../data/pusht_sim_gsx
 
 Packs the rendered episodes (camera `observation.image`, H.264 as `gripstream pack` stores
 it), runs `track_dataset` with one text prompt per object (OWLv2 picks the box, SAM 2.1 tiny
@@ -83,10 +84,16 @@ def main() -> None:
             ious = []
             oid = None
             if ep is not None:
-                oid = next((o for o, v in ep.objects.get(CAM, {}).items() if v.label == label), None)
+                oid = next(
+                    (o for o, v in ep.objects.get(CAM, {}).items() if v.label == label), None
+                )
             for f in range(len(gt)):
                 truth = gt[f] == k
-                pred = ep.mask(CAM, oid, f) if oid is not None and ep is not None else np.zeros_like(truth)
+                pred = (
+                    ep.mask(CAM, oid, f)
+                    if oid is not None and ep is not None
+                    else np.zeros_like(truth)
+                )
                 union = (truth | pred).sum()
                 ious.append(1.0 if union == 0 else float((truth & pred).sum() / union))
             per_obj[label].extend(ious)
@@ -107,7 +114,11 @@ def main() -> None:
     result["pass"] = all(v >= 0.8 for v in result["mean_iou"].values())
     (HERE / "results").mkdir(exist_ok=True)
     (HERE / "results" / "m45_sim_masks.json").write_text(json.dumps(result, indent=1))
-    print(json.dumps({k: result[k] for k in ("mean_iou", "min_episode_iou", "seconds_per_frame", "pass")}))
+    print(
+        json.dumps(
+            {k: result[k] for k in ("mean_iou", "min_episode_iou", "seconds_per_frame", "pass")}
+        )
+    )
 
 
 if __name__ == "__main__":

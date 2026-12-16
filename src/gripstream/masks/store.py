@@ -130,9 +130,7 @@ class EpisodeMasks:
             entry["edited"] = True
         o.frames[int(frame)] = entry
 
-    def label_image(
-        self, camera: str, frame: int, labels: list[str]
-    ) -> npt.NDArray[np.uint8]:
+    def label_image(self, camera: str, frame: int, labels: list[str]) -> npt.NDArray[np.uint8]:
         """uint8 `(H, W)`: each pixel the 1-based place of its object's label in `labels`
         (later objects on top), 0 for background."""
         h, w = self.sizes[camera]
@@ -262,14 +260,16 @@ class Masks:
             self._save_index()
 
     def _save_index(self) -> None:
-        used = {o.label for e in self._cache.values() for objs in e.objects.values()
-                for o in objs.values()}
+        used = {
+            o.label
+            for e in self._cache.values()
+            for objs in e.objects.values()
+            for o in objs.values()
+        }
         for info in self.index.values():
             for c in info.get("cameras", {}).values():
                 used.update(c.get("objects", {}).values())
-        self.labels = [lab for lab in self.labels if lab in used] + sorted(
-            used - set(self.labels)
-        )
+        self.labels = [lab for lab in self.labels if lab in used] + sorted(used - set(self.labels))
         _write_json(
             self.folder / "index.json",
             {

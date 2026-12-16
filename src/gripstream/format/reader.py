@@ -17,7 +17,7 @@ import numpy.typing as npt
 from gripstream.format.codecs import decode_array
 from gripstream.format.shard import read_footer_ranged
 from gripstream.format.storage import DEFAULT_BLOCK, open_store
-from gripstream.schema import IMAGE_KINDS, Episode, Stream, StreamKind
+from gripstream.schema import Episode, Stream, StreamKind
 
 _U32 = struct.Struct("<I")
 
@@ -74,6 +74,14 @@ class _StreamIndex:
     intra: bool = False  # every packet a keyframe: frames decode on their own
     depth_step: float = 1.0  # float depth: source units per stored step
     depth_invalid: str = "zero"  # float depth: what stored 0 reads back as
+    pix_fmt: str | None = None  # tactile FFV1 chunks: gray, gray16le or bgr0
+    sample_rate: float = 0.0  # audio
+    timestamp_runs: int = 0  # timestamps stored as runs of evenly spaced samples (audio)
+
+    @property
+    def framed(self) -> bool:
+        """Chunks of video-coded frames (cameras, FFV1 depth and tactile)."""
+        return self.container == "packets" and self.kind is not StreamKind.AUDIO
 
     @property
     def coded_size(self) -> tuple[int, int]:
@@ -226,6 +234,9 @@ class GsxDataset:
             intra=bool(m.get("intra", False)),
             depth_step=float(m.get("depth_step", 1.0)),
             depth_invalid=str(m.get("depth_invalid", "zero")),
+            pix_fmt=m.get("pix_fmt") if m["kind"] == StreamKind.TACTILE.value else None,
+            sample_rate=float(m.get("sample_rate", 0.0)),
+            timestamp_runs=int(m.get("timestamp_runs", 0)),
         )
         self._index[key] = idx
         return idx
@@ -245,6 +256,10 @@ class GsxDataset:
             arr: npt.NDArray[Any] = decode_frames(raw)
             h, w = idx.shape[0], idx.shape[1]
             arr = arr[:count, :h, :w]
+        elif idx.kind is StreamKind.AUDIO and idx.codec in ("flac", "opus"):
+            from gripstream.sensors import decode_audio
+
+            arr = decode_audio(raw, idx.codec, idx.dtype, idx.shape[0], count, idx.sample_rate)
         else:
             arr = decode_array(raw, idx.dtype, (count, *idx.shape))
         self._cache.put(key, arr)
@@ -332,6 +347,10 @@ class GsxDataset:
         """One decoded frame as stored samples: RGB uint8 for cameras, the source dtype for
         depth (through the chunk's value table if it has one)."""
         h, w = idx.shape[0], idx.shape[1]
+        if idx.pix_fmt is not None:
+            from gripstream.sensors import tactile_frame
+
+            return tactile_frame(frame, idx.pix_fmt, idx.shape)
         if idx.kind is StreamKind.DEPTH:
             from gripstream.depth import dequantize, from_table
 
@@ -391,7 +410,13 @@ class GsxDataset:
         idx = self._stream(ep, name)
         shard = int(self.manifest["episodes"][ep]["shard"])
         raw = self._pread(shard, *idx.timestamps)
-        ts = decode_array(raw, "float64", (idx.length,))
+        if idx.timestamp_runs:
+            from gripstream.sensors import run_times
+
+            runs = decode_array(raw, "float64", (idx.timestamp_runs, 2))
+            ts = run_times(runs, idx.sample_rate, idx.length)
+        else:
+            ts = decode_array(raw, "float64", (idx.length,))
         self._cache.put(key, ts)
         return ts
 
@@ -402,7 +427,7 @@ class GsxDataset:
         start = max(0, start)
         if stop <= start:
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
-        if idx.kind in IMAGE_KINDS and idx.container == "packets":
+        if idx.framed:
             return self._read_camera(ep, idx, name, start, stop)
         parts = []
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
@@ -419,7 +444,7 @@ class GsxDataset:
             idx = self._stream(ep, name)
             return np.zeros((0, *idx.shape), dtype=idx.dtype)
         idx = self._stream(ep, name)
-        if idx.kind in IMAGE_KINDS and idx.container == "packets":
+        if idx.framed:
             uniq, inverse = np.unique(indices, return_inverse=True)
             frames = [self.read(ep, name, int(i), int(i) + 1)[0] for i in uniq]
             return np.stack(frames)[inverse.reshape(-1)]
@@ -441,6 +466,7 @@ class GsxDataset:
             ("names", "names"),
             ("intrinsics", "intrinsics"),
             ("depth_units", "depth_unit"),
+            ("sample_rates", "sample_rate"),
         ):
             got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
             if got:

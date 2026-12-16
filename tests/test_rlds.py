@@ -62,3 +62,20 @@ def test_missing_split(tmp_path: Path) -> None:
     write_fake_rlds(tmp_path)
     with pytest.raises(FileNotFoundError, match="split"):
         RLDSReader(tmp_path, split="validation")
+
+
+def test_string_tensor_instruction(tmp_path: Path) -> None:
+    """RT-1 era Open X-Embodiment datasets (jaco_play, toto, viola, ...) keep the instruction
+    as a string Tensor feature rather than Text."""
+    import json
+
+    root = write_fake_rlds(tmp_path, num_episodes=1, shards=1)
+    feats = json.loads((root / "features.json").read_text())
+    steps = feats["featuresDict"]["features"]["steps"]["sequence"]["feature"]
+    steps["featuresDict"]["features"]["language_instruction"] = {
+        "pythonClassName": "tensorflow_datasets.core.features.tensor_feature.Tensor",
+        "tensor": {"shape": {}, "dtype": "string", "encoding": "none"},
+    }
+    (root / "features.json").write_text(json.dumps(feats))
+    ep = open_dataset(tmp_path).read_episode(0)
+    assert ep.task == "move the red blob"

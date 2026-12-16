@@ -17,8 +17,4 @@
 
 ::: gripstream.masks.MaskObject
 
-::: gripstream.masks.rle.encode
-
-::: gripstream.masks.rle.decode
-
-::: gripstream.masks.rle.bbox
+::: gripstream.masks.rle

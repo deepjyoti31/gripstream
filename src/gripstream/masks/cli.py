@@ -4,20 +4,26 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-console = Console()
-masks_app = typer.Typer(help="Object boxes and masks per frame (OWLv2 + SAM 2).", no_args_is_help=True)
-
-
-def _prompts(texts: list[str], clicks: list[str], boxes: list[str]) -> list[object]:
+if TYPE_CHECKING:
     from gripstream.masks import Prompt
 
-    out: list[object] = []
+console = Console()
+masks_app = typer.Typer(
+    help="Object boxes and masks per frame (OWLv2 + SAM 2).", no_args_is_help=True
+)
+
+
+def _prompts(texts: list[str], clicks: list[str], boxes: list[str]) -> list[Prompt]:
+    from gripstream.masks import Prompt
+
+    out: list[Prompt] = []
     for t in texts:  # "label=text" or "text"
         label, _, text = t.partition("=") if "=" in t else (t, "", t)
         out.append(Prompt(label=label.strip(), text=text.strip()))
@@ -76,7 +82,11 @@ def track_cmd(
         with _progress() as prog:
             t = prog.add_task("tracking", total=frames * len(prompts))
             masks = track_dataset(
-                path, camera, prompts, episodes=eps, tracker=tracker,  # type: ignore[arg-type]
+                path,
+                camera,
+                prompts,
+                episodes=eps,
+                tracker=tracker,
                 progress=lambda n: prog.advance(t, n),
             )
     except (ValueError, KeyError, ImportError) as e:

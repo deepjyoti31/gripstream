@@ -102,8 +102,12 @@ class Tracker:
         self._owl: Any = None
 
     def describe(self) -> dict[str, Any]:
-        return {"sam": self.sam_name, "detector": self.detector_name, "window": self.window,
-                "det_threshold": self.det_threshold}
+        return {
+            "sam": self.sam_name,
+            "detector": self.detector_name,
+            "window": self.window,
+            "det_threshold": self.det_threshold,
+        }
 
     # -- models -------------------------------------------------------------------------------
 
@@ -111,7 +115,9 @@ class Tracker:
         try:
             import torch
         except ImportError as e:  # pragma: no cover - depends on the environment
-            raise ImportError("masks need the 'masks' extra: pip install 'gripstream[masks]'") from e
+            raise ImportError(
+                "masks need the 'masks' extra: pip install 'gripstream[masks]'"
+            ) from e
         if self.threads:
             torch.set_num_threads(int(self.threads))
         return torch
@@ -122,7 +128,8 @@ class Tracker:
             from transformers import Sam2VideoModel, Sam2VideoProcessor
 
             proc = Sam2VideoProcessor.from_pretrained(self.sam_name)
-            model = Sam2VideoModel.from_pretrained(self.sam_name).to(self.device).eval()
+            sam_cls: Any = Sam2VideoModel  # transformers types from_pretrained oddly
+            model = sam_cls.from_pretrained(self.sam_name).to(self.device).eval()
             self._sam = (proc, model)
         return self._sam  # type: ignore[no-any-return]
 
@@ -132,7 +139,8 @@ class Tracker:
             from transformers import Owlv2ForObjectDetection, Owlv2Processor
 
             proc = Owlv2Processor.from_pretrained(self.detector_name)
-            model = Owlv2ForObjectDetection.from_pretrained(self.detector_name)
+            owl_cls: Any = Owlv2ForObjectDetection
+            model = owl_cls.from_pretrained(self.detector_name)
             self._owl = (proc, model.to(self.device).eval())
         return self._owl  # type: ignore[no-any-return]
 
@@ -205,7 +213,8 @@ class Tracker:
         while start < len(frames):
             stop = min(len(frames), start + self.window)
             sess = proc.init_video_session(
-                video=list(frames[start:stop]), inference_device=self.device,
+                video=list(frames[start:stop]),
+                inference_device=self.device,
                 dtype=torch.float32,
             )
             ids = sorted(cur)
@@ -213,7 +222,9 @@ class Tracker:
                 s = cur[o]
                 if "mask" in s:
                     proc.add_inputs_to_inference_session(
-                        inference_session=sess, frame_idx=0, obj_ids=o,
+                        inference_session=sess,
+                        frame_idx=0,
+                        obj_ids=o,
                         input_masks=s["mask"].astype(np.float32),
                     )
                 else:
@@ -229,9 +240,13 @@ class Tracker:
             with torch.no_grad():
                 model(inference_session=sess, frame_idx=0)
                 for res in model.propagate_in_video_iterator(sess, start_frame_idx=0):
-                    m = proc.post_process_masks(
-                        [res.pred_masks], original_sizes=[[h, w]], binarize=True
-                    )[0][:, 0].cpu().numpy()
+                    m = (
+                        proc.post_process_masks(
+                            [res.pred_masks], original_sizes=[[h, w]], binarize=True
+                        )[0][:, 0]
+                        .cpu()
+                        .numpy()
+                    )
                     logits = getattr(res, "object_score_logits", None)
                     for k, o in enumerate(res.object_ids):
                         sc = float(torch.sigmoid(logits[k]).max()) if logits is not None else 1.0
@@ -242,8 +257,11 @@ class Tracker:
             if stop >= len(frames):
                 break
             # seed the next window (which starts on this window's last frame) with its masks
-            cur = {o: {"mask": out[o][last][0]} for o in ids if out[o].get(last) is not None
-                   and out[o][last][0].any()}
+            cur = {
+                o: {"mask": out[o][last][0]}
+                for o in ids
+                if out[o].get(last) is not None and out[o][last][0].any()
+            }
             if not cur:
                 break
             start = last

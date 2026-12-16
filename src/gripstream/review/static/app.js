@@ -32,6 +32,7 @@ const S = {
   lastTick: 0,
   waiting: new Set(),
   videos: [], // {name, video, ts, fps}
+  audios: [], // {name, audio, t0, t1} for audio streams, played in step with the clock
   plots: [], // {name, base, over, ts, data, dims, hidden}
   hidden: {}, // stream name -> Set of hidden dims (kept across episodes)
   normalize: false,
@@ -412,6 +413,17 @@ async function openEpisode(pos, t) {
     streams[name] = { ts, data: d.arr, dims: d.shape[1] ?? 1, kind: s.kind };
     if (ts.length) { t0 = Math.min(t0, ts[0]); t1 = Math.max(t1, ts[ts.length - 1]); }
   }
+  for (const [name, a] of Object.entries(ep.audio || {})) {
+    // The waveform is a two-line plot (min and max per bin) on the episode clock.
+    if (!a.length || !a.envelope) continue;
+    const env = decode(a.envelope).arr;
+    const bins = a.bins;
+    const ts = new Float64Array(bins);
+    const span = a.length / (a.sample_rate || 1);
+    for (let i = 0; i < bins; i++) ts[i] = a.t0 + ((i + 0.5) / bins) * span;
+    streams[name] = { ts, data: env, dims: 2, kind: "audio", audio: a };
+    t0 = Math.min(t0, a.t0); t1 = Math.max(t1, a.t1);
+  }
   const cams = {};
   for (const [name, c] of Object.entries(ep.cameras)) {
     const ts = decode(c.timestamps).arr;
@@ -422,6 +434,7 @@ async function openEpisode(pos, t) {
   S.t0 = t0;
   S.t1 = t1;
   buildCameras(cams);
+  buildAudio(ep.audio || {});
   buildPlots(streams);
   renderAnnotation();
   renderQuality();
@@ -436,6 +449,36 @@ async function openEpisode(pos, t) {
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
   if (typeof masksLoad === "function") masksLoad();
+}
+
+function buildAudio(streams) {
+  for (const a of S.audios) { a.audio.removeAttribute("src"); a.audio.load(); }
+  S.audios = [];
+  for (const [name, a] of Object.entries(streams)) {
+    if (!a.length) continue;
+    const audio = document.createElement("audio");
+    audio.preload = "auto";
+    audio.muted = true; // the plot's "sound" toggle unmutes
+    audio.src = `${epURL(S.pos)}/audio/${encodeURIComponent(name)}.wav`;
+    S.audios.push({ name, audio, t0: a.t0, t1: a.t0 + a.length / (a.sample_rate || 1) });
+  }
+}
+
+function syncAudio(exact) {
+  for (const a of S.audios) {
+    const el = a.audio;
+    const inside = S.t >= a.t0 && S.t < a.t1;
+    if (el.readyState < 1) continue;
+    const target = Math.max(0, S.t - a.t0);
+    if (!S.playing || !inside) {
+      if (!el.paused) el.pause();
+      if (exact && Math.abs(el.currentTime - target) > 1e-3) el.currentTime = target;
+      continue;
+    }
+    if (Math.abs(el.currentTime - target) > 0.08 * Math.max(1, S.speed)) el.currentTime = target;
+    if (el.playbackRate !== S.speed) el.playbackRate = S.speed;
+    if (el.paused) el.play().catch(() => {});
+  }
 }
 
 function buildCameras(cams) {
@@ -459,10 +502,10 @@ function buildCameras(cams) {
     video.preload = "auto";
     video.src = `${epURL(S.pos)}/video/${encodeURIComponent(name)}.mp4`;
     video.style.aspectRatio = `${c.width} / ${c.height}`;
-    const short = name.replace(/^observation\.(images?|depth)\./, "");
+    const short = name.replace(/^observation\.(images?|depth|tactile)\./, "");
     const what = c.kind === "depth" && c.range
       ? `depth ${c.range[0].toFixed(2)} to ${c.range[1].toFixed(2)} m · `
-      : "";
+      : c.kind === "tactile" ? "tactile · " : "";
     if (c.kind === "depth") wrap.classList.add("depth");
     const label = el("span", "label", `${short} · ${what}${c.width}x${c.height} · ${c.fps.toFixed(1)} fps`);
     label.title = name;
@@ -493,6 +536,7 @@ function videoTime(v, t, exact) {
 }
 
 function syncVideos(exact) {
+  syncAudio(exact);
   for (const v of S.videos) {
     const vid = v.video;
     if (vid.readyState < 1) continue;
@@ -566,7 +610,25 @@ function buildPlots(streams) {
     const hidden = S.hidden[name] || (S.hidden[name] = new Set());
     const card = el("div", "plot");
     const head = el("div", "plot-head");
-    head.append(el("span", "name", name), el("span", "muted small", `${s.kind} · ${s.dims} dim${s.dims === 1 ? "" : "s"} · ${s.ts.length} samples`));
+    const what = s.kind === "audio"
+      ? `audio · ${s.audio.channels} ch · ${s.audio.sample_rate} Hz · ${s.audio.length} samples`
+      : `${s.kind} · ${s.dims} dim${s.dims === 1 ? "" : "s"} · ${s.ts.length} samples`;
+    head.append(el("span", "name", name), el("span", "muted small", what));
+    if (s.kind === "audio") {
+      const a = S.audios.find((x) => x.name === name);
+      const lab = el("label", "small sound");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !!S.sound;
+      if (a) a.audio.muted = !box.checked;
+      box.addEventListener("change", () => {
+        S.sound = box.checked;
+        if (a) a.audio.muted = !box.checked;
+      });
+      lab.append(box, document.createTextNode(" sound"));
+      lab.title = "Play this audio stream with the episode";
+      head.append(lab);
+    }
     const legend = el("div", "legend");
     const p = { name, ts: s.ts, data: s.data, dims: s.dims, hidden, card };
     for (let d = 0; d < s.dims; d++) {
@@ -584,7 +646,7 @@ function buildPlots(streams) {
       });
       legend.append(b);
     }
-    if (s.dims > 1) head.append(legend);
+    if (s.dims > 1 && s.kind !== "audio") head.append(legend);
     const holder = el("div");
     holder.style.position = "relative";
     const base = document.createElement("canvas");
@@ -604,7 +666,7 @@ function buildPlots(streams) {
 }
 
 function rank(kind) {
-  return { action: 0, state: 1, other: 2 }[kind] ?? 3;
+  return { action: 0, state: 1, wrench: 2, other: 3, audio: 5 }[kind] ?? 4;
 }
 
 function dimRanges(data, dims) {

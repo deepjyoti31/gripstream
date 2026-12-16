@@ -42,7 +42,10 @@ def test_rle_round_trip_and_coco_layout() -> None:
     assert rle.from_string(rle.encode(~m)["counts"]) == [0, 1, 3]
     big = np.zeros((300, 300), bool)
     big[100:200, 50:250] = True
-    assert rle.decode({"size": [300, 300], "counts": rle.from_string(rle.encode(big)["counts"])}).sum() == big.sum()
+    assert (
+        rle.decode({"size": [300, 300], "counts": rle.from_string(rle.encode(big)["counts"])}).sum()
+        == big.sum()
+    )
     assert rle.bbox(big) == [50.0, 100.0, 250.0, 200.0] and rle.bbox(~np.ones((2, 2), bool)) is None
     with pytest.raises(ValueError):
         rle.decode({"size": [2, 2], "counts": [1, 1]})
@@ -84,16 +87,24 @@ def test_track_dataset_and_loader(tmp_path: Path) -> None:
     from gripstream.loader import GsxFrameDataset
 
     root = _dataset(tmp_path)
-    m = track_dataset(root, CAM, [Prompt("cube", text="a red cube"), Prompt("ghost", text="x")],
-                      tracker=_FakeTracker())
+    m = track_dataset(
+        root,
+        CAM,
+        [Prompt("cube", text="a red cube"), Prompt("ghost", text="x")],
+        tracker=_FakeTracker(),
+    )
     assert m.labels == ["cube"]  # the label with no mask anywhere is not listed
     again = Masks.load(root)
     assert sorted(again.index) == [0, 1] and again.cameras() == [CAM]
     ep = again.episode(1)
     assert ep is not None and ep.index == 1
     (oid,) = [k for k, o in ep.objects[CAM].items() if o.label == "cube"]
-    assert ep.objects[CAM][oid].prompt == {"frame": 0, "text": "a red cube",
-                                          "box": [1.0, 2.0, 3.0, 4.0], "det_score": 0.9}
+    assert ep.objects[CAM][oid].prompt == {
+        "frame": 0,
+        "text": "a red cube",
+        "box": [1.0, 2.0, 3.0, 4.0],
+        "det_score": 0.9,
+    }
     np.testing.assert_array_equal(ep.mask(CAM, oid, 5), _square(5))
 
     # tracking again replaces the model's objects with the same label
@@ -110,8 +121,9 @@ def test_track_dataset_and_loader(tmp_path: Path) -> None:
         np.testing.assert_array_equal(mask, _square(f).astype(np.uint8))
     small = GsxFrameDataset(root, masks=[CAM], image_size=(12, 16), streams=[CAM, "action"])
     assert small[3][f"{CAM}_mask"].shape == (12, 16)
-    win = GsxFrameDataset(root, masks=True, delta_timestamps={CAM: [-0.1, 0.0]},
-                          streams=[CAM, "action"])
+    win = GsxFrameDataset(
+        root, masks=True, delta_timestamps={CAM: [-0.1, 0.0]}, streams=[CAM, "action"]
+    )
     assert win[2][f"{CAM}_mask"].shape == (2, 24, 32)
     import pickle
 
@@ -152,8 +164,9 @@ def _serve(root: Path) -> tuple[Any, str]:
 
 def _call(url: str, method: str = "GET", body: Any = None) -> tuple[int, Any]:
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        url, data=data, method=method, headers={"Content-Type": "application/json"}
+    )
     try:
         with urllib.request.urlopen(req) as r:
             return r.status, json.loads(r.read())
@@ -177,25 +190,44 @@ def test_dashboard_masks_api(tmp_path: Path) -> None:
         assert obj["frames"]["3"] == rle.encode(_square(3))["counts"]
         drawn = np.zeros((24, 32), bool)
         drawn[10:20, 5:9] = True
-        code, got = _call(url, "PUT", {"camera": CAM, "objects": [
-            {"id": obj["id"], "label": "cube", "frames": {"3": rle.encode(drawn)["counts"], "4": None}},
-            {"id": None, "label": "hand", "frames": {"6": rle.encode(_square(1))["counts"]}},
-        ]})
+        code, got = _call(
+            url,
+            "PUT",
+            {
+                "camera": CAM,
+                "objects": [
+                    {
+                        "id": obj["id"],
+                        "label": "cube",
+                        "frames": {"3": rle.encode(drawn)["counts"], "4": None},
+                    },
+                    {
+                        "id": None,
+                        "label": "hand",
+                        "frames": {"6": rle.encode(_square(1))["counts"]},
+                    },
+                ],
+            },
+        )
         assert code == 200, got
         assert got["labels"] == ["cube", "hand"]
         objs = {o["label"]: o for o in got["cameras"][CAM]["objects"]}
         assert objs["cube"]["source"] == "model+human" and objs["hand"]["source"] == "human"
         assert "4" not in objs["cube"]["frames"]
-        for bad in ({"camera": "nope", "objects": []},
-                    {"camera": CAM, "objects": [{"id": None, "label": "x", "frames": {"0": "zz"}}]},
-                    {"camera": CAM, "objects": [{"id": 99, "label": "x", "frames": {}}]}):
+        for bad in (
+            {"camera": "nope", "objects": []},
+            {"camera": CAM, "objects": [{"id": None, "label": "x", "frames": {"0": "zz"}}]},
+            {"camera": CAM, "objects": [{"id": 99, "label": "x", "frames": {}}]},
+        ):
             assert _call(url, "PUT", bad)[0] == 400
     finally:
         srv.shutdown()
     ds = GsxFrameDataset(root, masks=True, streams=[CAM, "action"])
     np.testing.assert_array_equal(ds[3][f"{CAM}_mask"], drawn.astype(np.uint8))
     assert ds[4][f"{CAM}_mask"].sum() == 0
-    np.testing.assert_array_equal(ds[6][f"{CAM}_mask"], np.where(_square(1), 2, np.where(_square(6), 1, 0)))
+    np.testing.assert_array_equal(
+        ds[6][f"{CAM}_mask"], np.where(_square(1), 2, np.where(_square(6), 1, 0))
+    )
 
 
 def test_masks_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,8 +238,22 @@ def test_masks_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(masks_pkg, "Tracker", _FakeTracker)
     root = _dataset(tmp_path, 1)
-    r = CliRunner().invoke(app, ["masks", "track", str(root), "-c", CAM, "-t", "cube=a red cube",
-                                 "--click", "hand@2:3,4;-5,6", "--box", "cup@0:1,2,3,4"])
+    r = CliRunner().invoke(
+        app,
+        [
+            "masks",
+            "track",
+            str(root),
+            "-c",
+            CAM,
+            "-t",
+            "cube=a red cube",
+            "--click",
+            "hand@2:3,4;-5,6",
+            "--box",
+            "cup@0:1,2,3,4",
+        ],
+    )
     assert r.exit_code == 0, r.output
     r = CliRunner().invoke(app, ["masks", "list", str(root), "--json"])
     assert r.exit_code == 0 and json.loads(r.output)["labels"] == ["cube"]
@@ -216,13 +262,14 @@ def test_masks_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.skipif(
-    not os.environ.get("GRIPSTREAM_MODEL_TESTS"), reason="downloads models (set GRIPSTREAM_MODEL_TESTS=1)"
+    not os.environ.get("GRIPSTREAM_MODEL_TESTS"),
+    reason="downloads models (set GRIPSTREAM_MODEL_TESTS=1)",
 )
 def test_real_models() -> None:
     """OWLv2 finds a drawn square by text and SAM 2 tracks it across frames."""
     frames = np.full((6, 128, 128, 3), 255, np.uint8)
     for i in range(6):
-        frames[i, 40 : 80, 20 + 6 * i : 60 + 6 * i] = (220, 30, 30)
+        frames[i, 40:80, 20 + 6 * i : 60 + 6 * i] = (220, 30, 30)
     tracker = Tracker(window=4)
     (t,) = tracker.track(frames, [Prompt("square", box=[20, 40, 60, 80], frame=0)])
     for i in range(6):
