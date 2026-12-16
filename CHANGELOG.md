@@ -35,6 +35,17 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   a pad mask; the dashboard plays tactile streams as videos and audio as a waveform with
   sound. Real-data check: `benchmarks/m46_sensors_real.py`.
 
+- Face and person blurring (M44): `gripstream blur` finds faces (YuNet) and optionally whole
+  people (YOLOX-S) in camera streams, blurs them (gaussian, pixelate or fill) and writes a
+  copy that encodes again only the chunks with a detection; every other chunk and stream is
+  copied byte for byte. Low-score faces count only when they sit on a person (robot arms
+  fool the face model at low resolution), and the top of each confident person box with no
+  face is blurred too (`--heads`, on by default), which catches faces in profile or looking
+  down. `blur.json` lists every box, lineage gains a `blur` step and `record --blur faces`
+  blurs at record time. Models (MIT and Apache-2.0) download once with checksums. Real check
+  on DROID-100: 65 of 66 visible faces blurred on 200 hand-checked frames
+  (`benchmarks/m44/`, `benchmarks/m44_bitexact.py`).
+
 - Play to ROS 2 (M47): `gripstream play` publishes packed episodes to ROS 2 topics with
   their original message types (Image, CompressedImage as PNG, depth with CameraInfo,
   PointCloud2, JointState, WrenchStamped, audio, and any other message of numbers), with

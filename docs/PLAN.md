@@ -410,7 +410,11 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     (M10), and can run at record time. Done when: on real robot footage with people in view,
     face recall is at least 0.95 against a hand-checked set of 200 frames, every other
     stream and every chunk without a detection stays bit-exact, and `verify` and lineage show
-    the blur step.
+    the blur step. (done: DROID-100, 56 episodes with people in view: 65 of 66 visible faces
+    blurred on 200 hand-checked frames (0.985; 62 of 66 without the head fallback, which
+    catches faces in profile or looking down); both exterior cameras blurred with 0 of 3027
+    untouched chunks and 0 of 702 untouched streams changed; `verify` passes and lineage ends
+    with `blur`; `benchmarks/results/m44_blur_droid.json`)
 46. **M45 Boxes and masks.** Object boxes and masks from a click or a text prompt (an
     open-vocabulary detector seeds SAM 2, which tracks through the episode), stored as an
     RLE `masks` sidecar, editable in the dashboard and returned by the loaders per frame. Done
