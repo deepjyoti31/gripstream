@@ -713,6 +713,11 @@ def verify(
             f"[yellow]note[/yellow]: {ds.num_episodes - checked} episode(s) have no content "
             f"hash; run `gripstream hash {path}` to add them"
         )
+    from gripstream.versioning import blur_summary
+
+    for op in ds.manifest.get("lineage") or []:  # steps that changed pixels on purpose
+        if op.get("op") == "blur":
+            console.print(f"[cyan]blur[/cyan] {op.get('time', '')}: {escape(blur_summary(op))}")
     if problems:
         for p in problems[:50]:
             console.print(f"[red]x[/red] {escape(p)}")
@@ -1414,6 +1419,10 @@ app.command("pull")(pull_cmd)
 from gripstream.record.cli import record_cmd  # noqa: E402
 
 app.command("record")(record_cmd)
+
+from gripstream.blur.cli import blur_cmd  # noqa: E402
+
+app.command("blur")(blur_cmd)
 
 
 if __name__ == "__main__":

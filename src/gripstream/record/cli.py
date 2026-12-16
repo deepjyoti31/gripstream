@@ -93,6 +93,11 @@ def record_cmd(
         help="Copy packed episodes here in the background, resuming after network drops "
         "(folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat).",
     ),
+    blur: str | None = typer.Option(
+        None,
+        "--blur",
+        help="Blur before packing: faces, or faces+people (see `gripstream blur`).",
+    ),
     hold_takes: bool = typer.Option(
         False,
         "--hold-takes",
@@ -200,6 +205,15 @@ def record_cmd(
             why = f": {escape(e.error)}" if e.error else ""
             console.print(f"[yellow]episode {e.index} {e.status}[/yellow]{why}")
 
+    blur_opts = None
+    if blur is not None:
+        from gripstream.blur import BlurOptions
+
+        parts = {p.strip() for p in blur.split("+")}
+        if not parts <= {"faces", "people"}:
+            console.print("[red]error[/red]: --blur takes faces, people or faces+people")
+            raise typer.Exit(code=2)
+        blur_opts = BlurOptions(faces="faces" in parts, people="people" in parts)
     try:
         rec = Recorder(
             out,
@@ -215,8 +229,9 @@ def record_cmd(
             camera_fps=camera_fps,
             hold_takes=hold_takes,
             take_budget_bytes=_size(take_budget),
+            blur=blur_opts,
         )
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, ImportError) as e:
         console.print(f"[red]error[/red]: {escape(str(e))}")
         raise typer.Exit(code=1) from e
     if rec.pending:

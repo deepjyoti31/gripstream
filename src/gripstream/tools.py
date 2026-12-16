@@ -259,12 +259,16 @@ def write_episodes(
     operation: dict[str, Any] | None = None,
     progress: Callable[[int], None] | None = None,
     carry_edits: bool = True,
+    chunk_hook: Callable[[int, str, str | None, int], bytes | None] | None = None,
 ) -> dict[str, Any]:
     """Copy the chosen episodes of `sources` into a new dataset at `out_dir`.
 
     streams:        keep only these (output) stream names
     common_streams: keep the streams every source has instead of requiring equal sets
     renumber:       give episodes new indices 0..N-1; default only when source indices collide
+    chunk_hook:     `(position, source stream, rendition key or None, chunk index)` returns
+                    bytes to store instead of that chunk (same samples), or None to copy it
+                    (one source only; not with edits)
     Returns the new manifest.
     """
     if not sources:
@@ -279,6 +283,8 @@ def write_episodes(
         shutil.rmtree(out)
     (out / "shards").mkdir(parents=True, exist_ok=True)
 
+    if chunk_hook is not None and (len(sources) != 1 or sources[0].pieces is not None):
+        raise ValueError("chunk_hook takes one source without edits")
     spec = _check_compatible(sources, streams, common_streams)
     refs = [(si, p) for si, s in enumerate(sources) for p in s.positions]
     cuts: list[Piece | None] = [
@@ -338,8 +344,10 @@ def write_episodes(
             hasher.update(data)
             m["timestamps"] = list(shard.append(data))
             chunks = []
-            for off, ln, start, count in m.get("chunks", []):
-                data = ds._pread(src_shard, off, ln)
+            src_name = inverse[si][out_name]
+            for ci, (off, ln, start, count) in enumerate(m.get("chunks", [])):
+                got_b = chunk_hook(pos, src_name, None, ci) if chunk_hook else None
+                data = ds._pread(src_shard, off, ln) if got_b is None else got_b
                 hasher.update(data)
                 new_off, new_len = shard.append(data)
                 chunks.append([new_off, new_len, start, count])
@@ -351,8 +359,9 @@ def write_episodes(
                     continue
                 rh = StreamHasher()
                 rchunks = []
-                for off, ln, start, count in r["chunks"]:
-                    data = ds._pread(src_shard, off, ln)
+                for ci, (off, ln, start, count) in enumerate(r["chunks"]):
+                    got_b = chunk_hook(pos, src_name, key, ci) if chunk_hook else None
+                    data = ds._pread(src_shard, off, ln) if got_b is None else got_b
                     rh.update(data)
                     new_off, new_len = shard.append(data)
                     rchunks.append([new_off, new_len, start, count])

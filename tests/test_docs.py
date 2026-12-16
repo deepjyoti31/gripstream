@@ -29,6 +29,7 @@ PACKAGES = [
     "gripstream.hub",
     "gripstream.objstore",
     "gripstream.record",
+    "gripstream.blur",
 ]
 
 

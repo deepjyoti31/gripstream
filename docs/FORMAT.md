@@ -19,6 +19,7 @@ dataset/
   scores.json        optional: learned quality score per episode (gripstream score)
   reviews.json       optional: every reviewer's own review (gripstream review --team)
   queues.json        optional: review queues (gripstream review --team)
+  blur.json          optional: boxes blurred in each frame (gripstream blur, record --blur)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -64,7 +65,7 @@ datasets):
 "fingerprint": hex     sha256 of the stream layout (name, kind, shape, dtype, sorted by name)
                        followed by the ordered episode hashes; equal fingerprints mean equal samples
 "lineage":     [{"op": "pack" | "subset" | "split" | "merge" | "append" | "hash" | "rendition"
-                       | "apply-edits",
+                       | "apply-edits" | "blur",
                  "time": iso8601, "gripstream_version": str, ...op fields}]
 episodes[i]:   "hash": hex, "stream_hashes": {"<stream>": hex}
 ```
@@ -350,6 +351,31 @@ shape of an `annotations.json` entry; `final` is an admin's override:
 In team mode `annotations.json` holds the consensus (final rating, else the majority once an
 episode has enough ratings; tags merged, notes joined with author names), so every reader of
 `annotations.json` sees the team's verdict.
+
+`blur.json` is written by `gripstream blur` (and by `record --blur`) and read with
+`gripstream.blur.load_blur`. Only episodes with at least one blurred frame are listed:
+
+```
+{"format": "gsx-blur", "version": 1, "created": ISO-8601 UTC, "dataset": str,
+ "models": {"faces" | "people": {"name": str, "sha256": hex, "licence": str}},
+ "options": {BlurOptions fields: faces, people, face_score, person_score, margin, hold_s,
+             min_side, tile, method, streams},
+ "episodes": {
+   "<position>": {"index": int,
+                  "streams": {"<camera>": {
+                      "frames": int,                  frames with at least one box
+                      "chunks": [chunk index],        chunks encoded again (gripstream blur)
+                      "total_chunks": int,
+                      "boxes": {"<frame>": [[x0, y0, x1, y1, score], ...]}}}}}}
+```
+
+Boxes are in pixels of the stored frame, already grown by `margin`, and include the boxes
+held from neighbouring frames (`hold_s`). A blurred copy's lineage ends with a `blur` step:
+`source`, `source_fingerprint`, `faces`, `people`, `models`, `options`, `streams` and the
+counts `episodes`, `frames`, `detections`, `chunks_blurred` and `chunks_copied` (record-time
+blurring adds `"at": "record"` and has no chunk counts). Chunks that are not listed were
+copied byte for byte, so they keep their bytes and hashes. The version is the file's own and
+is independent of `FORMAT_VERSION`.
 
 ### quality.json (report version 1)
 
