@@ -31,6 +31,10 @@ PACKAGES = [
     "gripstream.objstore",
     "gripstream.record",
     "gripstream.masks",
+    "gripstream.deploy",
+    "gripstream.normalize",
+    "gripstream.blur",
+    "gripstream.server",
     "gripstream.play",
 ]
 

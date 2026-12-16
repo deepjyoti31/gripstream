@@ -436,6 +436,10 @@ class Recorder:
         space) and packing stores those chunks as they are. If the encoder fails mid-episode,
         the rest of that camera is spilled raw and encoded on the CPU when it packs.
     camera_fps: nominal camera rate for live encoding (sets the GOP length in frames).
+    blur: `gripstream.blur.BlurOptions` to blur faces (and people) in camera frames before they
+        are packed: only blurred frames reach the dataset, the raw spill files are deleted once
+        their episode is checkpointed, and the live hardware encoder is not used. The boxes
+        go to `blur.json` and a `blur` step (with `"at": "record"`) to the lineage.
     hold_takes: keep stopped episodes as unsaved takes in `.recording/takes/` instead of
         packing them; `save_take()` packs one, and the oldest unsaved takes are deleted once
         the takes pass `take_budget_bytes` (a ring buffer: record all day, keep what the
@@ -462,6 +466,7 @@ class Recorder:
         camera_fps: float = 30.0,
         hold_takes: bool = False,
         take_budget_bytes: int | None = None,
+        blur: Any = None,
     ) -> None:
         from gripstream.format.writer import DatasetWriter, PackOptions
 
@@ -485,12 +490,13 @@ class Recorder:
             )
             self.writer = DatasetWriter.resume(self.out, options, continue_last=unfinished)
         else:
-            opts = options or PackOptions(workers=max(1, (os.cpu_count() or 2) - 1))
+            opts = options or PackOptions(codec="h264", workers=max(1, (os.cpu_count() or 2) - 1))
             self.writer = DatasetWriter(self.out, opts, name or self.out.name)
             self.writer.source_format = "live"
         self.writer.source = source or "live recording"
         if encoder is not None:
             self.writer.opts.encoder = encoder
+        self._blur = self._make_blur(blur)
         self.camera_fps = float(camera_fps)
         self.hold_takes = bool(hold_takes)
         self.take_budget_bytes = take_budget_bytes
@@ -521,9 +527,63 @@ class Recorder:
 
     # -- setup --------------------------------------------------------------------------------
 
+    def _make_blur(self, options: Any) -> Any:
+        if options is None:
+            return None
+        from gripstream.blur.core import Blurrer, load_blur, new_blur_file
+        from gripstream.versioning import lineage_entry
+
+        blurrer = Blurrer(options)
+        self._blur_file = load_blur(self.out) or new_blur_file(
+            self.writer.name, options, blurrer.models
+        )
+        self._blur_step = lineage_entry(
+            "blur",
+            at="record",
+            faces=options.faces,
+            people=options.people,
+            models=blurrer.models,
+            options=options.to_json(),
+            episodes=0,
+            frames=0,
+            chunks_blurred=0,
+            chunks_copied=0,
+            detections=0,
+        )
+        self.writer._lineage.append(self._blur_step)
+        return blurrer
+
+    def _blur_episode(self, ep: Episode, position: int) -> Episode:
+        """Blur the camera streams of `ep` in memory; record the boxes for `blur.json`."""
+        from gripstream.blur.core import stream_record
+
+        streams = dict(ep.streams)
+        found: dict[str, Any] = {}
+        step = self._blur_step
+        cams = self._blur.options.streams
+        for name, s in ep.streams.items():
+            if s.kind is not StreamKind.CAMERA or (cams is not None and name not in cams):
+                continue
+            fps = s.rate_hz or self.camera_fps
+            data, boxes = self._blur.blur_frames(np.asarray(s.data), fps)
+            rec = stream_record(boxes, [], 0)
+            step["frames"] += rec["frames"]
+            step["detections"] += int(sum(len(b) for b in boxes))
+            if rec["frames"]:
+                rec.pop("chunks")
+                rec.pop("total_chunks")
+                found[name] = rec
+                streams[name] = Stream(name, s.kind, data, s.timestamps)
+        if found:
+            step["episodes"] += 1
+            self._blur_file["episodes"][str(position)] = {"index": ep.index, "streams": found}
+        return replace(ep, streams=streams)
+
     def _live_encoder(self) -> str | None:
         """The codec cameras are encoded with while recording, or None (raw spill)."""
         opts = self.writer.opts
+        if self._blur is not None:
+            return None  # frames are blurred before they are encoded
         if opts.encoder == "cpu" or opts.codec not in ("h264", "h265"):
             if opts.encoder == "jetson":
                 raise ValueError(f"the Jetson encoder does H.264 and H.265, not {opts.codec}")
@@ -930,6 +990,8 @@ class Recorder:
             self._set_aside(folder, "rejected", reason, info)
             return
         try:
+            if self._blur is not None:
+                ep = self._blur_episode(ep, self.writer.num_episodes)
             self.writer.add(ep)
         except Exception as e:  # noqa: BLE001
             self._set_aside(folder, "failed", f"{type(e).__name__}: {e}", info)
@@ -985,6 +1047,10 @@ class Recorder:
     def _checkpoint(self) -> None:
         self.writer.checkpoint()
         self._write_quality()
+        if self._blur is not None:
+            from gripstream.blur.core import write_blur
+
+            write_blur(self.out, self._blur_file)
         for f in self._unchecked:
             shutil.rmtree(f, ignore_errors=True)
         self._unchecked = []
@@ -1037,6 +1103,10 @@ class Recorder:
         self._thread.join()
         manifest = self.writer.close()
         self._write_quality()
+        if self._blur is not None:
+            from gripstream.blur.core import write_blur
+
+            write_blur(self.out, self._blur_file)
         for f in self._unchecked:
             shutil.rmtree(f, ignore_errors=True)
         self._unchecked = []

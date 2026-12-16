@@ -36,6 +36,7 @@ import torch
 
 from gripstream.format.reader import _LRU, CameraChunks
 from gripstream.loader.distributed import set_epoch as _set_epoch
+from gripstream.loader.frames import scale_images
 from gripstream.renditions import geometry
 from gripstream.schema import StreamKind
 from gripstream.video import PacketDecoder, decode_frames
@@ -425,6 +426,8 @@ class DeviceLoader:
         batches are only moved.
     prefetch: batches prepared ahead by a background thread (0: in the calling thread).
     decode_threads, cache_bytes: passed to `DeviceFrameDecoder`.
+    scale_keys: uint8 camera keys turned into float32 in [0, 1] once on the device (see
+        `make_dataloader`'s `image_dtype`).
 
     Iterate it like the loader; `len`, `set_epoch`, `sampler` and `batch_sampler` are
     forwarded. Tensors arrive ready on the current CUDA stream.
@@ -438,8 +441,10 @@ class DeviceLoader:
         prefetch: int = 2,
         decode_threads: int = 2,
         cache_bytes: int | None = None,
+        scale_keys: tuple[str, ...] = (),
     ) -> None:
         self.loader = loader
+        self.scale_keys = tuple(scale_keys)
         self.dataset = dataset if dataset is not None else getattr(loader, "dataset", None)
         device = torch.device(device)
         if device.type == "cuda" and device.index is None:
@@ -482,7 +487,7 @@ class DeviceLoader:
                 out[k] = torch.from_numpy(np.ascontiguousarray(v)).to(self.device)
             else:
                 out[k] = v
-        return out
+        return scale_images(out, self.scale_keys) if self.scale_keys else out
 
     def __iter__(self) -> Iterator[Batch]:
         if self.prefetch == 0:

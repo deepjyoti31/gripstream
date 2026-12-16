@@ -306,6 +306,34 @@ def episode_texts(
     return out
 
 
+def tokenize_texts(
+    tok: Any, texts: list[str], max_length: int, padding_side: str = "right"
+) -> dict[str, tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]]:
+    """{text: (token ids, mask)} padded or cut to `max_length`: a Hugging Face tokenizer, or
+    any callable from a string to a list of token ids (padded with 0)."""
+    n = int(max_length)
+    if n <= 0:
+        raise ValueError("max_length must be positive")
+    if hasattr(tok, "pad_token_id"):  # a Hugging Face tokenizer
+        ids_list = [list(x) for x in tok(texts)["input_ids"]]
+        pad = tok.pad_token_id if tok.pad_token_id is not None else 0
+    else:
+        ids_list = [list(tok(t)) for t in texts]
+        pad = 0
+    out: dict[str, tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]] = {}
+    for text, ids in zip(texts, ids_list, strict=True):
+        ids = ids[:n]
+        arr = np.full(n, pad, dtype=np.int64)
+        mask = np.zeros(n, dtype=np.bool_)
+        if padding_side == "right":
+            arr[: len(ids)], mask[: len(ids)] = ids, True
+        elif ids:
+            arr[-len(ids) :], mask[-len(ids) :] = ids, True
+        arr.flags.writeable = mask.flags.writeable = False
+        out[text] = (arr, mask)
+    return out
+
+
 class LanguageTable:
     """Instructions, subtasks, tokens and embeddings of every sample of one dataset.
 
@@ -418,28 +446,9 @@ class LanguageTable:
     def _tokenize(
         self, texts: list[str]
     ) -> dict[str, tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]]:
-        tok = self.config.tokenizer
-        n = int(self.config.max_length)
-        if n <= 0:
-            raise ValueError("max_length must be positive")
-        if hasattr(tok, "pad_token_id"):  # a Hugging Face tokenizer
-            ids_list = [list(x) for x in tok(texts)["input_ids"]]
-            pad = tok.pad_token_id if tok.pad_token_id is not None else 0
-        else:
-            ids_list = [list(tok(t)) for t in texts]
-            pad = 0
-        out: dict[str, tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_]]] = {}
-        for text, ids in zip(texts, ids_list, strict=True):
-            ids = ids[:n]
-            arr = np.full(n, pad, dtype=np.int64)
-            mask = np.zeros(n, dtype=np.bool_)
-            if self.config.padding_side == "right":
-                arr[: len(ids)], mask[: len(ids)] = ids, True
-            elif ids:
-                arr[-len(ids) :], mask[-len(ids) :] = ids, True
-            arr.flags.writeable = mask.flags.writeable = False
-            out[text] = (arr, mask)
-        return out
+        return tokenize_texts(
+            self.config.tokenizer, texts, self.config.max_length, self.config.padding_side
+        )
 
     def _embed(self, texts: list[str]) -> dict[str, npt.NDArray[np.float32]]:
         embed = self.config.embed

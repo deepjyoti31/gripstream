@@ -1,10 +1,11 @@
 """Feed LeRobot policies (ACT, Diffusion Policy, ...) from a packed gripstream dataset.
 
 Batches from `GsxTorchDataset` already use LeRobot's conventions: stream names are LeRobot
-keys, images are float32 CHW in [0, 1], and offsets from `delta_timestamps` come with
-`<key>_is_pad` masks. What a LeRobot policy still needs is its features, the normalisation
-stats and delta timestamps that match its config; this module builds those from the
-manifest, so a policy can train on gripstream data without a `LeRobotDataset`:
+keys, images reach the policy as float32 CHW in [0, 1] (`dataset()` scales in the workers,
+`dataloader()` scales whole batches after the workers), and offsets from
+`delta_timestamps` come with `<key>_is_pad` masks. What a LeRobot policy still needs is its
+features, the normalisation stats and delta timestamps that match its config; this module
+builds those from the manifest, so a policy can train on gripstream data without a `LeRobotDataset`:
 
     from gripstream.integrations.lerobot import LeRobotAdapter
     from lerobot.policies.diffusion.configuration_diffusion import DiffusionConfig
@@ -201,6 +202,8 @@ class LeRobotAdapter:
         delta: dict[str, Sequence[float]] = dict(self.delta_timestamps(config))
         used = {*getattr(config, "input_features", {}), *getattr(config, "output_features", {})}
         streams = [k for k in self.specs if not used or self._key(k) in used]
+        kwargs.setdefault("image_dtype", "float")  # LeRobot policies read float images
+        # (dataloader() passes None: uint8 from the workers, scaled after collation)
         inner = GsxTorchDataset(
             self.root,
             delta_timestamps=delta,
@@ -225,10 +228,12 @@ class LeRobotAdapter:
         **kwargs: Any,
     ) -> Any:
         """`make_dataloader` over `dataset(config, language)`; uniform shuffling by default, as
-        LeRobot."""
+        LeRobot. Workers send uint8 frames and batches are scaled to float32 in [0, 1] after
+        them (on the device with `device=`), unless `dataset_kwargs` sets `image_dtype`."""
         from gripstream.loader.torch import make_dataloader
 
-        ds = self.dataset(config, language=language, **(dataset_kwargs or {}))
+        dkw = {"image_dtype": None, **(dataset_kwargs or {})}
+        ds = self.dataset(config, language=language, **dkw)
         return make_dataloader(
             ds, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers, seed=seed, **kwargs
         )
@@ -244,6 +249,11 @@ class _Renamed:
 
     def __len__(self) -> int:
         return len(self.inner)
+
+    @property
+    def image_keys(self) -> tuple[str, ...]:
+        keys = getattr(self.inner, "image_keys", ())
+        return tuple(self.rename_map.get(k, k) for k in keys)
 
     def __getattr__(self, name: str) -> Any:
         if name in ("inner", "task_key"):  # not set yet (during unpickling)

@@ -1,0 +1,41 @@
+# gripstream on-prem server config used by deploy/compose.yaml (paths are inside the
+# container). For a non-Docker install, copy it and change the paths and URLs.
+
+data = ["/data"]                     # packed datasets, or folders that hold them
+state_dir = "/state"                 # session key, audit.jsonl, known_users.json
+public_url = "http://localhost:8766" # what browsers open; https:// marks cookies Secure
+cache_dir = "/state/video-cache"     # browser-ready MP4s, kept between restarts
+# catalog = "/data/catalog.db"       # optional: adds the catalog page at /catalog
+blind = true                         # reviewers see others' ratings after rating
+min_votes = 1
+
+[oidc]
+issuer = "http://localhost:8080/realms/gripstream"         # as browsers see it
+internal_url = "http://keycloak:8080/realms/gripstream"    # as this container reaches it
+client_id = "gripstream"
+client_secret_env = "GRIPSTREAM_OIDC_SECRET"
+groups_claim = "groups"
+
+# Roles per dataset: viewer < reviewer < editor < admin. Admins are admin everywhere.
+[roles]
+admins = { groups = ["gs-admins"] }
+
+[[roles.grants]]
+datasets = ["pick_place"]
+groups = ["pick-team"]
+role = "reviewer"
+
+[[roles.grants]]
+datasets = ["pusht"]
+users = ["carol"]
+role = "editor"
+
+[[roles.grants]]
+datasets = ["pick_place"]
+users = ["carol"]
+role = "viewer"
+
+[[recordings]]
+name = "cell-1"
+status_file = "/data/recordings/cell-1.json"  # gripstream record --status-file
+dataset = "pick_place"                        # who may see it: anyone with a role there

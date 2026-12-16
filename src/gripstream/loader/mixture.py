@@ -194,6 +194,17 @@ class MixtureDataset:
         return out
 
     @property
+    def image_keys(self) -> tuple[str, ...]:
+        """Output keys holding uint8 camera frames (see `gripstream.loader.scale_images`)."""
+        return tuple(k for k, s in self.specs.items() if s.image and s.dtype == np.uint8)
+
+    @property
+    def batch_image_dtype(self) -> str:
+        """What loaders hand the model by default: "float" unless every source asks uint8."""
+        kinds = {getattr(s, "batch_image_dtype", "float") for s in self.sources}
+        return "uint8" if kinds == {"uint8"} else "float"
+
+    @property
     def norm_stats(self) -> list[dict[str, Any]]:
         """Each source's norm stats, to un-normalise predictions for a `dataset_index`."""
         return [getattr(s, "norm_stats", {}) for s in self.sources]
@@ -257,8 +268,10 @@ class MixtureDataset:
         """The sampler `NumpyLoader` and `make_dataloader` use for this dataset."""
         if shuffle == "chunk":
             raise ValueError("shuffle='chunk' is not supported for mixtures; use 'block'")
+        if shuffle == "interleave":  # the loaders' default; mixtures draw blocks per source
+            shuffle = "block"
         if shuffle not in ("block", "global", None):
-            raise ValueError("shuffle must be 'block', 'global' or None")
+            raise ValueError("shuffle must be 'interleave', 'block', 'global' or None")
         return MixtureSampler(
             self,
             seed=seed,

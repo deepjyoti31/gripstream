@@ -63,7 +63,13 @@ keeps its number across episodes; later objects are drawn over earlier ones. Wit
 
 - `benchmarks/m45_sim_masks.py`: PushT simulator episodes rendered with exact segmentation
   (`benchmarks/m45_pusht_render.py`), packed, then tracked from text prompts; mean IoU per
-  object over whole episodes against the simulator's masks.
+  object over whole episodes against the simulator's masks. Result on 8 episodes of 100
+  frames (256x256, SAM 2.1 tiny on 4 CPU cores, about 6 s per frame and object): the agent
+  (a blue disc) reaches a mean IoU of 0.90, the T block 0.70. The T block misses the 0.8
+  target for two reasons. OWLv2 picks the green goal T instead of the block in one episode
+  (IoU 0), and SAM 2 loses the block once it is pushed almost out of view in another (0.48).
+  In the six other episodes the block reaches 0.74 to 0.88. A single click on the T
+  (`--seed click`) does worse (0.43): SAM 2 segments only the bar or the stem.
 - `benchmarks/m45_masks_browser.py`: masks painted and erased with the mouse in headless
   Chromium, saved, then read back from the sidecar and from `GsxFrameDataset(masks=True)`:
   every edited mask and every label image must equal the pixels the browser held.

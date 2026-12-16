@@ -6,6 +6,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.frames.collate
 
+::: gripstream.loader.frames.scale_images
+
 ::: gripstream.loader.numpy.NumpyLoader
 
 ::: gripstream.loader.torch.GsxTorchDataset
@@ -15,6 +17,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 ::: gripstream.loader.torch.BlockShuffleSampler
 
 ::: gripstream.loader.torch.ChunkShuffleBatchSampler
+
+::: gripstream.loader.torch.InterleaveShuffleBatchSampler
 
 ::: gripstream.loader.language
     options:
@@ -39,6 +43,10 @@ Samples as numpy arrays, batched with or without PyTorch.
 ::: gripstream.loader.sampling.BlockSampler
 
 ::: gripstream.loader.sampling.ChunkBatchSampler
+
+::: gripstream.loader.sampling.InterleaveBatchSampler
+
+::: gripstream.loader.sampling.interleave_batches
 
 ::: gripstream.loader.sampling.SequentialSampler
 

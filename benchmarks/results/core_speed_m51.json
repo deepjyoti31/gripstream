@@ -1,0 +1,42 @@
+{
+  "source": "/home/user/data/aloha_full",
+  "episodes": 6,
+  "check": "m51",
+  "packs": {
+    "h264_compact": {
+      "pack_s": 95.1,
+      "bytes": 36983365,
+      "episodes": 6,
+      "frames": 6600,
+      "codec": "h264",
+      "profile": "compact",
+      "crf": 23
+    },
+    "av1_default": {
+      "pack_s": 106.7,
+      "bytes": 15517374,
+      "episodes": 6,
+      "frames": 6600,
+      "codec": "av1",
+      "profile": "balanced",
+      "crf": 48
+    }
+  },
+  "bytes_ratio": 2.38,
+  "pack_time_ratio": 1.12,
+  "psnr_db_min": {
+    "h264_compact": 38.12,
+    "av1_default": 38.18
+  },
+  "psnr_db_mean": {
+    "h264_compact": 38.85,
+    "av1_default": 38.91
+  },
+  "loader_samples_per_s": {
+    "h264_compact/global": 20.8,
+    "h264_compact/interleave": 227.5,
+    "av1_default/global": 53.6,
+    "av1_default/interleave": 205.2
+  },
+  "global_speedup": 2.6
+}

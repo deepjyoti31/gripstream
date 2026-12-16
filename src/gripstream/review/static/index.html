@@ -25,6 +25,7 @@
     <button id="team-btn" class="ghost" title="Agreement, queues and accounts" hidden>Team</button>
     <button id="me-btn" class="ghost me" title="Your account"></button>
   </div>
+  <a id="status-link" class="ghost button-link" href="/status" title="Recording status and audit log" hidden>Status</a>
   <a id="catalog-link" class="ghost button-link" href="/catalog" title="Search across all catalogued datasets" hidden>Catalog</a>
   <button id="help-btn" class="ghost" title="Keyboard shortcuts (?)">Shortcuts</button>
 </header>
@@ -243,15 +244,15 @@
 <dialog id="me-dialog">
   <h2 id="me-title">Account</h2>
   <form id="password-form" class="stack">
-    <label class="field-label" for="pw-old">Current password</label>
-    <input id="pw-old" type="password" autocomplete="current-password" required>
-    <label class="field-label" for="pw-new">New password (8 or more characters)</label>
-    <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
-    <label class="field-label" for="pw-new2">New password again</label>
-    <input id="pw-new2" type="password" autocomplete="new-password" minlength="8" required>
-    <div id="pw-msg" class="small"></div>
+    <label class="field-label pw" for="pw-old">Current password</label>
+    <input class="pw" id="pw-old" type="password" autocomplete="current-password" required>
+    <label class="field-label pw" for="pw-new">New password (8 or more characters)</label>
+    <input class="pw" id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
+    <label class="field-label pw" for="pw-new2">New password again</label>
+    <input class="pw" id="pw-new2" type="password" autocomplete="new-password" minlength="8" required>
+    <div id="pw-msg" class="small pw"></div>
     <div class="row">
-      <button class="primary" type="submit">Change password</button>
+      <button class="primary pw" type="submit">Change password</button>
       <button id="logout" class="ghost" type="button">Log out</button>
       <button class="ghost" type="button" data-close>Close</button>
     </div>

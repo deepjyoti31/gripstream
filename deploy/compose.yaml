@@ -1,0 +1,64 @@
+# One-command on-prem stack with a local Keycloak and three demo users. Pick the secrets
+# when starting it (nothing secret is stored in the repository):
+#   GS_DEMO_PASSWORD=... GRIPSTREAM_OIDC_SECRET=... KC_BOOTSTRAP_ADMIN_PASSWORD=... \
+#     docker compose -f deploy/compose.yaml up -d --build
+# (or put them in deploy/.env). Then open http://localhost:8766 and sign in as alice (admin),
+# bob (reviewer on pick_place) or carol (editor on pusht, viewer on pick_place), all with
+# GS_DEMO_PASSWORD. Keycloak's admin console is http://localhost:8080 (user admin).
+# The gripstream service refuses to start without GRIPSTREAM_OIDC_SECRET.
+name: gripstream
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4
+    command: ["start-dev", "--import-realm"]
+    environment:
+      - KC_BOOTSTRAP_ADMIN_USERNAME=admin
+      - KC_HOSTNAME=http://localhost:8080
+      - KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true
+      - KC_HEALTH_ENABLED=true
+      # Passed through from your environment or deploy/.env (no values in this file). The
+      # realm file reads the last two when Keycloak imports it on its first start.
+      - KC_BOOTSTRAP_ADMIN_PASSWORD
+      - GS_DEMO_PASSWORD
+      - GRIPSTREAM_OIDC_SECRET
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - "8080:8080"
+
+  demo-data:
+    # Packs two small synthetic datasets into the data volume the first time.
+    image: gripstream-server:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["python", "-m", "gripstream.server.demo", "/data"]
+    user: "${GRIPSTREAM_UID:-10001}"
+    volumes:
+      - ${GRIPSTREAM_DATA:-gs-data}:/data
+
+  gripstream:
+    image: gripstream-server:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    depends_on:
+      demo-data:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_started
+    user: "${GRIPSTREAM_UID:-10001}"
+    environment:
+      - GRIPSTREAM_OIDC_SECRET
+    volumes:
+      - ./server.toml:/etc/gripstream/server.toml:ro
+      - ${GRIPSTREAM_DATA:-gs-data}:/data
+      - gs-state:/state
+    ports:
+      - "8766:8766"
+    restart: unless-stopped
+
+volumes:
+  gs-data: {}
+  gs-state: {}

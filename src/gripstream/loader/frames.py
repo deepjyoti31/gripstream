@@ -16,8 +16,10 @@ import numpy.typing as npt
 from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_to_cloud
 from gripstream.edits import EditPlan, Edits, Piece, load_edits
 from gripstream.format.reader import GsxDataset
+from gripstream.format.writer import PROFILE_GOP_SECONDS
 from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
+from gripstream.normalize import Normalizer, resolve_modes
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
 
@@ -33,10 +35,24 @@ class GsxFrameDataset:
         (`action_is_pad` marks samples past the episode end). Ignored for streams already in
         `delta_timestamps`.
     streams: which streams to load (default: all).
-    image_dtype: "float" gives float32 CHW in [0, 1] (LeRobot's convention); "uint8" gives uint8
-        CHW, four times less memory traffic, normalise on the accelerator.
+    image_dtype: None (default) keeps camera frames uint8 in every item, while
+        `make_dataloader` and `NumpyLoader` still hand the model float32 in [0, 1] by
+        scaling whole batches: on the device with `make_dataloader(device=...)` (workers
+        then send a quarter of the bytes and do no conversion work), otherwise in the
+        workers after collation (see `image_keys` and `scale_images`). "uint8" gives
+        uint8 everywhere, loaders included: scale in the model. "float" gives float32 in
+        [0, 1] straight from the dataset (LeRobot's convention), at about 2.4x the worker
+        CPU per sample.
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
-    normalize: subtract mean and divide by std from norm_stats.json for state and action.
+    normalize: True subtracts the mean and divides by the std from norm_stats.json for state
+        and action streams. A `{stream: mode}` mapping picks a mode per stream instead:
+        "mean_std", "min_max" (to [-1, 1]), "quantiles" (1st and 99th percentiles to [-1, 1])
+        or "identity", with LeRobot's formulas (see `gripstream.normalize`); cameras can be
+        normalised too (per channel, after scaling to [0, 1]; their items are then float32),
+        given their stats in `norm_stats`.
+    norm_stats: `{stream: {"mean": ..., "std": ..., ...}}` used instead of the dataset's
+        norm_stats.json for the streams it names (for example the stats a pretrained policy
+        was trained with). LeRobot's layout (`q01`, `q99`, tensors) is accepted.
     episodes: restrict to these episode positions (for train/val splits).
     root: a local folder or a remote URL (`s3://`, `gs://`, `https://`, `hf://`); `remote`
         keyword arguments (`cache_dir`, `block_size`, `readahead`, `storage_options`) go to
@@ -93,8 +109,8 @@ class GsxFrameDataset:
         delta_timestamps: dict[str, Sequence[float]] | None = None,
         chunk_len: int | None = None,
         streams: Sequence[str] | None = None,
-        image_dtype: str = "float",
-        normalize: bool = False,
+        image_dtype: str | None = None,
+        normalize: bool | Mapping[str, str] = False,
         episodes: Sequence[int] | None = None,
         anchor: str | None = None,
         cache_bytes: int = 512 * 1024 * 1024,
@@ -106,6 +122,7 @@ class GsxFrameDataset:
         resize_mode: str = "stretch",
         use_renditions: bool = True,
         language: Any = None,
+        norm_stats: Mapping[str, Mapping[str, Any]] | None = None,
         edits: Any = True,
         masks: Any = False,
         audio_window: float | None = None,
@@ -126,13 +143,15 @@ class GsxFrameDataset:
             self.chunk_len: int | None = int(chunk_len)
         else:
             self.chunk_len = None
-        if image_dtype not in ("float", "uint8"):
-            raise ValueError("image_dtype must be 'float' or 'uint8'")
+        if image_dtype not in (None, "float", "uint8"):
+            raise ValueError("image_dtype must be None, 'float' or 'uint8'")
         if image_layout not in ("chw", "hwc"):
             raise ValueError("image_layout must be 'chw' or 'hwc'")
         if video_decode not in ("worker", "device"):
             raise ValueError("video_decode must be 'worker' or 'device'")
-        self.image_dtype = image_dtype
+        self.image_dtype = image_dtype or "uint8"  # what items hold
+        # what loaders hand the model by default (see `make_dataloader`'s image_dtype)
+        self.batch_image_dtype = image_dtype or "float"
         self.image_layout = image_layout
         self.video_decode = video_decode
         self.device_cache_bytes = int(device_cache_bytes)
@@ -240,13 +259,35 @@ class GsxFrameDataset:
             have = set(self.masks.cameras())
             self.mask_cameras = [c for c in cams if c in have or masks is not True]
             self.mask_labels = list(self.masks.labels)
-        self._norm = {
-            k: (
-                np.asarray(v["mean"], dtype=np.float32),
-                np.maximum(np.asarray(v["std"], dtype=np.float32), 1e-8),
-            )
-            for k, v in self.ds.norm_stats.items()
-        }
+        self.stats_override = {k: dict(v) for k, v in (norm_stats or {}).items()}
+        self.norm_modes = self._norm_modes(normalize)
+        self._norm: dict[str, Normalizer] = {}
+        for name, mode in self.norm_modes.items():
+            stats = self.stats_override.get(name) or self.ds.norm_stats.get(name)
+            if stats is None:
+                raise KeyError(f"normalize: no stats for {name!r}; pass norm_stats={{...}}")
+            cam = self.kinds[name] is StreamKind.CAMERA
+            axis = (-3 if image_layout == "chw" else -1) if cam else None
+            self._norm[name] = Normalizer(mode, stats, axis)
+
+    def _norm_modes(self, normalize: Any) -> dict[str, str]:
+        stats = {*self.ds.norm_stats, *self.stats_override}
+        lowdim = [
+            s
+            for s in self.streams
+            if self.kinds[s] in (StreamKind.STATE, StreamKind.ACTION)
+            and (normalize is not True or s in stats)
+        ]
+        cams = [s for s in self.streams if self.kinds[s] is StreamKind.CAMERA]
+        modes = resolve_modes(normalize, lowdim, cams)
+        if self.image_dtype != "float" and any(s in cams for s in modes):
+            if self.batch_image_dtype != "float":
+                raise ValueError("normalising cameras needs image_dtype='float' or None")
+            # normalised frames are float per item; the batch scaling skips non-uint8 values
+            self.image_dtype = "float"
+        if self.video_decode == "device" and any(s in cams for s in modes):
+            raise ValueError("normalising cameras is not supported with video_decode='device'")
+        return modes
 
     def _anchor_lengths(self, meta: dict[str, Any]) -> list[int]:
         """Frames of the anchor stream per episode. The manifest's episode length counts the
@@ -263,6 +304,12 @@ class GsxFrameDataset:
             return lengths
         return [self.ds._stream(pos, self.anchor).length for pos in range(len(lengths))]
 
+    @property
+    def image_keys(self) -> tuple[str, ...]:
+        """Sample keys that hold camera frames (uint8 unless `image_dtype="float"`); the keys
+        `scale_images` turns into float32 in [0, 1]."""
+        return tuple(s for s in self.streams if self.kinds[s] is StreamKind.CAMERA)
+
     def __len__(self) -> int:
         return len(self.index)
 
@@ -270,13 +317,46 @@ class GsxFrameDataset:
     def norm_stats(self) -> dict[str, Any]:
         return self.ds.norm_stats
 
+    def cursor_bytes(self) -> int:
+        """Memory one open segment holds under `shuffle="interleave"`: a forward-only decoder
+        per loaded camera, each about six decoded frames plus fixed overhead (measured: 2.7 MB
+        for a 480x640 H.264 stream). AV1 counts four times that: a dav1d context holds
+        about twice the memory, and many of them side by side decode slower (on ALOHA, 8 open
+        segments ran 249 samples/s, 23 ran 183)."""
+        meta = self.ds.manifest["streams"]
+        frames = 24 if self.ds.manifest.get("pack", {}).get("codec") == "av1" else 6
+        total = 0
+        for s in self.streams:
+            if self.kinds[s] is not StreamKind.CAMERA:
+                continue
+            h, w = meta[s]["shape"][:2]
+            if self.image_size is not None and s in self._src:
+                h, w = self.image_size
+            total += frames * int(h) * int(w) * 3 // 2 + 256 * 1024
+        return total
+
+    def use_cursors(self, max_open: int = 32) -> None:
+        """Read camera chunks with forward-only decoders, `max_open` segments side by side
+        (what `shuffle="interleave"` sets up; see `GsxDataset.set_video_access`). Each keeps
+        just enough recent frames for this dataset's camera `delta_timestamps` windows."""
+        meta = self.ds.manifest["streams"]
+        keep, cams = 2, 0
+        for s in self.streams:
+            if self.kinds[s] is not StreamKind.CAMERA:
+                continue
+            cams += 1
+            d = self.delta.get(s)
+            if d is not None and d.size:
+                rate = float(meta[s]["rate_hz"]) or 1.0
+                span = float(np.max(d)) - float(np.min(d))
+                keep = max(keep, int(np.ceil(span * rate)) + 2)
+        self.ds.set_video_access("cursor", keep=keep, max_cursors=2 * max_open * max(1, cams) + 8)
+
     def video_segment(self) -> tuple[int, int]:
         """(anchor frames per camera GOP, decoded bytes of one GOP over the loaded cameras)."""
         m = self.ds.manifest
         pack = m.get("pack", {})
-        gop_s = pack.get("gop_seconds") or {"compact": 4.0, "random_access": 0.5}.get(
-            pack.get("profile"), 1.0
-        )
+        gop_s = pack.get("gop_seconds") or PROFILE_GOP_SECONDS.get(pack.get("profile"), 1.0)
         meta = m["streams"]
         anchor_rate = float(meta[self.anchor]["rate_hz"]) or 1.0
         seg_bytes = 0
@@ -299,8 +379,10 @@ class GsxFrameDataset:
         if kind is StreamKind.CAMERA:
             if self.image_layout == "chw":
                 arr = np.moveaxis(arr, -1, -3)
-            arr = np.ascontiguousarray(arr)
-            return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+            if self.image_dtype == "float":
+                out: npt.NDArray[Any] = arr.astype(np.float32) / _INV_255
+                return self._norm[name](out) if name in self._norm else out
+            return arr  # a strided view is fine: collation copies it once into the batch
         if kind is StreamKind.DEPTH:
             m = depth_in_metres(arr, self.depth_units.get(name))
             return np.ascontiguousarray(
@@ -323,9 +405,8 @@ class GsxFrameDataset:
             if arr.dtype == np.uint8:
                 return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
             return arr.astype(np.float32)
-        if self.normalize and name in self._norm:
-            mean, std = self._norm[name]
-            arr = ((arr - mean) / std).astype(np.float32)
+        if name in self._norm:
+            arr = self._norm[name](arr)
         return np.ascontiguousarray(arr)
 
     def _ts(self, piece: Piece | None, ep: int, name: str) -> tuple[npt.NDArray[np.float64], int]:
@@ -485,6 +566,41 @@ class GsxFrameDataset:
         else:
             item[name], item[f"{name}_valid"] = np.stack(clouds), np.stack(valid)
             item[f"{name}_is_pad"] = pad
+
+
+def scale_images(batch: dict[str, Any], keys: Sequence[str]) -> dict[str, Any]:
+    """Turn uint8 camera frames under `keys` into float32 in [0, 1], in place of the batch's
+    values (a new dict is returned). Works on numpy arrays, torch tensors and JAX arrays, so
+    the scaling runs wherever the batch already is (best: on the accelerator); values that are
+    not uint8 are left alone, and so is a batch that is not a dict."""
+    if not isinstance(batch, Mapping):
+        return batch
+    out = dict(batch)
+    for k in keys:
+        v = out.get(k)
+        if v is None or str(getattr(v, "dtype", "")).removeprefix("torch.") != "uint8":
+            continue
+        if hasattr(v, "div_"):  # torch
+            out[k] = v.float().div_(255.0)
+        elif isinstance(v, np.ndarray):
+            f = v.astype(np.float32)
+            f /= _INV_255  # the same division as torch's, so both give identical floats
+            out[k] = f
+        else:  # JAX and other array libraries
+            out[k] = v.astype("float32") / 255.0
+    return out
+
+
+class ScaledCollate:
+    """A collate function that also scales uint8 camera frames under `keys` to float32 in
+    [0, 1]; picklable, so it runs in loader workers."""
+
+    def __init__(self, collate_fn: Any, keys: Sequence[str]) -> None:
+        self.collate_fn = collate_fn
+        self.keys = tuple(keys)
+
+    def __call__(self, items: Sequence[Any]) -> Any:
+        return scale_images(self.collate_fn(items), self.keys)
 
 
 def collate(items: Sequence[dict[str, Any]]) -> dict[str, Any]:

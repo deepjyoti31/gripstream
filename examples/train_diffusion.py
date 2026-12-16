@@ -30,7 +30,15 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from data import LossOf, camera_key, ddp, load, probe_fps, rank_mean  # noqa: E402
+from data import (  # noqa: E402
+    LossOf,
+    camera_key,
+    ddp,
+    load,
+    probe_fps,
+    rank_mean,
+    save_preprocessor,
+)
 from models import DiffusionConfig, DiffusionPolicy  # noqa: E402
 
 from gripstream.loader.distributed import destroy_distributed, init_distributed  # noqa: E402
@@ -44,6 +52,12 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument(
+        "--shuffle",
+        default="global",
+        choices=["global", "interleave", "block", "chunk"],
+        help="sample order for gsx: data (global matches LeRobot)",
+    )
     ap.add_argument("--threads", type=int, default=0, help="torch CPU threads (0: default)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--horizon", type=int, default=16)
@@ -83,6 +97,7 @@ def main() -> None:
         args.seed,
         device=args.device,
         video_decode=args.decode,
+        shuffle=args.shuffle,
     )
 
     # Same weights for the same seed, whatever the data source (and on every rank).
@@ -137,8 +152,19 @@ def main() -> None:
     if log:
         log.close()
     if args.save and main_rank:
-        torch.save({"config": cfg.__dict__, "state_dict": policy.state_dict()}, args.save)
+        torch.save(
+            {
+                "policy": "diffusion",
+                "camera": cam,
+                "config": cfg.__dict__,
+                "state_dict": policy.state_dict(),
+            },
+            args.save,
+        )
         print(f"saved {args.save}")
+        pre = save_preprocessor(args.data, delta, args.save, cfg.n_action_steps)
+        if pre:
+            print(f"saved {pre} (inputs for gripstream.deploy.Preprocessor)")
     destroy_distributed()
 
 

@@ -210,13 +210,14 @@ keep = Annotations.load("data/pusht_gsx").select(exclude_bad=True, num_episodes=
 ds = GsxTorchDataset("data/pusht_gsx", episodes=keep, chunk_len=16)
 ```
 
-Pick the profile and shuffle by camera load:
-
-- small images (pusht-sized): `--profile compact`, any shuffle.
-- large or many cameras (ALOHA-sized): `--profile random_access` with `shuffle="chunk"`.
-  The chunk sampler gives each loader worker a pool of short video segments, so a GOP is
-  decoded about once instead of once per sample. Batches mix fewer episodes than a global
-  shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
+The defaults suit small and large cameras alike: packs store cameras as AV1 with a 0.5 s GOP
+(about 2x smaller than H.264 at the same quality), workers send uint8 frames that are scaled
+on the device (`make_dataloader(..., device="cuda")`), and the default `shuffle="interleave"`
+has every worker read 32 video chunks side by side and draw each sample from a random one.
+Every decoded frame is used, as in a sequential read, while a batch mixes about as many
+episodes as a global shuffle: on 20 ALOHA episodes (4 cameras, 480x640) it loads 16x faster
+than `shuffle="global"` with 6.3 against 7.0 episodes per batch of 8. See
+`benchmarks/core_speed.py`.
 
 ## Auto-labelling
 

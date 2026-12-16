@@ -10,3 +10,6 @@ build/
 data/
 *.gsx
 site/
+
+# secrets for deploy/compose.yaml
+deploy/.env

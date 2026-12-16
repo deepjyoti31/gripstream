@@ -41,6 +41,7 @@ def load(
     episodes: list[int] | None = None,
     device: str | None = None,
     video_decode: str = "worker",
+    shuffle: str = "global",
 ) -> tuple[Iterator[dict[str, Any]], dict[str, tuple[list[float], list[float]]], float]:
     """(endless batch iterator, {stream: (min, max)}, fps) for `source`.
 
@@ -48,6 +49,8 @@ def load(
         caller builds them from `fps` (use `probe_fps` first).
     device, video_decode: for `gsx:` sources, batches arrive on `device`, prefetched by a
         background thread; `video_decode="device"` also decodes the cameras there (NVDEC).
+    shuffle: sample order for `gsx:` sources ("global" matches LeRobot's loader;
+        "interleave" is gripstream's default, see `make_dataloader`).
     Under torchrun each rank gets its own share of the samples.
     """
     kind, _, path = source.partition(":")
@@ -61,13 +64,16 @@ def load(
             episodes=episodes,
             video_decode=video_decode,
         )
+        # workers send uint8 frames; they become float in [0, 1] on `device` (or on the CPU
+        # after collation when no device is given)
         dl: Any = make_dataloader(
-            ds, batch_size=batch_size, shuffle="global", num_workers=num_workers, seed=seed
+            ds,
+            batch_size=batch_size,
+            shuffle=shuffle,
+            num_workers=num_workers,
+            seed=seed,
+            device=device,
         )
-        if device is not None:
-            from gripstream.loader.device import DeviceLoader
-
-            dl = DeviceLoader(dl, ds, device)
         stats = json.loads((Path(path) / "norm_stats.json").read_text())
         mm = {k: (v["min"], v["max"]) for k, v in stats.items()}
         return _loop(dl), mm, probe_fps(source)
@@ -98,6 +104,22 @@ def load(
         mm = {k: (_flat(lo), _flat(hi)) for k, (lo, hi) in mm.items()}
         return _loop(dl), mm, float(info["fps"])
     raise ValueError(f"unknown source {source!r}: use gsx:PATH or lerobot:PATH")
+
+
+def save_preprocessor(
+    source: str, delta: dict[str, list[float]], checkpoint: Path, n_action_steps: int | None = None
+) -> Path | None:
+    """Write `<checkpoint>.preprocessor.json`: the loader settings of this run as a
+    `gripstream.deploy.Preprocessor`, so the policy runs on a robot with the same inputs."""
+    kind, _, path = source.partition(":")
+    if kind != "gsx":
+        return None
+    from gripstream.deploy import Preprocessor
+
+    pre = Preprocessor.from_dataset(
+        path, delta_timestamps=delta, streams=list(delta), n_action_steps=n_action_steps
+    )
+    return pre.save(checkpoint.with_suffix(".preprocessor.json"))
 
 
 def _flat(x: Any) -> list[float]:

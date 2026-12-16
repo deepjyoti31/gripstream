@@ -35,6 +35,8 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`blur`](#blur) | Write a copy with faces (and optionally people) blurred in camera streams. Only the |
+| [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
@@ -103,9 +105,9 @@ gripstream pack [OPTIONS] SOURCE
 | `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
-| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
-| `--crf` |  | Video quality, lower is better (default 23). |
+| `--profile` |  | balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, default for other codecs). |
+| `--codec` |  | Camera codec: av1 (default), h264, h265 or ffv1 (lossless). |
+| `--crf` |  | Video quality, lower is better (default: av1 48, h264 23, h265 28). |
 | `--max-episodes` |  | Only pack the first N episodes. |
 | `--check` |  | Also run quality checks and write quality.json. |
 | `--check-profile` | `standard` | Quality profile used with --check. |
@@ -749,8 +751,8 @@ gripstream record [OPTIONS] OUT
 | `--use-sim-time` |  | Stamp header-less messages with /clock (bag replays). |
 | `--receive-time` |  | Stamp every message on arrival, ignoring header.stamp. |
 | `--discover` | `2.0` | Seconds to wait for publishers before subscribing. |
-| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
+| `--profile` |  | compact (default for h264, smallest) or random_access (faster seeks). |
+| `--codec` |  | Camera codec: h264 (default when recording), h265, av1 or ffv1 (lossless). |
 | `--crf` |  | Video quality, lower is better (default 23). |
 | `--encoder` | `auto` | auto (the Jetson's NVENC when there is one, encoding cameras while they record), jetson or cpu (raw spill, encoded after each episode). |
 | `--camera-fps` | `30.0` | Nominal camera rate for live hardware encoding (sets the GOP in frames). |
@@ -761,6 +763,7 @@ gripstream record [OPTIONS] OUT
 | `--service` |  | Run unattended (robot boot): no keys, SIGTERM or SIGINT finish cleanly, uploads, buttons and the status page below. |
 | `--ros-python` |  | Run the ROS 2 node in this Python (JetPack 5: python3, whose rclpy is for Python 3.8) and pass messages over a pipe. |
 | `--upload` |  | Copy packed episodes here in the background, resuming after network drops (folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat). |
+| `--blur` |  | Blur before packing: faces, or faces+people (see `gripstream blur`). |
 | `--hold-takes` |  | Keep stopped episodes as unsaved takes; save (or a long button press) keeps one. |
 | `--take-budget` |  | Disk for unsaved takes before the oldest go, e.g. 20GB (with --hold-takes). |
 | `--min-free` | `2GB` | Refuse new episodes below this much free disk; stop below half (none: off). |
@@ -783,6 +786,58 @@ gripstream record [OPTIONS] OUT
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## blur
+
+Write a copy with faces (and optionally people) blurred in camera streams. Only the
+chunks with a detection are encoded again; everything else is copied byte for byte.
+
+```
+gripstream blur [OPTIONS] PATH OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `OUT` | Output folder for the blurred copy. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--faces`, `--no-faces` |  | Blur faces (YuNet). |
+| `--people` |  | Also blur whole people (YOLOX-S). |
+| `--stream`, `-s` |  | Camera stream to blur (repeat; default: all cameras). |
+| `--face-score` | `0.4` | Face detection threshold. |
+| `--person-score` | `0.35` | Person detection threshold. |
+| `--margin` | `0.25` | Grow boxes by this fraction on every side. |
+| `--hold` | `0.25` | Also blur each box this many seconds before and after it was found. |
+| `--min-side` | `1080` | Scale frames up to this shorter side before face detection. |
+| `--tile`, `--no-tile` |  | Also detect on 2x2 tiles: smaller faces, about 2x slower. |
+| `--method` | `gaussian` | gaussian, pixelate or fill. |
+| `--face-sure` | `0.85` | Faces below this score count only if they sit on a detected person. |
+| `--heads`, `--no-heads` |  | Also blur the top of each person box with no face found (profile and downward faces; about 1.3x slower). |
+| `--head-score` | `0.6` | Person threshold for --heads. |
+| `--face-model` |  | Local YuNet ONNX file (no download). |
+| `--person-model` |  | Local YOLOX-S ONNX file (no download). |
+| `--name` |  | Dataset name (default: the folder name). |
+| `--overwrite` |  | Replace a non-empty output. |
+
+## serve
+
+Run the on-prem server: catalog, team review, labels and recording status with single
+sign-on (OIDC), a role per dataset (viewer, reviewer, editor, admin) and an audit log of
+every write. Accounts live in the identity provider; roles come from the config.
+
+```
+gripstream serve [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--config`, `-c` |  | Server config (TOML or JSON): datasets, OIDC provider, roles, recordings. |
+| `--host` | `0.0.0.0` | Address to bind. |
+| `--port` | `8766` | Port. |
+| `--check` |  | Check the config and reach the identity provider, then exit. |
+| `--verbose`, `-v` |  | Log every request. |
 
 ## play
 

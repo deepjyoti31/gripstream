@@ -57,6 +57,7 @@ nav:
       - Hugging Face Hub: guide/hub.md
       - Object storage (S3, MinIO, GCS, Azure): guide/object-storage.md
       - Live recording: guide/recording.md
+      - Blurring faces and people: guide/blur.md
       - Play to ROS 2: guide/playback.md
       - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
@@ -64,7 +65,9 @@ nav:
       - Learned quality score: guide/scoring.md
       - Team review: guide/team-review.md
       - Object masks: guide/masks.md
+      - On-prem server: guide/server.md
       - Training examples: guide/training.md
+      - Running policies on the robot: guide/deploy.md
   - Reference:
       - CLI: reference/cli.md
       - Python API:
@@ -81,15 +84,18 @@ nav:
           - Hugging Face Hub: reference/api/hub.md
           - Object storage: reference/api/objstore.md
           - Live recording: reference/api/record.md
+          - Blurring faces and people: reference/api/blur.md
           - Play to ROS 2: reference/api/play.md
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
           - Object masks: reference/api/masks.md
+          - On-prem server: reference/api/server.md
           - Auto-labelling: reference/api/labels.md
           - Embeddings and duplicates: reference/api/embed.md
           - Learned score: reference/api/scoring.md
           - LeRobot integration: reference/api/integrations.md
+          - Deploy: reference/api/deploy.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md
   - Benchmarks: benchmarks.md

@@ -174,12 +174,16 @@ def pack(
     mapping: Path | None = MappingOpt,
     fps: float | None = FpsOpt,
     profile: str | None = typer.Option(
-        None, help="compact (default, smallest) or random_access (faster seeks)."
+        None,
+        help="balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, "
+        "default for other codecs).",
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
+        None, help="Camera codec: av1 (default), h264, h265 or ffv1 (lossless)."
     ),
-    crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
+    crf: int | None = typer.Option(
+        None, help="Video quality, lower is better (default: av1 48, h264 23, h265 28)."
+    ),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
     check: bool = typer.Option(
         False, "--check", help="Also run quality checks and write quality.json."
@@ -283,9 +287,9 @@ def pack(
             no_submit,
             ray_address,
             PackOptions(
-                profile=profile or "compact",
-                codec=codec or "h264",
-                crf=23 if crf is None else crf,
+                profile=profile or "",
+                codec=codec or "",
+                crf=-1 if crf is None else crf,
                 shard_bytes=shard_mb * 1024 * 1024,
                 depth_codec=depth_codec or "ffv1",
                 depth_resolution=depth_resolution,
@@ -321,9 +325,9 @@ def pack(
         None  # keep the existing dataset's settings
         if (append or resume) and not given
         else PackOptions(
-            profile=profile or "compact",
-            codec=codec or "h264",
-            crf=23 if crf is None else crf,
+            profile=profile or "",
+            codec=codec or "",
+            crf=-1 if crf is None else crf,
             shard_bytes=shard_mb * 1024 * 1024,
             depth_codec=depth_codec or "ffv1",
             depth_resolution=depth_resolution,
@@ -904,6 +908,11 @@ def verify(
             f"[yellow]note[/yellow]: {ds.num_episodes - checked} episode(s) have no content "
             f"hash; run `gripstream hash {path}` to add them"
         )
+    from gripstream.versioning import blur_summary
+
+    for op in ds.manifest.get("lineage") or []:  # steps that changed pixels on purpose
+        if op.get("op") == "blur":
+            console.print(f"[cyan]blur[/cyan] {op.get('time', '')}: {escape(blur_summary(op))}")
     if problems:
         for p in problems[:50]:
             console.print(f"[red]x[/red] {escape(p)}")
@@ -1609,6 +1618,14 @@ app.command("record")(record_cmd)
 from gripstream.masks.cli import masks_app  # noqa: E402
 
 app.add_typer(masks_app, name="masks")
+
+from gripstream.blur.cli import blur_cmd  # noqa: E402
+
+app.command("blur")(blur_cmd)
+
+from gripstream.server.cli import serve_cmd  # noqa: E402
+
+app.command("serve")(serve_cmd)
 
 from gripstream.play.cli import play_cmd  # noqa: E402
 

@@ -290,3 +290,4 @@ a.button-link:hover { border-color: var(--accent); }
 .mask-obj { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .mask-obj.active { font-weight: 600; }
 .mask-obj .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.status-page { padding: 16px; display: grid; gap: 16px; max-width: 1200px; }

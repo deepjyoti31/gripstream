@@ -49,10 +49,10 @@ def record_cmd(
     ),
     discover: float = typer.Option(2.0, help="Seconds to wait for publishers before subscribing."),
     profile: str | None = typer.Option(
-        None, help="compact (default, smallest) or random_access (faster seeks)."
+        None, help="compact (default for h264, smallest) or random_access (faster seeks)."
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
+        None, help="Camera codec: h264 (default when recording), h265, av1 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
     encoder: str = typer.Option(
@@ -92,6 +92,11 @@ def record_cmd(
         "--upload",
         help="Copy packed episodes here in the background, resuming after network drops "
         "(folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat).",
+    ),
+    blur: str | None = typer.Option(
+        None,
+        "--blur",
+        help="Blur before packing: faces, or faces+people (see `gripstream blur`).",
     ),
     hold_takes: bool = typer.Option(
         False,
@@ -201,8 +206,8 @@ def record_cmd(
     _check_encoder(encoder, codec)
     given = profile is not None or codec is not None or crf is not None
     opts = (
-        PackOptions(
-            profile=profile or "compact", codec=codec or "h264", crf=23 if crf is None else crf
+        PackOptions(  # live recording stays on H.264: fast enough to keep up, and Jetson NVENC
+            profile=profile or "", codec=codec or "h264", crf=-1 if crf is None else crf
         )
         if given or not (out / "manifest.json").exists()
         else None
@@ -229,6 +234,15 @@ def record_cmd(
             why = f": {escape(e.error)}" if e.error else ""
             console.print(f"[yellow]episode {e.index} {e.status}[/yellow]{why}")
 
+    blur_opts = None
+    if blur is not None:
+        from gripstream.blur import BlurOptions
+
+        parts = {p.strip() for p in blur.split("+")}
+        if not parts <= {"faces", "people"}:
+            console.print("[red]error[/red]: --blur takes faces, people or faces+people")
+            raise typer.Exit(code=2)
+        blur_opts = BlurOptions(faces="faces" in parts, people="people" in parts)
     try:
         rec = Recorder(
             out,
@@ -244,8 +258,9 @@ def record_cmd(
             camera_fps=camera_fps,
             hold_takes=hold_takes,
             take_budget_bytes=_size(take_budget),
+            blur=blur_opts,
         )
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, ImportError) as e:
         console.print(f"[red]error[/red]: {escape(str(e))}")
         raise typer.Exit(code=1) from e
     if rec.pending:
