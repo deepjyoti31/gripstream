@@ -61,6 +61,7 @@ nav:
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
       - Team review: guide/team-review.md
+      - On-prem server: guide/server.md
       - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md
@@ -80,6 +81,7 @@ nav:
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
+          - On-prem server: reference/api/server.md
           - Auto-labelling: reference/api/labels.md
           - Embeddings and duplicates: reference/api/embed.md
           - Learned score: reference/api/scoring.md
