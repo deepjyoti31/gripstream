@@ -3,6 +3,19 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased (v0.5)
+
+Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
+
+### Added
+- Teleop operator app (M43): `gripstream record --operator` serves a phone-friendly page with
+  a task prompt queue (`--prompts`), live camera previews, start, stop, keep and discard,
+  live warnings (frozen camera, dropped stream, idle gripper, episode too short or long),
+  a reset countdown and per-operator stats (`operators.json` sidecar). `LiveMonitor`,
+  `OperatorApp`, `PromptQueue`; `record_lerobot(wait_for_start=True)` and
+  `examples/record_lerobot.py --operator-port`. Checked in headless Chromium against the
+  PushT sim (`benchmarks/m43_operator_pusht.py`).
+
 ## Unreleased (v0.4)
 
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
