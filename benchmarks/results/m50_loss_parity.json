@@ -1,21 +1,21 @@
 {
- "steps": 1436,
+ "steps": 1500,
  "batch_size": 32,
  "seed": 0,
  "window": 100,
  "final_smoothed": {
-  "gripstream": 0.07357088781893253,
-  "LeRobot": 0.07030233722180128
+  "gripstream": 0.07057317681610584,
+  "LeRobot": 0.0682629630714655
  },
  "tail_mean": {
-  "gripstream": 0.07563097472302616,
-  "LeRobot": 0.07220622904909153
+  "gripstream": 0.07049421316633622,
+  "LeRobot": 0.07085643000900746
  },
- "max_rel_gap_after_warmup": 0.09634464839675343,
- "mean_rel_gap_after_warmup": 0.037446542438844134,
- "per_step_noise_std": 0.019105187997068555,
+ "max_rel_gap_after_warmup": 0.1331303157011854,
+ "mean_rel_gap_after_warmup": 0.04843393455897165,
+ "per_step_noise_std": 0.019016500133453188,
  "wall_s": {
-  "gripstream": 1744.139,
+  "gripstream": 2087.886,
   "LeRobot": 2170.688
  }
 }

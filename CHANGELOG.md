@@ -47,14 +47,19 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
 - Interleaved GOP shuffle (M50), the new default `shuffle` of `make_dataloader` and
-  `NumpyLoader`: each worker reads `open_segments` (default 32) video chunks side by side with
+  `NumpyLoader`: each worker reads `open_segments` video chunks side by side with
   forward-only decoders (`ChunkCursor`, `GsxDataset.set_video_access("cursor")`) and draws
   every sample from a random open chunk, so every decoded frame is used while a batch spans
   about as many episodes as a global shuffle. `InterleaveBatchSampler`,
   `InterleaveShuffleBatchSampler`, `interleave_batches`. On 20 real ALOHA episodes (compact
   profile, 4 cameras 480x640, 4 workers, batch 8): 359 samples/s against 22 for `global`
   (16x), with 6.3 episodes per batch against 7.0; a reader with 32 chunks of each camera open
-  holds about 460 MB (`benchmarks/core_speed.py --check m50`).
+  holds about 460 MB (`benchmarks/core_speed.py --check m50`). `open_segments=None` sizes K
+  to about 512 MB of decoder state per worker (`auto_open_segments`). pusht loss parity
+  against LeRobot (`benchmarks/results/m50_loss_parity.json`): the interleaved run trains
+  slightly faster between steps 300 and 750 (up to 9 percent lower loss), so the mean gap is
+  4.8 percent, above the 1.5 percent target; from step 750 on the two curves stay within
+  2.6 percent and the final 100-step mean is 0.5 percent lower than LeRobot's.
 - uint8 images by default (M49): workers keep camera frames uint8 and loaders scale whole
   batches to float32 in [0, 1], on the device with `make_dataloader(device=...)` (also in
   `DeviceLoader(scale_keys=...)` and `prefetch_to_device(..., image_keys=...)` for JAX).
