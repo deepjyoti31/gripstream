@@ -175,14 +175,14 @@ def pack(
     fps: float | None = FpsOpt,
     profile: str | None = typer.Option(
         None,
-        help="random_access (0.5 s GOP, default for av1) or compact (4 s GOP, default for "
-        "other codecs).",
+        help="balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, "
+        "default for other codecs).",
     ),
     codec: str | None = typer.Option(
         None, help="Camera codec: av1 (default), h264, h265 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(
-        None, help="Video quality, lower is better (default: av1 44, h264 23, h265 28)."
+        None, help="Video quality, lower is better (default: av1 48, h264 23, h265 28)."
     ),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
     check: bool = typer.Option(

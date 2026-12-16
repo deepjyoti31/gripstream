@@ -102,9 +102,9 @@ gripstream pack [OPTIONS] SOURCE
 | `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
-| `--profile` |  | random_access (0.5 s GOP, default for av1) or compact (4 s GOP, default for other codecs). |
+| `--profile` |  | balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, default for other codecs). |
 | `--codec` |  | Camera codec: av1 (default), h264, h265 or ffv1 (lossless). |
-| `--crf` |  | Video quality, lower is better (default: av1 44, h264 23, h265 28). |
+| `--crf` |  | Video quality, lower is better (default: av1 48, h264 23, h265 28). |
 | `--max-episodes` |  | Only pack the first N episodes. |
 | `--check` |  | Also run quality checks and write quality.json. |
 | `--check-profile` | `standard` | Quality profile used with --check. |

@@ -51,7 +51,17 @@ def to_rgb(frame: Any) -> npt.NDArray[np.uint8]:
     """A decoded frame as (H, W, 3) uint8 RGB, bit-identical on x86 and ARM."""
     if frame.format.name == "rgb24":
         return frame.to_ndarray()  # type: ignore[no-any-return]
+    untag_limited_range([frame])
     return frame.reformat(format="rgb24", interpolation=BITEXACT_SWS).to_ndarray()  # type: ignore[no-any-return]
+
+
+def untag_limited_range(frames: Sequence[Any]) -> None:
+    """Mark frames tagged limited range (dav1d tags every AV1 frame) as unspecified, which
+    swscale also reads as limited range: the RGB pixels are identical, and the conversion
+    takes its fast path (2x faster for 480x640 than with the tag)."""
+    for f in frames:
+        if getattr(f, "color_range", 0) == 1 and f.format.name != "cuda":
+            f.color_range = 0
 
 
 # The first PyAV release whose decoders can keep frames on a CUDA device (HWAccel
@@ -254,6 +264,10 @@ def write_video_file(
 
 _U32 = struct.Struct("<I")
 
+
+# Decoder options by FFmpeg decoder name. dav1d with one frame in flight decodes 30 to 40
+# percent faster single-threaded (no frame-threading bookkeeping), as loader workers run it.
+DECODER_OPTIONS: dict[str, dict[str, str]] = {"libdav1d": {"max_frame_delay": "1"}}
 
 # SVT-AV1 speed preset: 8 is about 3x slower per core than x264 veryfast and 2x smaller at
 # the same PSNR on ALOHA cameras (lower presets are smaller still but much slower).
@@ -460,6 +474,7 @@ class PacketDecoder:
             raise RuntimeError(f"decoder {name} has no CUDA support")
         if ctx is None:
             ctx = av.CodecContext.create(name, "r")
+            ctx.options = dict(DECODER_OPTIONS.get(name, {}))
         if extradata:
             ctx.extradata = extradata
         ctx.height, ctx.width = size  # FFV1 needs these to open
@@ -523,6 +538,7 @@ class PacketDecoder:
             return self.decode(chunk, codec, size, count)
         finally:
             ctx.flush_buffers()
+        untag_limited_range(frames)
         return frames if count is None else frames[:count]
 
     def decode_keyframes(
@@ -543,6 +559,7 @@ class PacketDecoder:
                 frames.append(got[0])
         finally:
             ctx.flush_buffers()
+        untag_limited_range(frames)
         return frames
 
 
@@ -566,6 +583,7 @@ class ChunkCursor:
         for name in DECODERS.get(codec, (codec,)):
             try:
                 ctx = av.CodecContext.create(name, "r")
+                ctx.options = dict(DECODER_OPTIONS.get(name, {}))
                 if extradata:
                     ctx.extradata = extradata
                 ctx.height, ctx.width = size
@@ -605,6 +623,7 @@ class ChunkCursor:
                 got = self._ctx.decode(None)
                 if not got:
                     return None
+            untag_limited_range(got)
             for f in got:
                 self._frames.append(f)
                 self._decoded += 1

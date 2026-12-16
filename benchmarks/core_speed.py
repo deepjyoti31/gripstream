@@ -15,7 +15,7 @@ Packs the first `--episodes` episodes (4 cameras, 480x640, 50 Hz) once per pack 
   every shuffle, with the average number of distinct episodes per batch, plus the memory an
   interleaved reader holds (resident memory added by one process reading 32 chunks of each
   camera side by side).
-- `m51`: the M51 default pack (AV1, 0.5 s GOP) against the v0.5 default (H.264, 4 s GOP):
+- `m51`: the M51 default pack (AV1, 1 s GOP) against the v0.5 default (H.264, 4 s GOP):
   bytes, pack time, PSNR against the source frames (60 frames per camera of the first two
   episodes), and loader throughput under `global` and `interleave` shuffles.
 
