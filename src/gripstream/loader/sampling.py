@@ -402,12 +402,27 @@ class ChunkBatchSampler:
         return iter(self._batches())
 
 
+OPEN_SEGMENT_BYTES = 512 * 1024 * 1024  # decoder state an interleaving worker may hold
+
+
+def auto_open_segments(dataset: Any, budget: int = OPEN_SEGMENT_BYTES) -> int:
+    """How many segments an interleaving worker keeps open: as many as fit `budget` bytes of
+    decoder state (`dataset.cursor_bytes()`), at least 16 and at most 1024."""
+    per = int(getattr(dataset, "cursor_bytes", lambda: 0)() or 0)
+    if per <= 0:
+        return 64
+    return int(min(1024, max(16, budget // per)))
+
+
 class InterleaveBatchSampler(ChunkBatchSampler):
     """Batch sampler that reads `open_segments` video chunks side by side in every worker (see
     `interleave_batches`): every decoded frame is used, as in a sequential read, while a batch
     spans about min(open_segments, batch_size) episodes. Every sample appears once per epoch
     (with `drop_last`, fewer than `batch_size` per worker are skipped), in an order fixed by
     `seed`, the epoch and the rank.
+
+    `open_segments` None picks a count from the dataset's decoder state per segment
+    (`auto_open_segments`): many for small frames, fewer for large ones.
 
     It switches the dataset's reader to forward-only decoders (`set_video_access("cursor")`),
     which keep only their last few frames, so memory does not grow with the GOP length. With
@@ -420,7 +435,7 @@ class InterleaveBatchSampler(ChunkBatchSampler):
         dataset: Any,
         batch_size: int,
         num_workers: int,
-        open_segments: int = 32,
+        open_segments: int | None = None,
         seed: int = 0,
         drop_last: bool = True,
         num_replicas: int = 1,
@@ -436,6 +451,8 @@ class InterleaveBatchSampler(ChunkBatchSampler):
             num_replicas,
             rank,
         )
+        if open_segments is None:
+            open_segments = auto_open_segments(dataset)
         self.open_segments = max(1, int(open_segments))
         self.on_device = getattr(dataset, "video_decode", "worker") == "device"
         if not self.on_device and hasattr(dataset, "use_cursors"):

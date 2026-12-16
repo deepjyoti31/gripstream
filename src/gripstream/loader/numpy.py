@@ -102,7 +102,10 @@ class NumpyLoader:
         `InterleaveBatchSampler`), "block" (shuffled blocks of episodes), "chunk" (one GOP
         pool per worker), "global" (uniform random), or None (in order). Mixtures read
         "interleave" as "block".
-    open_segments: chunks each worker keeps open under "interleave" (default 32).
+    open_segments: chunks each worker keeps open under "interleave". None (default) opens as
+        many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
+        small frames get many more than large ones; more open chunks mean batches that
+        repeat fewer chunks from step to step.
     num_workers: worker processes; 0 loads in the calling thread.
     prefetch_factor: batches in flight per worker.
     mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
@@ -140,7 +143,7 @@ class NumpyLoader:
         sampler: Iterable[int] | None = None,
         batch_sampler: Iterable[list[int]] | None = None,
         image_dtype: str | None = None,
-        open_segments: int = 32,
+        open_segments: int | None = None,
     ) -> None:
         if image_dtype is None:
             image_dtype = getattr(dataset, "batch_image_dtype", "float")
