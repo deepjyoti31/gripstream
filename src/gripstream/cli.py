@@ -288,7 +288,7 @@ def pack(
             ray_address,
             PackOptions(
                 profile=profile or "",
-                codec=codec or "av1",
+                codec=codec or "",
                 crf=-1 if crf is None else crf,
                 shard_bytes=shard_mb * 1024 * 1024,
                 depth_codec=depth_codec or "ffv1",
@@ -326,7 +326,7 @@ def pack(
         if (append or resume) and not given
         else PackOptions(
             profile=profile or "",
-            codec=codec or "av1",
+            codec=codec or "",
             crf=-1 if crf is None else crf,
             shard_bytes=shard_mb * 1024 * 1024,
             depth_codec=depth_codec or "ffv1",

@@ -67,7 +67,7 @@ class PackOptions:
     """
 
     profile: str = ""  # "" picks the codec's default (see above)
-    codec: str = "av1"
+    codec: str = ""  # "": av1, or h264 when the Jetson encoder is chosen (or found, for auto)
     crf: int = -1  # -1 picks DEFAULT_CRF for the codec
     gop_seconds: float | None = None  # overrides the profile default
     lowdim_chunk: int = 1024  # samples per low-dim chunk
@@ -85,6 +85,8 @@ class PackOptions:
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
 
+        if not self.codec:
+            self.codec = "h264" if self._hw_encoder_likely() else "av1"
         if self.crf is None or self.crf < 0:
             self.crf = DEFAULT_CRF.get(self.codec, 23)
         if not self.profile:
@@ -92,6 +94,16 @@ class PackOptions:
         self.renditions = tuple(dict.fromkeys(size_key(r) for r in self.renditions))
         if self.rendition_mode not in MODES:
             raise ValueError(f"rendition_mode must be one of {MODES}")
+
+    def _hw_encoder_likely(self) -> bool:
+        """The Jetson encoder does H.264 and H.265 only, so an unset codec follows it."""
+        if self.encoder == "jetson":
+            return True
+        if self.encoder == "auto":
+            from gripstream.hwvideo import hw_support
+
+            return hw_support("h264") is None
+        return False
 
     def gop_frames(self, fps: float) -> int:
         seconds = self.gop_seconds
