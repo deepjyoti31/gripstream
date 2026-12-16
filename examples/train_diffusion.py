@@ -65,6 +65,13 @@ def main() -> None:
     ap.add_argument("--log", type=Path, help="write {step, loss, t} JSON lines here")
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--save", type=Path, help="save the trained policy here (.pt)")
+    ap.add_argument(
+        "--resume-every",
+        type=int,
+        default=0,
+        help="every N steps write <save>.resume (weights, optimiser, step); a restarted run "
+        "picks it up (the data order starts over)",
+    )
     ap.add_argument("--device", help="default: cuda:<local rank> if CUDA is available, else cpu")
     ap.add_argument(
         "--decode",
@@ -115,12 +122,24 @@ def main() -> None:
             f"{info.world_size} process(es) x batch {args.batch_size}, decode {args.decode}"
         )
 
-    log = args.log.open("w") if args.log and main_rank else None
+    resume = args.save.with_suffix(".resume") if args.save and args.resume_every else None
+    first = 1
+    if resume is not None and resume.exists():
+        st = torch.load(resume, map_location=args.device, weights_only=False)
+        policy.load_state_dict(st["state_dict"])
+        opt.load_state_dict(st["optimizer"])
+        sched.load_state_dict(st["scheduler"])
+        torch.set_rng_state(st["torch_rng"])
+        first = st["step"] + 1
+        if main_rank:
+            print(f"resuming from step {st['step']} ({resume})")
+
+    log = args.log.open("a" if first > 1 else "w") if args.log and main_rank else None
     start = time.perf_counter()
     wait = 0.0
     running = None
     policy.train()
-    for step in range(1, args.steps + 1):
+    for step in range(first, args.steps + 1):
         t0 = time.perf_counter()
         b = next(batches)
         wait += time.perf_counter() - t0
@@ -146,9 +165,23 @@ def main() -> None:
             if main_rank:
                 print(
                     f"step {step:6d}  loss {val:.4f}  smoothed {smoothed:.4f}  "
-                    f"{step / elapsed:.2f} steps/s  data wait {100 * wait / elapsed:.0f}%",
+                    f"{(step - first + 1) / elapsed:.2f} steps/s  "
+                    f"data wait {100 * wait / elapsed:.0f}%",
                     flush=True,
                 )
+        if resume is not None and main_rank and step % args.resume_every == 0:
+            tmp = resume.with_suffix(".resume.tmp")
+            torch.save(
+                {
+                    "step": step,
+                    "state_dict": policy.state_dict(),
+                    "optimizer": opt.state_dict(),
+                    "scheduler": sched.state_dict(),
+                    "torch_rng": torch.get_rng_state(),
+                },
+                tmp,
+            )
+            tmp.replace(resume)
     if log:
         log.close()
     if args.save and main_rank:
@@ -165,6 +198,8 @@ def main() -> None:
         pre = save_preprocessor(args.data, delta, args.save, cfg.n_action_steps)
         if pre:
             print(f"saved {pre} (inputs for gripstream.deploy.Preprocessor)")
+        if resume is not None:
+            resume.unlink(missing_ok=True)
     destroy_distributed()
 
 

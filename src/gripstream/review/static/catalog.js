@@ -38,6 +38,7 @@ const FIELDS = {
   text: "q-text", task: "q-task", robot: "q-robot", camera: "q-camera", dataset: "q-dataset",
   source_format: "q-format", annotations: "q-annotations", quality: "q-quality",
   min_length: "q-min-length", max_length: "q-max-length", min_score: "q-min-score",
+  eval_run: "q-eval-run", eval_success: "q-eval-success",
 };
 
 function readForm() {
@@ -168,6 +169,69 @@ function renderResults(res) {
   $("subset-btn").disabled = !res.hits.length;
 }
 
+// -- policy evaluations ----------------------------------------------------------------------------
+
+const pct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
+const short = (h) => (h ? String(h).slice(0, 12) : "-");
+
+async function renderEvals() {
+  const res = await api("/api/catalog/evals");
+  const runs = res.runs || [];
+  $("evals-sec").hidden = !runs.length;
+  fillSelect("q-eval-run", runs.map((r) => ({ value: r.run, label: `${r.name || r.run} · ${pct(r.success_rate)}` })), "Any eval run");
+  const box = $("evals");
+  box.replaceChildren();
+  if (!runs.length) return;
+  const metricNames = [...new Set(runs.flatMap((r) => Object.keys(r.metrics || {})))]
+    .filter((m) => ["return", "max_reward", "max_coverage", "steps"].includes(m));
+  const table = el("table", "grid cat-table cat-evals");
+  const head = el("tr");
+  for (const h of ["Run", "Rollouts in", "Checkpoint", "Trained on", "Env", "Success", "95% CI", ...metricNames.map((m) => m.replace(/_/g, " "))]) head.append(el("th", null, h));
+  table.append(head);
+  for (const r of runs) {
+    const tr = el("tr");
+    const name = el("td");
+    const a = el("a", null, r.name ? `${r.name} (${r.run})` : r.run);
+    a.href = "#";
+    a.title = "List this run's rollouts";
+    a.addEventListener("click", (e) => { e.preventDefault(); writeForm({ eval_run: r.run }); search(); });
+    name.append(a);
+    const where = el("td");
+    if (r.review_id) {
+      const l = el("a", null, r.dataset_name || r.dataset);
+      l.href = `/#ds=${encodeURIComponent(r.review_id)}`;
+      l.title = `Open the rollouts in the review dashboard\n${r.dataset}`;
+      where.append(l);
+    } else {
+      where.textContent = r.dataset_name || r.dataset;
+      where.title = r.dataset;
+    }
+    const ck = el("td", "mono", short(r.checkpoint));
+    ck.title = `${r.checkpoint_path || ""}\nsha256 ${r.checkpoint || "unknown"}`;
+    const train = el("td");
+    const fp = `${short(r.train_fingerprint)}${r.train_name ? ` (${r.train_name})` : ""}`;
+    if (r.train_dataset) {
+      const l = el("a", null, fp);
+      l.href = r.train_dataset.review_id ? `/#ds=${encodeURIComponent(r.train_dataset.review_id)}` : "#";
+      if (!r.train_dataset.review_id) l.addEventListener("click", (e) => { e.preventDefault(); writeForm({ dataset: r.train_dataset.name }); search(); });
+      l.title = `Training dataset ${r.train_dataset.location}\nfingerprint ${r.train_fingerprint}`;
+      train.append(l);
+    } else {
+      train.textContent = fp;
+      train.title = r.train_fingerprint ? `fingerprint ${r.train_fingerprint} (training dataset not catalogued)` : "training dataset unknown";
+    }
+    tr.append(name, where, ck, train, el("td", null, r.env || ""));
+    tr.append(el("td", "num", `${pct(r.success_rate)} (${r.successes}/${r.judged})`));
+    tr.append(el("td", "num", r.ci95 ? `${pct(r.ci95[0])} to ${pct(r.ci95[1])}` : "-"));
+    for (const m of metricNames) {
+      const v = (r.metrics || {})[m];
+      tr.append(el("td", "num", v == null ? "" : Number(v).toPrecision(3)));
+    }
+    table.append(tr);
+  }
+  box.append(table);
+}
+
 // -- building --------------------------------------------------------------------------------------
 
 async function downloadMixture() {
@@ -207,6 +271,7 @@ async function buildSubset() {
     });
     $("build-msg").textContent = `Wrote ${r.episodes} episodes, ${r.frames} frames to ${r.path} (catalogued).`;
     await loadInfo();
+    renderEvals();
     renderLineage();
   } catch (e) {
     $("build-msg").textContent = e.message;
@@ -221,6 +286,7 @@ async function reindex() {
     const changed = res.filter((r) => r.status === "reindexed" || r.status === "indexed").length;
     $("cat-counts").textContent = `Re-indexed ${changed} of ${res.length} datasets.`;
     await loadInfo();
+    renderEvals();
     renderLineage();
   } catch (e) {
     $("cat-error").textContent = e.message;
@@ -302,7 +368,7 @@ async function init() {
   $("mix-btn").addEventListener("click", downloadMixture);
   $("subset-btn").addEventListener("click", buildSubset);
   $("cat-update").addEventListener("click", reindex);
-  for (const id of ["q-robot", "q-camera", "q-dataset", "q-format", "q-annotations", "q-quality", "q-dups"]) $(id).addEventListener("change", search);
+  for (const id of ["q-robot", "q-camera", "q-dataset", "q-format", "q-annotations", "q-quality", "q-dups", "q-eval-run", "q-eval-success"]) $(id).addEventListener("change", search);
   try {
     const me = await fetch("/api/me").then((r) => r.json());
     if (me.team && !me.user) { location.href = "/"; return; }
@@ -311,6 +377,7 @@ async function init() {
       $("cat-update").hidden = true;
     }
     await loadInfo();
+    await renderEvals();
   } catch (e) {
     $("cat-error").textContent = `Could not load the catalog: ${e.message}`;
     return;

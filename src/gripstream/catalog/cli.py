@@ -176,6 +176,13 @@ def search_cmd(
     quality: str | None = typer.Option(None, help="pass or warn: worst quality status to keep."),
     min_score: float | None = typer.Option(None, help="Learned P(good) at least this."),
     drop_duplicates: bool = typer.Option(False, help="Keep one episode per duplicate group."),
+    eval_run: str | None = typer.Option(None, help="Rollouts of this evaluation run (id prefix)."),
+    checkpoint: str | None = typer.Option(
+        None, help="Rollouts of this checkpoint (sha256 prefix)."
+    ),
+    eval_success: bool | None = typer.Option(
+        None, "--eval-success/--eval-failure", help="Rollouts that succeeded or failed."
+    ),
     visual: bool = typer.Option(
         False, help="Rank by what the cameras show (embeddings) instead of matching words."
     ),
@@ -211,6 +218,9 @@ def search_cmd(
             quality=quality,
             min_score=min_score,
             drop_duplicates=drop_duplicates,
+            eval_run=eval_run,
+            checkpoint=checkpoint,
+            eval_success=eval_success,
         )
         q.check()
     except ValueError as e:
@@ -296,3 +306,24 @@ def lineage_cmd(
             f"{escape(str(names[e['from']]))} --{e['op']}--> {escape(str(names[e['to']]))}"
         )
     console.print(f"{len(g['nodes'])} datasets, {len(g['edges'])} steps")
+
+
+@catalog_app.command("evals")
+def evals_cmd(
+    catalog: Path | None = CatalogOpt,
+    as_json: bool = typer.Option(False, "--json", help="Print JSON."),
+) -> None:
+    """Every evaluation run in the catalog side by side (checkpoint, training data, success)."""
+    from gripstream.evals.cli import print_runs
+
+    with _open(catalog) as cat:
+        runs = cat.eval_runs()
+    if as_json:
+        print(json.dumps(runs, indent=1, default=str))
+        return
+    if not runs:
+        console.print("no evaluation runs catalogued (gripstream eval writes evals.json)")
+        return
+    for r in runs:
+        r["train_name"] = (r["train_dataset"] or {}).get("name") or r.get("train_name")
+    print_runs(runs, "evaluation runs in the catalog")

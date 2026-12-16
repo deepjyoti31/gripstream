@@ -23,6 +23,7 @@ With `--catalog FILE` (gripstream catalog), the page /catalog and:
     GET  /api/catalog                           summary and catalogued datasets
     GET  /api/catalog/search?<Query fields>&visual=&k=&camera=   episodes across datasets
     GET  /api/catalog/lineage                   lineage graph (nodes, edges)
+    GET  /api/catalog/evals                     evaluation runs (evals.json) side by side
     POST /api/catalog/mixture {query fields, weighting}         mixture file for the result
     POST /api/catalog/subset {query fields, name}   copy the result to <catalog dir>/subsets
     POST /api/catalog/update                    re-index changed datasets
@@ -69,6 +70,7 @@ QUALITY_FILE = "quality.json"
 LABELS_FILE = "labels.json"
 DUPLICATES_FILE = "duplicates.json"
 SCORES_FILE = "scores.json"
+EVALS_FILE = "evals.json"
 EMBEDDINGS_FILE = "embeddings.npz"
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -217,6 +219,7 @@ class _Dataset:
         self.duplicates = _Sidecar(root / DUPLICATES_FILE)
         self.scores = _Sidecar(root / SCORES_FILE)
         self.edits = _Sidecar(root / EDITS_FILE)
+        self.evals = _Sidecar(root / EVALS_FILE)
         self.edit_lock = threading.Lock()  # one edits.json or labels.json write at a time
         self.embeddings = _EmbeddingSidecar(root)
         self.features: tuple[tuple[float | None, ...], Any] | None = None  # (mtimes, table)
@@ -257,7 +260,37 @@ class _Dataset:
             "has_scores": bool(self.scores.get().get("episodes")),
             "scores_training": self.scores.get().get("training"),
             "edited_episodes": len(self.edits.get().get("episodes") or {}),
+            "eval_runs": self.eval_runs(),
         }
+
+    def eval_runs(self) -> list[dict[str, Any]]:
+        """This dataset's evaluation runs (evals.json), best success rate first."""
+        from gripstream.evals.sidecar import EpisodeResult, EvalRun, compare, summarize
+
+        d = self.evals.get()
+        if d.get("format") != "gsx-evals":
+            return []
+        res = [
+            EpisodeResult.from_json(e)
+            for e in (d.get("episodes") or {}).values()
+            if isinstance(e, dict)
+        ]
+        runs = []
+        for rid, raw in (d.get("runs") or {}).items():
+            if isinstance(raw, dict):
+                run = EvalRun.from_json(str(rid), raw)
+                run.summary = summarize(r for r in res if r.run == run.id)
+                runs.append((str(self.root), run))
+        return compare(runs)
+
+    def eval_for(self, pos: int) -> dict[str, Any] | None:
+        eps = self.evals.get().get("episodes") or {}
+        val = eps.get(str(pos)) if isinstance(eps, dict) else None
+        if not isinstance(val, dict):
+            return None
+        run = (self.evals.get().get("runs") or {}).get(str(val.get("run")))
+        name = run.get("name") if isinstance(run, dict) else None
+        return {**val, "run_name": name or ""}
 
     def score_for(self, pos: int, detail: bool = False) -> dict[str, Any] | None:
         d = self.scores.get()
@@ -406,6 +439,7 @@ class _Dataset:
                     "duplicates": self.duplicates_for(pos),
                     "score": self.score_for(pos),
                     "edited": self.edits_for(pos) is not None,
+                    "eval": self.eval_for(pos),
                     "labels": None
                     if lab is None
                     else {
@@ -478,6 +512,7 @@ class _Dataset:
             "duplicates": self.duplicate_detail(pos),
             "score": self.score_for(pos, detail=True),
             "edits": self.edit_detail(pos),
+            "eval": self.eval_for(pos),
         }
 
     def _audio_summary(self, pos: int, name: str, meta: dict[str, Any]) -> dict[str, Any]:
@@ -1037,6 +1072,17 @@ class ReviewApp:
             dsets.append(d)
         return {"summary": cat.summary(), "datasets": dsets}
 
+    def catalog_evals(self) -> dict[str, Any]:
+        """Evaluation runs across the catalog, with dashboard ids to open rollouts and the
+        training dataset."""
+        ids = self._review_ids()
+        runs = self._need_catalog().eval_runs()
+        for r in runs:
+            r["review_id"] = ids.get(r["dataset"])
+            if r["train_dataset"]:
+                r["train_dataset"]["review_id"] = ids.get(r["train_dataset"]["location"])
+        return {"runs": runs}
+
     @staticmethod
     def catalog_query(params: dict[str, Any]) -> tuple[Any, str | None, dict[str, Any]]:
         """(Query, visual text or None, options) from query-string or JSON parameters."""
@@ -1050,7 +1096,7 @@ class ReviewApp:
                 p[key] = int(p[key])
         if "min_score" in p:
             p["min_score"] = float(p["min_score"])
-        for key in ("drop_duplicates", "success", "edited"):
+        for key in ("drop_duplicates", "success", "edited", "eval_success"):
             if key in p and isinstance(p[key], str):
                 p[key] = p[key].lower() in ("1", "true", "yes", "on")
         if p.get("drop_duplicates") is False:
@@ -1426,6 +1472,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(app.catalog_search(self._query()))
         if parts == ["catalog", "lineage"]:
             return self._json(app._need_catalog().lineage())
+        if parts == ["catalog", "evals"]:
+            return self._json(app.catalog_evals())
         if len(parts) >= 2 and parts[0] == "datasets":
             ds = app.dataset(parts[1])
             if len(parts) == 2:

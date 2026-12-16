@@ -67,6 +67,7 @@ nav:
       - On-prem server: guide/server.md
       - Training examples: guide/training.md
       - Running policies on the robot: guide/deploy.md
+      - Evaluating policies: guide/evals.md
   - Reference:
       - CLI: reference/cli.md
       - Python API:
@@ -94,6 +95,7 @@ nav:
           - Learned score: reference/api/scoring.md
           - LeRobot integration: reference/api/integrations.md
           - Deploy: reference/api/deploy.md
+          - Policy evaluation: reference/api/evals.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md
   - Benchmarks: benchmarks.md

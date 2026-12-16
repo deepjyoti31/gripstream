@@ -41,6 +41,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
+| [`eval`](#eval) | Record policy rollouts with the checkpoint, training data and settings behind them. |
 
 ## version
 
@@ -1075,6 +1076,9 @@ gripstream catalog search [OPTIONS] [TEXT]
 | `--quality` |  | pass or warn: worst quality status to keep. |
 | `--min-score` |  | Learned P(good) at least this. |
 | `--drop-duplicates`, `--no-drop-duplicates` |  | Keep one episode per duplicate group. |
+| `--eval-run` |  | Rollouts of this evaluation run (id prefix). |
+| `--checkpoint` |  | Rollouts of this checkpoint (sha256 prefix). |
+| `--eval-success`, `--eval-failure` |  | Rollouts that succeeded or failed. |
 | `--visual`, `--no-visual` |  | Rank by what the cameras show (embeddings) instead of matching words. |
 | `--top-k` | `50` | Visual search: episodes to return. |
 | `--device` |  | Visual search: torch device for the model. |
@@ -1097,3 +1101,101 @@ gripstream catalog lineage [OPTIONS]
 | --- | --- | --- |
 | `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
 | `--dot`, `--no-dot` |  | Print Graphviz DOT instead of a list. |
+
+### catalog evals
+
+Every evaluation run in the catalog side by side (checkpoint, training data, success).
+
+```
+gripstream catalog evals [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--json` |  | Print JSON. |
+
+## eval
+
+Record policy rollouts with the checkpoint, training data and settings behind them.
+
+```
+gripstream eval [OPTIONS] COMMAND [ARGS]...
+```
+
+### eval run
+
+Run a checkpoint in a gym-style simulator and record every rollout with its outcome.
+
+The rollouts are a packed dataset like any other (open them in `gripstream review`); each
+one links to the checkpoint hash, the training dataset fingerprint and the preprocessor,
+and `evals.json` holds the run's success rate and per-episode metrics.
+
+```
+gripstream eval run [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Rollout dataset (appended if it exists). |
+| `--checkpoint` |  | Policy file (hashed). |
+| `--policy` |  | FILE.py:FACTORY or MODULE:FACTORY. FACTORY(checkpoint, preprocessor, **args) returns policy(observation) -> action, with an optional reset(). |
+| `--env` |  | Gymnasium environment id, e.g. gym_pusht/PushT-v0. |
+| `--env-kwargs` | `{}` | JSON keyword arguments for gymnasium.make. |
+| `--env-import` |  | Module to import first so it registers the env (gym_pusht). |
+| `--preprocessor` |  | Preprocessor file (default: <checkpoint>.preprocessor.json if present). |
+| `--train-data` |  | Training dataset folder (fingerprinted). |
+| `--train-fingerprint` |  | Training dataset fingerprint. |
+| `--episodes` | `50` | Rollouts to run. |
+| `--seed` | `1000` | Episode k resets the env with seed + k. |
+| `--max-steps` |  | Step limit (default: the env's). |
+| `--info-metric` |  | Also keep the maximum of this env info value (repeatable). |
+| `--success-key` | `is_success` | Env info key that marks success. |
+| `--policy-arg` |  | KEY=VALUE passed to the factory (repeatable). |
+| `--name` | `` | A name for the run. |
+| `--task` |  | Task text stored on each rollout. |
+
+### eval tag
+
+Attach evaluation results to recorded episodes (e.g. real-robot rollouts).
+
+Use this when rollouts were recorded with `gripstream record` rather than through
+`EvalSession`: it writes each episode's link to the checkpoint and training data into the
+manifest and the outcomes into `evals.json`.
+
+```
+gripstream eval tag [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset holding the rollouts. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--checkpoint` |  | Policy file (hashed). |
+| `--episodes` |  | Positions, e.g. 0-9 (default: all). |
+| `--success` |  | Outcomes in episode order: 1,0,1,... (y/n and true/false work too). |
+| `--success-from` |  | ratings: success is a good rating in annotations.json, failure a bad one. |
+| `--train-data` |  | Training dataset folder (fingerprinted). |
+| `--train-fingerprint` |  | Training dataset fingerprint. |
+| `--preprocessor` |  | Preprocessor file the policy used. |
+| `--env` | `real` | Where the rollouts ran, e.g. 'so101 bench 2'. |
+| `--name` | `` | A name for the run. |
+
+### eval show
+
+Compare evaluation runs side by side: checkpoint, training data, success rate, metrics.
+
+```
+gripstream eval show [OPTIONS] PATHS...
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATHS` | Rollout datasets. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON rows. |
+| `--episodes` |  | Also list every rollout. |

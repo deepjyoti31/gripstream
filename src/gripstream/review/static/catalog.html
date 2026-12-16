@@ -54,6 +54,14 @@
         <label>Min score <input id="q-min-score" type="number" min="0" max="1" step="0.05" class="num" title="Learned P(good), datasets with scores only"></label>
         <label class="check"><input id="q-dups" type="checkbox"> Drop duplicates</label>
       </div>
+      <div class="filter-row">
+        <select id="q-eval-run" title="Policy rollouts of one evaluation run (gripstream eval)"><option value="">Any eval run</option></select>
+        <select id="q-eval-success" title="Policy rollout outcome">
+          <option value="">Any outcome</option>
+          <option value="true">Rollout: success</option>
+          <option value="false">Rollout: failure</option>
+        </select>
+      </div>
       <div class="row">
         <button class="primary" type="submit">Search</button>
         <button id="q-clear" class="ghost" type="button">Clear</button>
@@ -83,6 +91,11 @@
     <div id="cat-counts" class="cat-counts"></div>
     <div id="cat-error" class="small error-text"></div>
     <div id="cat-results"></div>
+    <section id="evals-sec" hidden>
+      <h2 class="cat-h">Policy evaluations</h2>
+      <p class="small muted">Every evaluation run in the catalog (gripstream eval), best success rate first. "Trained on" is the training dataset's fingerprint, linked when that dataset is catalogued. Click a run to list its rollouts.</p>
+      <div id="evals"></div>
+    </section>
     <h2 class="cat-h">Lineage</h2>
     <p class="small muted">How the catalogued datasets were made from each other. Boxes are catalogued; dashed nodes are sources or datasets outside the catalog.</p>
     <div id="lineage" class="lineage"></div>

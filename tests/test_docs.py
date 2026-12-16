@@ -35,6 +35,7 @@ PACKAGES = [
     "gripstream.blur",
     "gripstream.server",
     "gripstream.play",
+    "gripstream.evals",
 ]
 
 

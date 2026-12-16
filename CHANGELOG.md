@@ -56,6 +56,22 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   tests. Real check: `benchmarks/m47_play_record.py` (TUM RGB-D, recording a play gives the
   same fingerprint).
 
+- Policy evaluation tracking (M39): `gripstream eval run` runs a checkpoint in any
+  Gymnasium simulator through a policy factory and records every rollout as a packed
+  dataset; `EvalSession` does the same on a real robot through the live recorder, and
+  `gripstream eval tag` attaches results to episodes recorded some other way. Each rollout's
+  manifest episode links to the checkpoint's SHA-256, the training dataset fingerprint (from
+  `--train-data`, `--train-fingerprint` or the preprocessor file) and the preprocessor's
+  SHA-256; `evals.json` holds the runs (env, seeds, settings), per-rollout success and
+  metrics, and success rates with 95% Wilson intervals. `gripstream eval show` and
+  `gripstream catalog evals` compare runs side by side; catalog search takes `--eval-run`,
+  `--checkpoint` and `--eval-success/--eval-failure`; the catalog page lists every run and
+  links it to its catalogued training dataset; the review dashboard shows a rollout card,
+  success badges and a run filter. `subset`, `split` and `merge` carry `evals.json` and the
+  links. `examples/eval_pusht.py --record DIR` and `make_policy` plug the PushT policies in.
+- `examples/train_diffusion.py --resume-every N` writes a resume file next to `--save` and a
+  restarted run continues from it.
+
 ### Changed
 - The loader counts frames of the anchor stream when another stream runs faster than it, so
   an episode no longer yields repeated last frames (or fails) when a faster stream sets the

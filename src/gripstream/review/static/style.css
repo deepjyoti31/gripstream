@@ -286,3 +286,12 @@ a.button-link:hover { border-color: var(--accent); }
 .lineage .node .sub { fill: var(--text-secondary); font-size: 10px; }
 @media (max-width: 900px) { .cat-layout { grid-template-columns: 1fr; height: auto; } }
 .status-page { padding: 16px; display: grid; gap: 16px; max-width: 1200px; }
+
+/* policy rollouts (gripstream eval) */
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 10px; }
+.kv dt { color: var(--text-secondary); }
+.kv dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.eval-runs { width: 100%; }
+.eval-runs tr.current td { background: var(--surface-3); }
+.cat-evals { width: 100%; margin-bottom: 18px; }
