@@ -37,6 +37,7 @@ __all__ = [
     "Blurrer",
     "blur_boxes",
     "blur_dataset",
+    "head_boxes",
     "hold_boxes",
     "load_blur",
 ]
@@ -59,6 +60,10 @@ class BlurOptions:
                make YuNet fire at 0.5 to 0.8 in upscaled low-resolution frames. 1.0 keeps
                only faces on people, 0 turns the check off
     gate_score: person threshold of that check (low: a partly hidden person still counts)
+    heads: also blur the head end (top) of every person box scored at least `head_score`
+           that holds no detected face: catches faces seen in profile or looking down,
+           which YuNet misses. Runs YOLOX-S on every frame (about 1.3x the time)
+    head_score: person threshold for `heads` (robot arms reach about 0.6 in DROID)
     margin: grow each box by this fraction of its size on every side
     hold_s: also blur a box this many seconds before and after the frame it was found in
     min_side: frames are scaled up to this shorter side before face detection (1080 finds
@@ -77,6 +82,8 @@ class BlurOptions:
     person_score: float = 0.35
     face_sure: float = 0.85
     gate_score: float = 0.2
+    heads: bool = True
+    head_score: float = 0.6
     margin: float = 0.25
     hold_s: float = 0.25
     min_side: int = 1080
@@ -123,6 +130,27 @@ def _on_person(faces: Boxes, people: Boxes) -> npt.NDArray[np.bool_]:
     p = _grow(people, 0.1, 1 << 30, 1 << 30)
     inside = (cx >= p[:, 0]) & (cx <= p[:, 2]) & (cy >= p[:, 1]) & (cy <= p[:, 3])
     return np.asarray(inside.any(axis=1))
+
+
+def head_boxes(people: Boxes, faces: Boxes) -> Boxes:
+    """The top of each person box that has no face centre in its upper half: full box
+    width, and a height of 0.35 of the box (at most its width)."""
+    if not len(people):
+        return people
+    out = people.copy()
+    bw = out[:, 2] - out[:, 0]
+    bh = out[:, 3] - out[:, 1]
+    out[:, 3] = out[:, 1] + np.minimum(0.35 * bh, bw)
+    if len(faces):
+        upper = people.copy()
+        upper[:, 3] = people[:, 1] + 0.5 * bh
+        cx = (faces[:, 0] + faces[:, 2])[None, :] / 2
+        cy = (faces[:, 1] + faces[:, 3])[None, :] / 2
+        has = (
+            (cx >= upper[:, :1]) & (cx <= upper[:, 2:3]) & (cy >= upper[:, 1:2]) & (cy <= upper[:, 3:4])
+        ).any(axis=1)
+        out = out[~has]
+    return out
 
 
 def hold_boxes(per_frame: Sequence[Boxes], hold: int) -> list[Boxes]:
@@ -195,8 +223,8 @@ class Blurrer:
         )
         self.person = PersonDetector(o.person_model, score=o.person_score) if o.people else None
         self.gate = (
-            PersonDetector(o.person_model, score=o.gate_score)
-            if o.faces and o.face_sure > 0
+            PersonDetector(o.person_model, score=min(o.gate_score, o.head_score))
+            if o.faces and (o.face_sure > 0 or o.heads)
             else None
         )
         self.models: dict[str, dict[str, str]] = {}
@@ -224,13 +252,19 @@ class Blurrer:
             people = self.person(frame)
             found.append(people)
         if self.face is not None:
+            o = self.options
             faces = self.face(frame)
-            unsure = faces[:, 4] < self.options.face_sure
-            if self.gate is not None and unsure.any():
-                if people is None or self.options.gate_score < self.options.person_score:
+            unsure = faces[:, 4] < o.face_sure
+            low = min(o.gate_score, o.head_score)
+            if self.gate is not None and (o.heads or unsure.any()):
+                if people is None or low < o.person_score:
                     people = self.gate(frame)
-                faces = faces[~unsure | _on_person(faces, people)]
+            if unsure.any() and o.face_sure > 0 and people is not None:
+                gate = people[people[:, 4] >= o.gate_score]
+                faces = faces[~unsure | _on_person(faces, gate)]
             found.append(faces)
+            if o.heads and people is not None:
+                found.append(head_boxes(people[people[:, 4] >= o.head_score], faces))
         boxes = np.concatenate(found) if found else np.zeros((0, 5), np.float32)
         return _grow(boxes, self.options.margin, h, w)
 

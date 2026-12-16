@@ -6,6 +6,7 @@ from gripstream.blur.core import (
     Blurrer,
     blur_boxes,
     blur_dataset,
+    head_boxes,
     hold_boxes,
     load_blur,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "Blurrer",
     "blur_boxes",
     "blur_dataset",
+    "head_boxes",
     "hold_boxes",
     "load_blur",
 ]

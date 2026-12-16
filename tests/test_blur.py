@@ -96,6 +96,37 @@ def test_hold_and_blur_boxes() -> None:
         BlurOptions(method="swirl")
 
 
+def test_head_boxes() -> None:
+    from gripstream.blur import head_boxes
+
+    people = np.array([[10, 0, 50, 100, 0.8], [100, 20, 140, 120, 0.7]], np.float32)
+    # no faces: the top 0.35 of each box (35 px, under the 40 px width)
+    heads = head_boxes(people, np.zeros((0, 5), np.float32))
+    assert heads[:, :4].tolist() == [[10, 0, 50, 35], [100, 20, 140, 55]]
+    # a face in the upper half of the first person: only the second gets a head box
+    faces = np.array([[25, 10, 35, 20, 0.9]], np.float32)
+    assert head_boxes(people, faces)[:, :4].tolist() == [[100, 20, 140, 55]]
+    # a face low in the box (a hand, a logo) does not count as the head
+    low = np.array([[25, 80, 35, 90, 0.9]], np.float32)
+    assert len(head_boxes(people, low)) == 2
+    # wide and short (a seated person cut by the frame): height capped by 0.35 of the box
+    wide = np.array([[0, 0, 200, 40, 0.9]], np.float32)
+    assert head_boxes(wide, np.zeros((0, 5), np.float32))[0, 3] == pytest.approx(14)
+
+
+def test_detect_adds_heads_for_confident_people_only() -> None:
+    blur = Blurrer.__new__(Blurrer)
+    blur.options = BlurOptions(margin=0.0)
+    blur.person = None
+    blur.face = lambda f: np.zeros((0, 5), np.float32)  # type: ignore[assignment]
+    people = np.array([[10, 0, 50, 100, 0.8], [100, 0, 140, 100, 0.3]], np.float32)
+    blur.gate = lambda f: people  # type: ignore[assignment]
+    frame = np.zeros((120, 160, 3), np.uint8)
+    assert blur.detect(frame)[:, :4].tolist() == [[10, 0, 50, 35]]
+    blur.options = BlurOptions(margin=0.0, heads=False)
+    assert len(blur.detect(frame)) == 0
+
+
 def test_blur_dataset_reencodes_only_detected_chunks(tmp_path: Path, fake: None) -> None:
     eps = _episodes()
     src = tmp_path / "src"

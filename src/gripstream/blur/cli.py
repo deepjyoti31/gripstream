@@ -35,6 +35,13 @@ def blur_cmd(
     face_sure: float = typer.Option(
         0.85, help="Faces below this score count only if they sit on a detected person."
     ),
+    heads: bool = typer.Option(
+        True,
+        "--heads/--no-heads",
+        help="Also blur the top of each person box with no face found (profile and "
+        "downward faces; about 1.3x slower).",
+    ),
+    head_score: float = typer.Option(0.6, help="Person threshold for --heads."),
     face_model: Path | None = typer.Option(None, help="Local YuNet ONNX file (no download)."),
     person_model: Path | None = typer.Option(None, help="Local YOLOX-S ONNX file (no download)."),
     name: str | None = typer.Option(None, help="Dataset name (default: the folder name)."),
@@ -53,6 +60,8 @@ def blur_cmd(
             people=people,
             face_score=face_score,
             face_sure=face_sure,
+            heads=heads,
+            head_score=head_score,
             person_score=person_score,
             margin=margin,
             hold_s=hold,
