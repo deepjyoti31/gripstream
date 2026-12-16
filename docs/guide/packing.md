@@ -25,3 +25,46 @@ Depth images pack losslessly as 16-bit FFV1 (`--depth-codec`, `--depth-unit`,
 
 `--rendition 224x224` also stores every camera and depth stream at the training size; see
 [Training-resolution renditions](renditions.md).
+
+## Distributed packing
+
+`--distributed local|slurm|ray` packs a source on many worker processes that share the
+output folder, for Open X-Embodiment-sized sources:
+
+```bash
+# this machine, 8 worker processes, reading straight from the public bucket
+gripstream pack gs://gresearch/robotics/bridge/0.1.0 -o data/bridge --distributed local --procs 8
+# a Slurm cluster: an sbatch array job of 64 workers plus a merge job that runs after it
+gripstream pack /lustre/raw/aloha -o /lustre/gsx/aloha --distributed slurm --procs 64 \
+    --slurm-arg=--partition=cpu --slurm-arg=--cpus-per-task=8 --slurm-arg=--mem=32G
+gripstream distributed status /lustre/gsx/aloha
+# a Ray cluster (workers run as Ray tasks, retried if their process dies)
+gripstream pack s3://lab/rlds/so101/1.0.0 -o /shared/so101 --distributed ray --procs 32 \
+    --ray-address auto
+```
+
+The coordinator cuts the episodes into work units (`--unit-episodes`, default about four per
+worker, ending at TFRecord file boundaries where it can) and writes a plan into
+`<out>/.gripstream-pack/`. Each worker claims a unit, packs it into its own attempt folder
+and commits it with an atomic rename; `merge` then moves the unit shards into `shards/`,
+writes one manifest with the episodes in source order and recomputes the norm stats.
+
+- **Same result as one process.** Settings that the first episode decides (stream table,
+  depth units and steps) are fixed in the plan, so every worker stores each episode exactly as
+  a single-process pack would, and the fingerprint is the same whenever the codec is
+  deterministic (FFV1, AV1 and low-dim zstd; x264 is not bit-reproducible from run to run,
+  even on one process). Shards end at unit boundaries, so there may be a few more of them.
+- **Losing a worker loses only its unit.** A claim held by a dead process on the same host
+  is taken over at once (the local backend also restarts the worker); a claim whose heartbeat
+  stopped two minutes ago is taken over from any host. A unit that fails three times is left
+  out and reported by `gripstream distributed status`.
+- **Resumable.** Run the same command with `--resume` to keep committed units and pack the
+  rest; `gripstream distributed merge <out>` finishes a pack whose merge did not run.
+- **Any scheduler.** Workers are `python -m gripstream.format.distributed worker <out>`
+  (or `gripstream distributed worker <out>`) on as many machines as you like, followed by one
+  `... merge <out>`. On a single machine, `local` gives each worker CPUs / procs encoder
+  threads; on Slurm and Ray each worker uses the CPUs it is given.
+
+`benchmarks/oxe_pack.py` packs a list of Open X-Embodiment datasets from the public bucket and
+measures throughput, worker scaling, the fingerprint match and a killed worker; results are
+in `benchmarks/results/oxe_pack.json`.

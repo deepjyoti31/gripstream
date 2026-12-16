@@ -283,6 +283,7 @@ class DatasetWriter:
         self._closed = False
         self.read_ahead: int | None = None  # set by pack_reader, for reporting
         self._depth_steps: dict[str, float] = {}  # float depth: step fixed by the first episode
+        self._preset = False  # stream table given by `preset` rather than the first episode
 
     @classmethod
     def resume(
@@ -382,33 +383,66 @@ class DatasetWriter:
                 f"episode {episode.index} does not match the dataset's streams: {diff}"
             )
 
+    def _init_streams(self, episode: Episode) -> None:
+        spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
+        names = {k: [str(x) for x in v] for k, v in _metadata_map(episode, "names").items()}
+        intrinsics = _metadata_map(episode, "intrinsics")
+        self._streams = {
+            n: {
+                "kind": sp.kind.value,
+                "shape": list(sp.shape),
+                "dtype": sp.dtype,
+                "rate_hz": sp.rate_hz,
+                **({"names": names[n]} if n in names else {}),
+                **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
+            }
+            for n, sp in spec.streams.items()
+        }
+        for sp in self._streams.values():
+            if self.opts.renditions and StreamKind(sp["kind"]) in IMAGE_KINDS:
+                sp["renditions"] = {
+                    key: {
+                        "shape": rendition_shape(sp["shape"], key),
+                        "mode": self.opts.rendition_mode,
+                    }
+                    for key in self.opts.renditions
+                }
+
+    def prepare(self, episode: Episode) -> dict[str, Any]:
+        """Fix the dataset-wide settings that the first episode decides, without encoding it:
+        the stream table (names, intrinsics, renditions) and each depth stream's unit and
+        step. Returns them as `{"streams": ..., "depth_steps": ...}` for `preset`, so that
+        writers packing other parts of the same source (distributed packing) store every
+        episode exactly as one writer packing the whole source would."""
+        import copy
+
+        if self._streams is None:
+            self._init_streams(episode)
+            for name, s in episode.streams.items():
+                if s.kind is StreamKind.DEPTH and s.num_samples:
+                    data = np.asarray(s.data)
+                    if self._plan_depth(episode, name, data, s.rate_hz or 30.0) is None:
+                        self._depth_unit(episode, name, data)
+        return {
+            "streams": copy.deepcopy(self._streams),
+            "depth_steps": dict(self._depth_steps),
+        }
+
+    def preset(self, prepared: dict[str, Any]) -> None:
+        """Use settings from `prepare` (called on another writer) instead of deciding them
+        from this writer's first episode; every episode is then checked against them."""
+        import copy
+
+        self._streams = copy.deepcopy(prepared["streams"])
+        self._depth_steps = {str(k): float(v) for k, v in prepared["depth_steps"].items()}
+        self._preset = True
+
     def add(self, episode: Episode) -> None:
         if self._streams is None:
-            spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
-            names = {k: [str(x) for x in v] for k, v in _metadata_map(episode, "names").items()}
-            intrinsics = _metadata_map(episode, "intrinsics")
-            self._streams = {
-                n: {
-                    "kind": sp.kind.value,
-                    "shape": list(sp.shape),
-                    "dtype": sp.dtype,
-                    "rate_hz": sp.rate_hz,
-                    **({"names": names[n]} if n in names else {}),
-                    **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
-                }
-                for n, sp in spec.streams.items()
-            }
-            for sp in self._streams.values():
-                if self.opts.renditions and StreamKind(sp["kind"]) in IMAGE_KINDS:
-                    sp["renditions"] = {
-                        key: {
-                            "shape": rendition_shape(sp["shape"], key),
-                            "mode": self.opts.rendition_mode,
-                        }
-                        for key in self.opts.renditions
-                    }
-        elif self._episodes or self._shard_eps:
+            self._init_streams(episode)
+        elif self._episodes or self._shard_eps or self._preset:
             self._check_streams(episode)
+        assert self._streams is not None
         if self._op is None:
             self._op = {
                 "op": "append" if self._episodes else "pack",
