@@ -8,6 +8,15 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- On-prem server (M48): `gripstream serve --config FILE` serves the review dashboard, team
+  review, labels, the catalog page and a recording status page behind OpenID Connect single
+  sign-on (authorization code with PKCE; ID tokens checked against the provider's keys with
+  the standard library). Each dataset gives each person a role (viewer, reviewer, editor,
+  admin) from user names or identity provider groups; datasets without a role are hidden
+  and answer 404. Every write, allowed or refused, and every sign-in goes to an append-only
+  `audit.jsonl`, readable by admins on the Status page. `deploy/` has a Docker image, a
+  compose file with a local Keycloak and three demo users, the example config and a systemd
+  unit for installs without Docker.
 - Teleop operator app (M43): `gripstream record --operator` serves a phone-friendly page with
   a task prompt queue (`--prompts`), live camera previews, start, stop, keep and discard,
   live warnings (frozen camera, dropped stream, idle gripper, episode too short or long),

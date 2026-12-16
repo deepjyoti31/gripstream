@@ -35,6 +35,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
@@ -782,6 +783,24 @@ gripstream record [OPTIONS] OUT
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## serve
+
+Run the on-prem server: catalog, team review, labels and recording status with single
+sign-on (OIDC), a role per dataset (viewer, reviewer, editor, admin) and an audit log of
+every write. Accounts live in the identity provider; roles come from the config.
+
+```
+gripstream serve [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--config`, `-c` |  | Server config (TOML or JSON): datasets, OIDC provider, roles, recordings. |
+| `--host` | `0.0.0.0` | Address to bind. |
+| `--port` | `8766` | Port. |
+| `--check` |  | Check the config and reach the identity provider, then exit. |
+| `--verbose`, `-v` |  | Log every request. |
 
 ## play
 

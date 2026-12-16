@@ -996,6 +996,9 @@ function bindTimeline() {
 
 function renderAnnotation() {
   const a = S.ann;
+  const mayReview = canReview();
+  for (const id of ["rate-good", "rate-bad", "rate-clear", "tag-input", "notes", "add-mark"]) $(id).disabled = !mayReview;
+  if (!mayReview) $("save-state").textContent = "View only: rating needs the reviewer role on this dataset.";
   $("rate-good").classList.toggle("on", a.rating === "good");
   $("rate-bad").classList.toggle("on", a.rating === "bad");
   $("rate-good").setAttribute("aria-pressed", String(a.rating === "good"));
@@ -1072,6 +1075,7 @@ function addTag(raw) {
 // Save now (delay 0) or after a pause in typing. Each save sends the whole annotation.
 function save(delay = 0) {
   if (!S.ann) return; // an episode is loading
+  if (!canReview()) return;
   clearTimeout(S.saveTimer);
   const pos = S.pos;
   const body = () => JSON.stringify({ rating: S.ann.rating, tags: S.ann.tags, notes: S.ann.notes, marks: S.ann.marks });
@@ -1152,7 +1156,12 @@ function removedRanges() {
 }
 
 function canEdit() {
-  return !Team.on || Team.admin;
+  return !Team.on || Team.canEdit;
+}
+
+// Viewers (on-prem server) see episodes and the team's ratings but cannot rate.
+function canReview() {
+  return !Team.on || Team.canReview;
 }
 
 function renderEdits() {
@@ -1195,7 +1204,7 @@ function renderEdits() {
   const p = $("edit-pending");
   p.hidden = S.cutFrom == null;
   if (S.cutFrom != null) p.textContent = `Cutting from ${fmtTime(S.cutFrom - S.t0)}: move to the last frame to drop and press x again (Esc cancels).`;
-  if (!ok) $("edit-state").textContent = "Only admins edit episodes in team mode.";
+  if (!ok) $("edit-state").textContent = Team.sso ? "Editing needs the editor or admin role on this dataset." : "Only admins edit episodes in team mode.";
 }
 
 function editsBody() {

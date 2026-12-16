@@ -92,6 +92,7 @@ testpaths = ["tests"]
 "src/gripstream/hub/cli.py" = ["B008"]
 "src/gripstream/record/cli.py" = ["B008"]
 "src/gripstream/catalog/cli.py" = ["B008"]
+"src/gripstream/server/cli.py" = ["B008"]
 "src/gripstream/play/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]

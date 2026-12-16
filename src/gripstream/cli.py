@@ -1610,6 +1610,10 @@ from gripstream.record.cli import record_cmd  # noqa: E402
 
 app.command("record")(record_cmd)
 
+from gripstream.server.cli import serve_cmd  # noqa: E402
+
+app.command("serve")(serve_cmd)
+
 from gripstream.play.cli import play_cmd  # noqa: E402
 
 app.command("play")(play_cmd)

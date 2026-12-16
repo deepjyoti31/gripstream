@@ -433,7 +433,12 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     plus a non-Docker install for machines without it. Done when: the stack starts with one
     command, and a Playwright run signing in through a local Keycloak as three users with
     different roles shows each user only the datasets and actions their role allows, with
-    every write in the audit log.
+    every write in the audit log. (done: `gripstream serve`, `deploy/`;
+    `benchmarks/m48_sso_browser.py` against `docker compose up` from empty volumes: stack
+    ready in about 30 s, alice (admin), bob (reviewer on one dataset) and carol (viewer on one,
+    editor on the other) each see exactly their datasets and controls, 9 allowed writes
+    succeed from the page's buttons, 7 forbidden ones get 403 or 404, 16 of 16 writes and all
+    3 sign-ins are in the audit log; the same run is a CI job)
 
 ## Core speed and compression (M49 to M51)
 
