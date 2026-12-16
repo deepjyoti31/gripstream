@@ -86,6 +86,8 @@
           <option value="score-asc">Learned score, worst first</option>
           <option value="score-uncertain">Most uncertain first (rate these next)</option>
           <option value="score-desc">Learned score, best first</option>
+          <option value="influence-asc">Influence, most harmful first</option>
+          <option value="influence-desc">Influence, most helpful first</option>
         </select>
       </label>
     </div>
@@ -181,6 +183,11 @@
       <dl id="eval-detail" class="kv small"></dl>
       <div class="field-label">Runs in this dataset</div>
       <table id="eval-runs" class="grid small eval-runs"></table>
+    </section>
+    <section class="card" id="influence-card" hidden>
+      <h2>Influence <span id="influence-status" class="status"></span></h2>
+      <dl id="influence-detail" class="kv small"></dl>
+      <p class="small muted">How a training step on this episode changes the policy's loss on held-out episodes (gripstream influence). Negative: it hurts. Scores are robust z-scores: below -2 is unusual.</p>
     </section>
     <section class="card" id="score-card">
       <h2>Learned score <span id="score-status" class="status"></span></h2>

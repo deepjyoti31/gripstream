@@ -71,6 +71,7 @@ LABELS_FILE = "labels.json"
 DUPLICATES_FILE = "duplicates.json"
 SCORES_FILE = "scores.json"
 EVALS_FILE = "evals.json"
+INFLUENCE_FILE = "influence.json"
 EMBEDDINGS_FILE = "embeddings.npz"
 STATIC_TYPES = {
     "index.html": "text/html; charset=utf-8",
@@ -220,6 +221,7 @@ class _Dataset:
         self.scores = _Sidecar(root / SCORES_FILE)
         self.edits = _Sidecar(root / EDITS_FILE)
         self.evals = _Sidecar(root / EVALS_FILE)
+        self.influence = _Sidecar(root / INFLUENCE_FILE)
         self.edit_lock = threading.Lock()  # one edits.json or labels.json write at a time
         self.embeddings = _EmbeddingSidecar(root)
         self.features: tuple[tuple[float | None, ...], Any] | None = None  # (mtimes, table)
@@ -261,7 +263,22 @@ class _Dataset:
             "scores_training": self.scores.get().get("training"),
             "edited_episodes": len(self.edits.get().get("episodes") or {}),
             "eval_runs": self.eval_runs(),
+            "has_influence": bool(self.influence.get().get("episodes")),
+            "influence_method": self.influence.get().get("method"),
         }
+
+    def influence_for(self, pos: int, detail: bool = False) -> dict[str, Any] | None:
+        d = self.influence.get()
+        eps = d.get("episodes") or {}
+        val = eps.get(str(pos)) if isinstance(eps, dict) else None
+        if not isinstance(val, dict) or not isinstance(val.get("score"), (int, float)):
+            return None
+        out = {"score": val["score"], "rank": val.get("rank"), "of": len(eps)}
+        if detail:
+            for k in ("heldout_term", "loss_term", "final_loss"):
+                out[k] = val.get(k)
+            out["method"] = d.get("method")
+        return out
 
     def eval_runs(self) -> list[dict[str, Any]]:
         """This dataset's evaluation runs (evals.json), best success rate first."""
@@ -440,6 +457,7 @@ class _Dataset:
                     "score": self.score_for(pos),
                     "edited": self.edits_for(pos) is not None,
                     "eval": self.eval_for(pos),
+                    "influence": self.influence_for(pos),
                     "labels": None
                     if lab is None
                     else {
@@ -513,6 +531,7 @@ class _Dataset:
             "score": self.score_for(pos, detail=True),
             "edits": self.edit_detail(pos),
             "eval": self.eval_for(pos),
+            "influence": self.influence_for(pos, detail=True),
         }
 
     def _audio_summary(self, pos: int, name: str, meta: dict[str, Any]) -> dict[str, Any]:

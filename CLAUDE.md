@@ -42,5 +42,7 @@ the shard format spec is `docs/FORMAT.md`.
   preprocessor -> `evals.json`; `EvalSession`, `run_env_eval`, `tag_episodes`)
 - `spaces/`: shared action/state layouts across robots (`Layout`, `SpaceMapping`,
   `SharedSpaceDataset`), rotation formats, URDF/MJCF forward kinematics (`robots.json`)
+- `influence/`: `gripstream influence` (TracIn gradient similarity minus episode loss over
+  probe checkpoints, cross-fitted folds, leave-group-out check -> `influence.json`)
 - `labels/`: `gripstream label` (VLM captions, steps, success guess -> `labels.json`)
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

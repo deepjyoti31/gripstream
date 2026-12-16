@@ -75,6 +75,15 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   links it to its catalogued training dataset; the review dashboard shows a rollout card,
   success badges and a run filter. `subset`, `split` and `merge` carry `evals.json` and the
   links. `examples/eval_pusht.py --record DIR` and `make_policy` plug the PushT policies in.
+- Episode influence (M40): `gripstream influence` scores how much each episode helps or hurts
+  a held-out loss. A small probe policy trains on two cross-fitted folds; the score combines
+  TracIn gradient similarity with the held-out set (summed over checkpoints) with the
+  episode's own loss in and out of fold, as robust z-scores. `--confirm N` retrains without
+  the lowest-scored and random groups; `--policy FILE.py:FACTORY --checkpoint ...` scores
+  with your own policy. Scores go to `influence.json`; the dashboard shows an influence card,
+  a badge on harmful episodes and influence sorting; `subset`/`split --min-influence` drop
+  low scorers. On PushT with 19 planted bad episodes (shifted, offset or noisy actions), 16
+  and 17 of 19 land in the lowest-scored 10% for two corruption seeds.
 - `examples/train_diffusion.py --resume-every N` writes a resume file next to `--save` and a
   restarted run continues from it.
 

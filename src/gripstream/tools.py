@@ -3,8 +3,9 @@
 Every tool copies the compressed segments of the chosen episodes byte for byte into new
 shards and rewrites only the offsets in the footers, so camera streams are never decoded or
 re-encoded and samples read back bit-identical to the source. Norm stats are recomputed from
-the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json`, `edits.json` and
-`evals.json` are carried over and re-keyed to the new episode positions.
+the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json`, `edits.json`,
+`evals.json` and (for copies of one dataset) `influence.json` are carried over and re-keyed
+to the new episode positions.
 
 `apply_edits` is the one tool that changes episodes: it writes the edited view of a dataset
 (`gripstream.edits`). Chunks that lie wholly inside a kept range are still copied byte for
@@ -28,6 +29,7 @@ from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.evals.sidecar import remap_evals
 from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
+from gripstream.influence.sidecar import remap_influence
 from gripstream.schema import StreamKind
 from gripstream.stats import StatsAccumulator
 from gripstream.versioning import (
@@ -103,6 +105,7 @@ def select_episodes(
     max_length: int | None = None,
     drop_duplicates: bool = False,
     min_score: float | None = None,
+    min_influence: float | None = None,
 ) -> list[int]:
     """Episode positions of a packed dataset that pass every given filter, sorted.
 
@@ -113,6 +116,9 @@ def select_episodes(
                  keeps clean and warned ones (drops failures)
     drop_duplicates: drop every member of a `duplicates.json` group except its first
     min_score:   keep episodes whose learned P(good) in `scores.json` is at least this
+    min_influence: keep episodes whose standardised influence in `influence.json` is at
+                 least this (negative scores hurt the held-out loss; -2 drops the clear
+                 outliers)
     """
     root = Path(root)
     manifest = json.loads((root / "manifest.json").read_text())
@@ -165,6 +171,15 @@ def select_episodes(
             )
         sc = load_scores(root)["episodes"]
         keep = [p for p in keep if float(sc.get(str(p), {}).get("p_good", 0.0)) >= min_score]
+    if min_influence is not None:
+        from gripstream.influence.sidecar import INFLUENCE_FILE, influence_scores
+
+        if not (root / INFLUENCE_FILE).exists():
+            raise FileNotFoundError(
+                f"{root / INFLUENCE_FILE} not found: run `gripstream influence {root}` first"
+            )
+        inf = influence_scores(root)
+        keep = [p for p in keep if p in inf and inf[p] >= min_influence]
     return keep
 
 
@@ -469,6 +484,15 @@ def write_episodes(
     if not any(c is not None and c.ranges is not None for c in cuts):
         _carry_quality(sources, refs, episodes, out, manifest["name"])  # flags would be stale
     _carry_embeddings(sources, refs, manifest, out, cuts)
+    if len(sources) == 1 and not any(c is not None and c.ranges is not None for c in cuts):
+        remap_influence(
+            (
+                (sources[0].dataset.root, pos, int(e["index"]))
+                for (_, pos), e in zip(refs, episodes, strict=True)
+            ),
+            out,
+            manifest["name"],
+        )
     remap_evals(
         (
             (sources[si].dataset.root, pos, int(e["index"]))

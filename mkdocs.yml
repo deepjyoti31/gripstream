@@ -70,6 +70,7 @@ nav:
       - Evaluating policies: guide/evals.md
       - Shared action spaces: guide/action-spaces.md
       - VLA training inputs: guide/vla.md
+      - Which episodes help or hurt: guide/influence.md
   - Reference:
       - CLI: reference/cli.md
       - Python API:
@@ -100,6 +101,7 @@ nav:
           - Policy evaluation: reference/api/evals.md
           - Action spaces: reference/api/spaces.md
           - VLA training inputs: reference/api/vla.md
+          - Influence: reference/api/influence.md
           - Export and testing: reference/api/export.md
       - Shard format: FORMAT.md
   - Benchmarks: benchmarks.md
