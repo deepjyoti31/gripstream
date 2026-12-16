@@ -34,6 +34,7 @@ PACKAGES = [
     "gripstream.normalize",
     "gripstream.blur",
     "gripstream.server",
+    "gripstream.spaces",
     "gripstream.play",
 ]
 

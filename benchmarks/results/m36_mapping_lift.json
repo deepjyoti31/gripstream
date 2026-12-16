@@ -1,0 +1,145 @@
+{
+ "name": "robomimic_lift",
+ "layout": {
+  "name": "ee2_rot6d",
+  "components": [
+   {
+    "name": "arm0.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm0.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm0.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm0.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   },
+   {
+    "name": "arm1.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm1.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm1.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm1.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   }
+  ]
+ },
+ "state": {
+  "arm0.pos": {
+   "type": "copy",
+   "stream": "observation.robot0_eef_pos",
+   "columns": [
+    0,
+    1,
+    2
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm0.rot": {
+   "type": "rotation",
+   "stream": "observation.robot0_eef_quat",
+   "columns": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "format": "quat_xyzw"
+  },
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "observation.robot0_gripper_qpos",
+   "columns": [
+    0
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm0.joints": {
+   "type": "copy",
+   "stream": "observation.robot0_joint_pos",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action": {
+  "arm0.pos": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    0,
+    1,
+    2
+   ],
+   "scale": 0.05,
+   "offset": 0.0
+  },
+  "arm0.rot": {
+   "type": "rotation",
+   "stream": "action",
+   "columns": [
+    3,
+    4,
+    5
+   ],
+   "scale": 0.5,
+   "offset": 0.0,
+   "format": "axis_angle"
+  },
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action_kind": {
+  "arm0.pos": "delta",
+  "arm0.rot": "delta",
+  "arm0.gripper": "absolute"
+ }
+}

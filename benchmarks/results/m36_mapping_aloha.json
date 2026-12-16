@@ -1,0 +1,290 @@
+{
+ "name": "aloha",
+ "layout": {
+  "name": "ee2_rot6d",
+  "components": [
+   {
+    "name": "arm0.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm0.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm0.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm0.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   },
+   {
+    "name": "arm1.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm1.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm1.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm1.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   }
+  ]
+ },
+ "state": {
+  "arm0.pos": {
+   "type": "fk",
+   "stream": "observation.state",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_left",
+   "part": "pos"
+  },
+  "arm0.rot": {
+   "type": "fk",
+   "stream": "observation.state",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_left",
+   "part": "rot"
+  },
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm0.joints": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm1.pos": {
+   "type": "fk",
+   "stream": "observation.state",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_right",
+   "part": "pos"
+  },
+  "arm1.rot": {
+   "type": "fk",
+   "stream": "observation.state",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_right",
+   "part": "rot"
+  },
+  "arm1.gripper": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    13
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm1.joints": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action": {
+  "arm0.pos": {
+   "type": "fk",
+   "stream": "action",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_left",
+   "part": "pos"
+  },
+  "arm0.rot": {
+   "type": "fk",
+   "stream": "action",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_left",
+   "part": "rot"
+  },
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm0.joints": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm1.pos": {
+   "type": "fk",
+   "stream": "action",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_right",
+   "part": "pos"
+  },
+  "arm1.rot": {
+   "type": "fk",
+   "stream": "action",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0,
+   "chain": "aloha_right",
+   "part": "rot"
+  },
+  "arm1.gripper": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    13
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm1.joints": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action_kind": {
+  "arm0.pos": "absolute",
+  "arm0.rot": "absolute",
+  "arm0.gripper": "absolute",
+  "arm0.joints": "absolute",
+  "arm1.pos": "absolute",
+  "arm1.rot": "absolute",
+  "arm1.gripper": "absolute",
+  "arm1.joints": "absolute"
+ }
+}

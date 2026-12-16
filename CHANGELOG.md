@@ -145,6 +145,12 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
   stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
   "numpy"); without PyAV it falls back to a NumPy area filter.
+- Common action spaces across robots (M36): `gripstream.spaces` with shared layouts
+  (`Layout.ee()`: end-effector position, rotation in a chosen format, gripper, joints, base
+  velocity; `Layout.joints()`), per-dataset `SpaceMapping`s (copies, rotation conversions,
+  forward kinematics from URDF or MJCF with built-in SO-101 and ALOHA arms, homogeneous
+  matrices; absolute or delta actions) and `SharedSpaceDataset` (masks, absolute, relative
+  or delta actions, per-robot normalisation) for `MixtureDataset`.
 
 ### Changed
 - `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of

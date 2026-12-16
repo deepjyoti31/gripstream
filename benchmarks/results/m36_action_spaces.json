@@ -1,0 +1,203 @@
+{
+ "layout": {
+  "name": "ee2_rot6d",
+  "components": [
+   {
+    "name": "arm0.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm0.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm0.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm0.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   },
+   {
+    "name": "arm1.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm1.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm1.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm1.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   }
+  ]
+ },
+ "datasets": {
+  "aloha": {
+   "episodes": 6,
+   "rows": 2400,
+   "ee_position_max_abs_diff_m": 2.9797790013219583e-08,
+   "ee_rotation_matrix_max_abs_diff": 3.2836988794748834e-08,
+   "round_trip_float64": {
+    "values": 33600,
+    "exact": 33600,
+    "sign_flipped_quaternions": 0
+   },
+   "round_trip_from_float32_samples": {
+    "values": 33600,
+    "exact": 33600,
+    "sign_flipped_quaternions": 0
+   }
+  },
+  "so101": {
+   "episodes": 20,
+   "rows": 4460,
+   "ee_position_max_abs_diff_m": 7.449570016415663e-09,
+   "ee_rotation_matrix_max_abs_diff": 3.2764825963482735e-08,
+   "round_trip_float64": {
+    "values": 26760,
+    "exact": 26760,
+    "sign_flipped_quaternions": 0
+   },
+   "round_trip_from_float32_samples": {
+    "values": 26760,
+    "exact": 25149,
+    "sign_flipped_quaternions": 0
+   }
+  },
+  "lift": {
+   "episodes": 20,
+   "rows": 1042,
+   "ee_position_max_abs_diff_m": 0.0,
+   "ee_rotation_matrix_max_abs_diff": 3.219479516314294e-08,
+   "round_trip_float64": {
+    "values": 15630,
+    "exact": 15630,
+    "sign_flipped_quaternions": 401
+   },
+   "round_trip_from_float32_samples": {
+    "values": 15630,
+    "exact": 14064,
+    "sign_flipped_quaternions": 151
+   }
+  },
+  "buds": {
+   "episodes": 1,
+   "rows": 640,
+   "ee_position_max_abs_diff_m": 0.0,
+   "ee_rotation_matrix_max_abs_diff": 0.0,
+   "round_trip_float64": {
+    "values": 5120,
+    "exact": 5120,
+    "sign_flipped_quaternions": 0
+   },
+   "round_trip_from_float32_samples": {
+    "values": 5120,
+    "exact": 5120,
+    "sign_flipped_quaternions": 0
+   }
+  }
+ },
+ "batch_shapes": {
+  "dataset_index": [
+   32
+  ],
+  "episode_index": [
+   32
+  ],
+  "frame_index": [
+   32
+  ],
+  "timestamp": [
+   32
+  ],
+  "observation.state": [
+   32,
+   2,
+   34
+  ],
+  "observation.state_mask": [
+   32,
+   34
+  ],
+  "action": [
+   32,
+   8,
+   34
+  ],
+  "action_mask": [
+   32,
+   34
+  ],
+  "action_is_pad": [
+   32,
+   8
+  ],
+  "observation.state_is_pad": [
+   32,
+   2
+  ],
+  "observation.state_is_pad_present": [
+   32
+  ],
+  "observation.image": [
+   32,
+   3,
+   96,
+   96
+  ],
+  "observation.image_present": [
+   32
+  ]
+ },
+ "mixture": {
+  "aloha": {
+   "samples": 320,
+   "action_dims": 32,
+   "masked_dims_all_zero": true,
+   "mean_abs_mean": 0.037,
+   "mean_std": 1.006
+  },
+  "so101": {
+   "samples": 320,
+   "action_dims": 15,
+   "masked_dims_all_zero": true,
+   "mean_abs_mean": 0.038,
+   "mean_std": 1.024
+  },
+  "robomimic_lift": {
+   "samples": 320,
+   "action_dims": 10,
+   "masked_dims_all_zero": true,
+   "mean_abs_mean": 0.027,
+   "mean_std": 1.006
+  },
+  "austin_buds": {
+   "samples": 320,
+   "action_dims": 1,
+   "masked_dims_all_zero": true,
+   "mean_abs_mean": 0.031,
+   "mean_std": 1.007
+  }
+ }
+}

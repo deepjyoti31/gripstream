@@ -1,0 +1,144 @@
+{
+ "name": "austin_buds",
+ "layout": {
+  "name": "ee2_rot6d",
+  "components": [
+   {
+    "name": "arm0.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm0.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm0.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm0.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   },
+   {
+    "name": "arm1.pos",
+    "kind": "position",
+    "size": 3,
+    "rotation": null
+   },
+   {
+    "name": "arm1.rot",
+    "kind": "rotation",
+    "size": 6,
+    "rotation": "rot6d"
+   },
+   {
+    "name": "arm1.gripper",
+    "kind": "gripper",
+    "size": 1,
+    "rotation": null
+   },
+   {
+    "name": "arm1.joints",
+    "kind": "joints",
+    "size": 7,
+    "rotation": null
+   }
+  ]
+ },
+ "state": {
+  "arm0.pos": {
+   "type": "pose_matrix",
+   "stream": "observation.state",
+   "columns": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "part": "pos",
+   "order": "col"
+  },
+  "arm0.rot": {
+   "type": "pose_matrix",
+   "stream": "observation.state",
+   "columns": [
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23
+   ],
+   "part": "rot",
+   "order": "col"
+  },
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    7
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  },
+  "arm0.joints": {
+   "type": "copy",
+   "stream": "observation.state",
+   "columns": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action": {
+  "arm0.gripper": {
+   "type": "copy",
+   "stream": "action",
+   "columns": [
+    6
+   ],
+   "scale": 1.0,
+   "offset": 0.0
+  }
+ },
+ "action_kind": {
+  "arm0.gripper": "absolute"
+ }
+}
