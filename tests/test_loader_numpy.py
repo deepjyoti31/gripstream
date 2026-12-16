@@ -28,7 +28,7 @@ def _keys(batch: dict[str, Any]) -> list[tuple[int, int]]:
 
 
 def test_item_layout_and_types(packed: Path) -> None:
-    chw = GsxFrameDataset(packed, chunk_len=4)
+    chw = GsxFrameDataset(packed, chunk_len=4, image_dtype="float")
     hwc = GsxFrameDataset(packed, chunk_len=4, image_layout="hwc", image_dtype="uint8")
     a, b = chw[5], hwc[5]
     assert a["observation.images.cam0"].shape == (3, 32, 32)
@@ -44,7 +44,7 @@ def test_item_layout_and_types(packed: Path) -> None:
         GsxFrameDataset(packed, image_layout="nhwc")
 
 
-@pytest.mark.parametrize("shuffle", ["block", "chunk", "global", None])
+@pytest.mark.parametrize("shuffle", ["interleave", "block", "chunk", "global", None])
 def test_numpy_loader_covers_epoch(packed: Path, shuffle: str | None) -> None:
     ds = GsxFrameDataset(packed, chunk_len=4)
     with NumpyLoader(ds, batch_size=8, num_workers=2, shuffle=shuffle, drop_last=False) as dl:
@@ -169,3 +169,41 @@ def test_jax_training_step_on_cpu(packed: Path) -> None:
     assert len(losses) == 3 * (len(ds) // 8)
     assert np.isfinite(losses).all()
     assert np.mean(losses[-3:]) < np.mean(losses[:3])
+
+
+def test_uint8_workers_float_batches(packed: Path) -> None:
+    """M49: workers send uint8 frames and loaders scale whole batches to the same floats the
+    dataset gives with image_dtype="float"; image_dtype="uint8" keeps uint8 end to end."""
+    cam = "observation.images.cam0"
+    default = GsxFrameDataset(packed, chunk_len=4)
+    assert default.image_keys == (cam,)
+    assert default[3][cam].dtype == np.uint8
+    as_float = GsxFrameDataset(packed, chunk_len=4, image_dtype="float")
+    kw: dict[str, Any] = {"batch_size": 4, "shuffle": None, "num_workers": 0}
+    a = next(iter(NumpyLoader(default, **kw)))
+    b = next(iter(NumpyLoader(as_float, **kw)))
+    assert a[cam].dtype == np.float32
+    np.testing.assert_array_equal(a[cam], b[cam])
+    raw = next(iter(NumpyLoader(default, image_dtype="uint8", **kw)))
+    assert raw[cam].dtype == np.uint8
+    kept = next(iter(NumpyLoader(GsxFrameDataset(packed, image_dtype="uint8"), **kw)))
+    assert kept[cam].dtype == np.uint8
+    with pytest.raises(ValueError):
+        NumpyLoader(default, image_dtype="half", **kw)
+
+
+def test_torch_loader_scales_after_workers(packed: Path) -> None:
+    torch = pytest.importorskip("torch")
+    from gripstream.loader import GsxTorchDataset, make_dataloader
+
+    cam = "observation.images.cam0"
+    kw: dict[str, Any] = {"batch_size": 4, "shuffle": None, "num_workers": 1, "pin_memory": False}
+    a = next(iter(make_dataloader(GsxTorchDataset(packed, chunk_len=4), **kw)))
+    b = next(iter(make_dataloader(GsxTorchDataset(packed, chunk_len=4, image_dtype="float"), **kw)))
+    assert a[cam].dtype == torch.float32
+    torch.testing.assert_close(a[cam], b[cam], rtol=0, atol=0)
+    on_cpu = make_dataloader(GsxTorchDataset(packed, chunk_len=4), device="cpu", **kw)
+    c = next(iter(on_cpu))
+    torch.testing.assert_close(c[cam], b[cam], rtol=0, atol=0)
+    raw = make_dataloader(GsxTorchDataset(packed, chunk_len=4), image_dtype="uint8", **kw)
+    assert next(iter(raw))[cam].dtype == torch.uint8

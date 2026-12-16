@@ -49,10 +49,10 @@ def record_cmd(
     ),
     discover: float = typer.Option(2.0, help="Seconds to wait for publishers before subscribing."),
     profile: str | None = typer.Option(
-        None, help="compact (default, smallest) or random_access (faster seeks)."
+        None, help="compact (default for h264, smallest) or random_access (faster seeks)."
     ),
     codec: str | None = typer.Option(
-        None, help="Camera codec: h264 (default), h265, av1 or ffv1 (lossless)."
+        None, help="Camera codec: h264 (default when recording), h265, av1 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(None, help="Video quality, lower is better (default 23)."),
     encoder: str = typer.Option(
@@ -206,8 +206,8 @@ def record_cmd(
     _check_encoder(encoder, codec)
     given = profile is not None or codec is not None or crf is not None
     opts = (
-        PackOptions(
-            profile=profile or "compact", codec=codec or "h264", crf=23 if crf is None else crf
+        PackOptions(  # live recording stays on H.264: fast enough to keep up, and Jetson NVENC
+            profile=profile or "", codec=codec or "h264", crf=-1 if crf is None else crf
         )
         if given or not (out / "manifest.json").exists()
         else None

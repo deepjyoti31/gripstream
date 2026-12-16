@@ -28,9 +28,11 @@ from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
     FrameIndex,
+    InterleaveBatchSampler,
     RandomSampler,
     SequentialSampler,
     block_shuffle,
+    interleave_batches,
     nearest_indices,
 )
 
@@ -45,6 +47,8 @@ __all__ = [
     "DistributedRandomSampler",
     "DistributedSequentialSampler",
     "FrameIndex",
+    "InterleaveBatchSampler",
+    "InterleaveShuffleBatchSampler",
     "GsxFrameDataset",
     "GsxTorchDataset",
     "LanguageConfig",
@@ -56,6 +60,7 @@ __all__ = [
     "SequentialSampler",
     "TorchMixtureDataset",
     "block_shuffle",
+    "interleave_batches",
     "collate",
     "destroy_distributed",
     "dist_info",
@@ -63,6 +68,7 @@ __all__ = [
     "make_dataloader",
     "nearest_indices",
     "resolve_replicas",
+    "scale_images",
     "set_epoch",
     "yuv420_to_rgb",
 ]
@@ -70,6 +76,7 @@ __all__ = [
 _LAZY = {
     "GsxFrameDataset": "frames",
     "collate": "frames",
+    "scale_images": "frames",
     "NumpyLoader": "numpy",
     "LanguageConfig": "language",
     "LanguageTable": "language",
@@ -79,6 +86,7 @@ _LAZY = {
     "GsxTorchDataset": "torch",
     "BlockShuffleSampler": "torch",
     "ChunkShuffleBatchSampler": "torch",
+    "InterleaveShuffleBatchSampler": "torch",
     "DistributedRandomSampler": "torch",
     "DistributedSequentialSampler": "torch",
     "make_dataloader": "torch",

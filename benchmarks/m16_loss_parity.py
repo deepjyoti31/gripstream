@@ -8,6 +8,10 @@ with half the CPU threads each, then compares the smoothed loss curves.
     uv run python benchmarks/m16_loss_parity.py --gsx data/pusht_gsx \\
         --lerobot data/lerobot_pusht --lerobot-python /path/to/lerobot-venv/bin/python
 
+M50 reruns only the gripstream side with the interleaved shuffle against the stored LeRobot
+log: `--gsx-shuffle interleave --gsx-only --lerobot-log
+benchmarks/results/m16_loss_parity.lerobot.jsonl --out benchmarks/results/m50_loss_parity.json`.
+
 The LeRobot run needs a Python with lerobot installed (it pins its own PyAV, so it usually
 lives in another venv). Writes benchmarks/results/m16_loss_parity.json and a .svg chart.
 """
@@ -114,11 +118,22 @@ def main() -> None:
     ap.add_argument("--window", type=int, default=100, help="smoothing window in steps")
     ap.add_argument("--out", type=Path, default=HERE / "results" / "m16_loss_parity.json")
     ap.add_argument("--reuse", action="store_true", help="only compare existing logs")
+    ap.add_argument(
+        "--gsx-shuffle",
+        default="global",
+        help="sample order of the gripstream run (M50: interleave)",
+    )
+    ap.add_argument(
+        "--gsx-only",
+        action="store_true",
+        help="run only the gripstream side and compare with the LeRobot log already there",
+    )
+    ap.add_argument("--lerobot-log", type=Path, help="LeRobot run log (default: next to --out)")
     args = ap.parse_args()
 
     logs = {
         "gripstream": args.out.with_suffix(".gsx.jsonl"),
-        "LeRobot": args.out.with_suffix(".lerobot.jsonl"),
+        "LeRobot": args.lerobot_log or args.out.with_suffix(".lerobot.jsonl"),
     }
     threads = max(1, (os.cpu_count() or 2) // 2)
     common = [
@@ -145,23 +160,28 @@ def main() -> None:
                     script,
                     "--data",
                     f"gsx:{args.gsx}",
+                    "--shuffle",
+                    args.gsx_shuffle,
                     "--log",
                     str(logs["gripstream"]),
                     *common,
                 ]
             ),
-            subprocess.Popen(
-                [
-                    args.lerobot_python,
-                    script,
-                    "--data",
-                    f"lerobot:{args.lerobot}",
-                    "--log",
-                    str(logs["LeRobot"]),
-                    *common,
-                ]
-            ),
         ]
+        if not args.gsx_only:
+            procs.append(
+                subprocess.Popen(
+                    [
+                        args.lerobot_python,
+                        script,
+                        "--data",
+                        f"lerobot:{args.lerobot}",
+                        "--log",
+                        str(logs["LeRobot"]),
+                        *common,
+                    ]
+                )
+            )
         codes = [p.wait() for p in procs]
         if any(codes):
             raise SystemExit(f"training runs failed: {codes}")

@@ -1,0 +1,17 @@
+# systemd unit for a non-Docker install (see docs/guide/server.md):
+#   pip install "gripstream[video,compress]"   (in /opt/gripstream/venv)
+#   sudo cp deploy/gripstream.service /etc/systemd/system/ && sudo systemctl enable --now gripstream
+[Unit]
+Description=gripstream on-prem server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gripstream
+# The client secret, readable only by root: GRIPSTREAM_OIDC_SECRET=...
+EnvironmentFile=/etc/gripstream/secret.env
+ExecStart=/opt/gripstream/venv/bin/gripstream serve --config /etc/gripstream/server.toml --host 127.0.0.1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

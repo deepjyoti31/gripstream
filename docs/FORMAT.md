@@ -179,7 +179,7 @@ Camera and depth streams (v3) may add renditions, each with its own chunks in th
 
 | Stream kind | Codec | Notes |
 | --- | --- | --- |
-| camera | H.264 (default), H.265, AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
+| camera | AV1 (default for new packs since M51; SVT-AV1 encode, dav1d decode), H.264, H.265, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
 | points | byte-shuffle + zstd | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
 | state, action, other, wrench | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |

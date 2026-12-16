@@ -285,3 +285,4 @@ a.button-link:hover { border-color: var(--accent); }
 .lineage .node text { fill: var(--text-primary); font-size: 12px; }
 .lineage .node .sub { fill: var(--text-secondary); font-size: 10px; }
 @media (max-width: 900px) { .cat-layout { grid-template-columns: 1fr; height: auto; } }
+.status-page { padding: 16px; display: grid; gap: 16px; max-width: 1200px; }

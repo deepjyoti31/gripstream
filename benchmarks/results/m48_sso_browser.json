@@ -1,0 +1,211 @@
+{
+  "base": "http://localhost:8766",
+  "stack_ready_s": 42.1,
+  "users": {
+    "alice": {
+      "signed_in_via_keycloak_page": true,
+      "datasets": {
+        "pick_place": {
+          "role": "admin",
+          "ui": {
+            "me": "Alice Demo (admin)",
+            "rate_enabled": true,
+            "edit_enabled": true,
+            "final_shown": true,
+            "team_button_shown": true
+          },
+          "done": [
+            [
+              "annotation",
+              200
+            ],
+            [
+              "edits",
+              200
+            ],
+            [
+              "final",
+              200
+            ]
+          ],
+          "refused": []
+        },
+        "pusht": {
+          "role": "admin",
+          "ui": {
+            "me": "Alice Demo (admin)",
+            "rate_enabled": true,
+            "edit_enabled": true,
+            "final_shown": true,
+            "team_button_shown": true
+          },
+          "done": [
+            [
+              "annotation",
+              200
+            ],
+            [
+              "edits",
+              200
+            ],
+            [
+              "final",
+              200
+            ]
+          ],
+          "refused": []
+        }
+      },
+      "picker": [
+        "pick_place",
+        "pusht"
+      ],
+      "api_datasets": [
+        "pick_place",
+        "pusht"
+      ],
+      "status_link_shown": true,
+      "status_page": {
+        "recorders": [
+          "cell-1"
+        ],
+        "audit_shown": true,
+        "audit_api": 200
+      }
+    },
+    "bob": {
+      "signed_in_via_keycloak_page": true,
+      "datasets": {
+        "pick_place": {
+          "role": "reviewer",
+          "ui": {
+            "me": "Bob Demo (reviewer)",
+            "rate_enabled": true,
+            "edit_enabled": false,
+            "final_shown": false,
+            "team_button_shown": false
+          },
+          "done": [
+            [
+              "annotation",
+              200
+            ]
+          ],
+          "refused": [
+            [
+              "edits",
+              403
+            ],
+            [
+              "final",
+              403
+            ]
+          ]
+        }
+      },
+      "picker": [
+        "pick_place"
+      ],
+      "api_datasets": [
+        "pick_place"
+      ],
+      "status_link_shown": true,
+      "hidden": {
+        "pusht": {
+          "get": 404,
+          "put": 404
+        }
+      },
+      "status_page": {
+        "recorders": [
+          "cell-1"
+        ],
+        "audit_shown": false,
+        "audit_api": 403
+      }
+    },
+    "carol": {
+      "signed_in_via_keycloak_page": true,
+      "datasets": {
+        "pick_place": {
+          "role": "viewer",
+          "ui": {
+            "me": "Carol Demo (viewer)",
+            "rate_enabled": false,
+            "edit_enabled": false,
+            "final_shown": false,
+            "team_button_shown": false
+          },
+          "done": [],
+          "refused": [
+            [
+              "annotation",
+              403
+            ],
+            [
+              "edits",
+              403
+            ],
+            [
+              "final",
+              403
+            ]
+          ]
+        },
+        "pusht": {
+          "role": "editor",
+          "ui": {
+            "me": "Carol Demo (editor)",
+            "rate_enabled": true,
+            "edit_enabled": true,
+            "final_shown": false,
+            "team_button_shown": false
+          },
+          "done": [
+            [
+              "annotation",
+              200
+            ],
+            [
+              "edits",
+              200
+            ]
+          ],
+          "refused": [
+            [
+              "final",
+              403
+            ]
+          ]
+        }
+      },
+      "picker": [
+        "pick_place",
+        "pusht"
+      ],
+      "api_datasets": [
+        "pick_place",
+        "pusht"
+      ],
+      "status_link_shown": true,
+      "status_page": {
+        "recorders": [
+          "cell-1"
+        ],
+        "audit_shown": false,
+        "audit_api": 403
+      }
+    }
+  },
+  "failures": [],
+  "writes_sent": 16,
+  "writes_in_audit": 16,
+  "writes_allowed": 9,
+  "writes_refused": 7,
+  "logins_in_audit": [
+    "alice",
+    "bob",
+    "carol"
+  ],
+  "ok": true
+}
