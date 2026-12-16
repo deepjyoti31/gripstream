@@ -60,6 +60,7 @@ def required_role(method: str, parts: list[str]) -> str | None:
 
 class SsoHandler(_Handler):
     _status: int = 0
+    _pending_audit: tuple[str, list[str], str] | None = None
     app: OnPremApp
     oidc: OidcClient
     server_version = f"gripstream-server/{__version__}"
@@ -129,6 +130,8 @@ class SsoHandler(_Handler):
 
     def send_response(self, code: int, message: str | None = None) -> None:
         self._status = int(code)
+        if self._pending_audit is not None:
+            self._flush_audit(int(code))
         super().send_response(code, message)
 
     # -- verbs ------------------------------------------------------------------------------
@@ -139,6 +142,7 @@ class SsoHandler(_Handler):
             self.__dict__.pop(k, None)
         self._status = 0
         self._body_hash = ""
+        self._pending_audit = None
 
     def do_GET(self) -> None:
         self._reset()
@@ -154,19 +158,31 @@ class SsoHandler(_Handler):
         self._write("PUT")
 
     def _write(self, method: str) -> None:
-        """Role check, then the review handler, then one audit entry whatever happened."""
+        """Role check, then the review handler. The audit entry is written as the response
+        status goes out (send_response), so a client that reads the log right after its
+        answer always finds the entry."""
         self._reset()
         parts = self._route()
         is_logout = parts == ["auth", "logout"]
+        if not is_logout:
+            self._pending_audit = (method, parts, "")
         if not self._write_ok():
-            self._audit(method, parts, "denied", "bad request (host, origin or content type)")
             return
         self._set_visible()
         self._guard(lambda: self._read_body(method, parts, is_logout))
-        st = self._status
-        outcome = "ok" if 200 <= st < 400 else ("denied" if st in (401, 403, 404) else "error")
-        if not is_logout:
-            self._audit(method, parts, outcome)
+        if self._pending_audit is not None:  # no response went out (client gone)
+            self._flush_audit(0)
+
+    def _flush_audit(self, status: int) -> None:
+        pending, self._pending_audit = self._pending_audit, None
+        if pending is None:
+            return
+        method, parts, note = pending
+        ok = 200 <= status < 400
+        outcome = "ok" if ok else ("denied" if status in (401, 403, 404, 415) else "error")
+        if status >= 400 and not self._body_hash:
+            note = note or "refused before reading the body (host, origin or content type)"
+        self._audit(method, parts, outcome, note)
 
     def _read_body(self, method: str, parts: list[str], is_logout: bool) -> None:
         """Read the whole body first: it is hashed for the audit log, and a refused request
