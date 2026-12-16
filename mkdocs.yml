@@ -61,6 +61,7 @@ nav:
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
       - Team review: guide/team-review.md
+      - Object masks: guide/masks.md
       - Training examples: guide/training.md
   - Reference:
       - CLI: reference/cli.md
@@ -80,6 +81,7 @@ nav:
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
+          - Object masks: reference/api/masks.md
           - Auto-labelling: reference/api/labels.md
           - Embeddings and duplicates: reference/api/embed.md
           - Learned score: reference/api/scoring.md

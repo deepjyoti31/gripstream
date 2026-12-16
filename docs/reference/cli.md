@@ -37,6 +37,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
+| [`masks`](#masks) | Object boxes and masks per frame (OWLv2 + SAM 2). |
 
 ## version
 
@@ -938,3 +939,53 @@ gripstream catalog lineage [OPTIONS]
 | --- | --- | --- |
 | `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
 | `--dot`, `--no-dot` |  | Print Graphviz DOT instead of a list. |
+
+## masks
+
+Object boxes and masks per frame (OWLv2 + SAM 2).
+
+```
+gripstream masks [OPTIONS] COMMAND [ARGS]...
+```
+
+### masks track
+
+Find objects by text, click or box and track them through each episode with SAM 2;
+masks go to the dataset's masks/ sidecar.
+
+```
+gripstream masks track [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--camera`, `-c` |  | Camera stream to track in. |
+| `--text`, `-t` |  | Text prompt, "label=words to find" or "words" (repeat). |
+| `--click` |  | Click prompt "label@frame:x,y;x,y" (prefix - for a negative point). |
+| `--box` |  | Box prompt "label@frame:x0,y0,x1,y1". |
+| `--episodes` |  | Episode positions, e.g. 0,3,5-9. |
+| `--sam` | `facebook/sam2.1-hiera-tiny` | SAM 2 model (Hugging Face id). |
+| `--detector` | `google/owlv2-base-patch16-ensemble` | Open-vocabulary detector for text prompts. |
+| `--device` | `cpu` | cpu or cuda. |
+| `--window` | `64` | Frames per tracking window (memory bound). |
+| `--threshold` | `0.1` | Detector score needed for a text prompt. |
+
+### masks list
+
+Show which episodes, cameras and objects have masks.
+
+```
+gripstream masks list [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print the index as JSON. |

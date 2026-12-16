@@ -3,6 +3,19 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased (v0.5)
+
+Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
+
+### Added
+- Object masks (M45): `gripstream masks track` finds objects by text (OWLv2), click or box
+  and tracks them through each episode with SAM 2 (`masks` extra), storing COCO RLE masks
+  (byte-identical to `pycocotools`) in a `masks/` sidecar with one file per episode.
+  `gripstream masks list` summarises them. The review dashboard draws masks over the video
+  and edits them with a brush (paint, erase, new objects). `GsxFrameDataset(masks=True)` and
+  `GsxTorchDataset` return a `<camera>_mask` label image per frame (`mask_labels` names the
+  classes), resized with nearest neighbour to `image_size`.
+
 ## Unreleased (v0.4)
 
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.

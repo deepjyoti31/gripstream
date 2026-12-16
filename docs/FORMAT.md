@@ -19,6 +19,7 @@ dataset/
   scores.json        optional: learned quality score per episode (gripstream score)
   reviews.json       optional: every reviewer's own review (gripstream review --team)
   queues.json        optional: review queues (gripstream review --team)
+  masks/             optional: object masks per frame (gripstream masks track); see below
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -240,6 +241,37 @@ dashboard shows the caption, the steps (on the timeline and in a list) and the s
 probabilities (the in-process `transformers` backend does); `success` is `success_p >= 0.5`,
 or parsed from the text answer otherwise. Segment times use the camera's timestamps. The
 version is the file's own and is independent of `FORMAT_VERSION`.
+
+### Object masks
+
+`masks/` is written by `gripstream masks track` and the dashboard's mask editor, and read
+with `gripstream.masks.Masks` and the loaders (`masks=True`). One file per episode keeps an
+edit cheap and lets the loader read only the episodes it samples.
+
+```
+masks/index.json
+{"format": "gsx-masks", "version": 1, "dataset": str, "updated": ISO-8601 UTC,
+ "labels": [str],            class list; label images number pixels by place + 1
+ "model": str | null,        SAM and detector of the last tracking run
+ "episodes": {"<position>": {"index": int, "updated": ISO-8601 UTC,
+   "cameras": {"<camera>": {"objects": {"<id>": label}, "frames": int}}}}}
+
+masks/<position>.json
+{"format": "gsx-masks-episode", "version": 1, "index": int,
+ "cameras": {"<camera>": {"size": [H, W],
+   "objects": {"<id>": {"label": str, "source": "model" | "human" | "model+human",
+     "prompt": {"text": str} | {"points": [[x, y]], "labels": [1 | 0]} | {"box": [x0, y0, x1, y1]}
+               (with "frame": int) | absent,
+     "updated": ISO-8601 UTC, "by": str | absent,
+     "frames": {"<frame>": {"counts": str, "score": float | absent, "edited": true | absent}}}}}}}
+```
+
+Masks are COCO run-length encodings over the stored frame size: column-major (Fortran
+order), alternating runs starting with background, counts written in COCO's compact string
+form (the same as `pycocotools`). A frame with no entry has an empty mask; `<frame>` is the
+stored frame number of the camera stream. Boxes are not stored: `gripstream.masks.rle.bbox`
+gives the box of a mask. Object ids are per camera and per episode; the class is the label.
+The version is the sidecar's own and is independent of `FORMAT_VERSION`.
 
 ### Episode edits
 
