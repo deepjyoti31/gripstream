@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import io
+import os
 import struct
 import threading
 from collections.abc import Sequence
@@ -254,6 +255,11 @@ def write_video_file(
 _U32 = struct.Struct("<I")
 
 
+# SVT-AV1 speed preset: 8 is about 3x slower per core than x264 veryfast and 2x smaller at
+# the same PSNR on ALOHA cameras (lower presets are smaller still but much slower).
+SVT_PRESET = 8
+
+
 def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
     options: dict[str, str] = {"g": str(gop)}
     if threads:
@@ -262,7 +268,10 @@ def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
         options.update({"crf": str(crf), "keyint_min": str(gop), "sc_threshold": "0", "bf": "0"})
         options["preset"] = "veryfast"
     elif encoder == "libsvtav1":
-        options.update({"crf": str(crf), "preset": "10"})
+        os.environ.setdefault("SVT_LOG", "1")  # errors only: no banner per encoded chunk
+        options.update({"crf": str(crf), "preset": str(SVT_PRESET)})
+        if threads:
+            options["svtav1-params"] = f"lp={threads}"
     elif encoder == "libx265":
         options.update({"crf": str(crf), "preset": "veryfast"})
         params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=error"

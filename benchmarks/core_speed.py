@@ -15,6 +15,9 @@ Packs the first `--episodes` episodes (4 cameras, 480x640, 50 Hz) once per pack 
   every shuffle, with the average number of distinct episodes per batch, plus the memory an
   interleaved reader holds (resident memory added by one process reading 32 chunks of each
   camera side by side).
+- `m51`: the M51 default pack (AV1, 0.5 s GOP) against the v0.5 default (H.264, 4 s GOP):
+  bytes, pack time, PSNR against the source frames (60 frames per camera of the first two
+  episodes), and loader throughput under `global` and `interleave` shuffles.
 
 `--source` is a LeRobot dataset folder (v3.0) or Hub repo id. Results go to
 `benchmarks/results/core_speed_<check>.json`.
@@ -37,6 +40,7 @@ from gripstream.loader import GsxFrameDataset, GsxTorchDataset, make_dataloader
 
 HERE = Path(__file__).resolve().parent
 CHUNK = 16
+V05_DEFAULT = PackOptions(codec="h264", profile="compact")  # what v0.5 packed by default
 
 
 def packed(args: argparse.Namespace, label: str, opts: PackOptions) -> tuple[Path, dict[str, Any]]:
@@ -112,7 +116,7 @@ def loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any) 
 
 
 def check_m49(args: argparse.Namespace) -> dict[str, Any]:
-    root, info = packed(args, "h264_compact", PackOptions(profile="compact"))
+    root, info = packed(args, "h264_compact", V05_DEFAULT)
     res: dict[str, Any] = {"pack": info}
     one: dict[str, float] = {}
     for dtype in ("float", None):
@@ -150,7 +154,7 @@ def check_m49(args: argparse.Namespace) -> dict[str, Any]:
 def check_m50(args: argparse.Namespace) -> dict[str, Any]:
     from gripstream.loader import InterleaveBatchSampler, NumpyLoader
 
-    root, info = packed(args, "h264_compact", PackOptions(profile="compact"))
+    root, info = packed(args, "h264_compact", V05_DEFAULT)
     res: dict[str, Any] = {"pack": info}
     rates: dict[str, float] = {}
     mixing: dict[str, float] = {}
@@ -196,6 +200,59 @@ def check_m50(args: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
+def check_m51(args: argparse.Namespace) -> dict[str, Any]:
+    from gripstream.format import GsxDataset
+    from gripstream.video import psnr
+
+    packs = {
+        "h264_compact": V05_DEFAULT,
+        "av1_default": PackOptions(),
+    }
+    res: dict[str, Any] = {"packs": {}}
+    roots: dict[str, Path] = {}
+    for label, opts in packs.items():
+        roots[label], info = packed(args, label, opts)
+        info |= {"codec": opts.codec, "profile": opts.profile, "crf": opts.crf}
+        res["packs"][label] = info
+    a, b = res["packs"]["h264_compact"], res["packs"]["av1_default"]
+    res["bytes_ratio"] = round(a["bytes"] / b["bytes"], 2)
+    res["pack_time_ratio"] = round(b["pack_s"] / a["pack_s"], 2)
+    print(f"bytes {a['bytes']} -> {b['bytes']} ({res['bytes_ratio']}x smaller)", flush=True)
+    print(f"pack {a['pack_s']} s -> {b['pack_s']} s ({res['pack_time_ratio']}x)", flush=True)
+    # quality against the source frames
+    reader = open_dataset(args.source)
+    rng = np.random.default_rng(0)
+    worst: dict[str, float] = {k: float("inf") for k in packs}
+    mean: dict[str, list[float]] = {k: [] for k in packs}
+    readers = {k: GsxDataset(r) for k, r in roots.items()}
+    for ep in range(min(2, args.episodes)):
+        src = reader.read_episode(ep)
+        for name, stream in src.streams.items():
+            if stream.kind.value != "camera":
+                continue
+            idx = np.sort(rng.choice(stream.num_samples, size=60, replace=False))
+            ref = stream.data[idx]
+            for k, ds in readers.items():
+                p = psnr(ds.read_indices(ep, name, idx), ref)
+                worst[k] = min(worst[k], p)
+                mean[k].append(p)
+        del src
+    res["psnr_db_min"] = {k: round(v, 2) for k, v in worst.items()}
+    res["psnr_db_mean"] = {k: round(float(np.mean(v)), 2) for k, v in mean.items()}
+    print(f"PSNR mean {res['psnr_db_mean']} min {res['psnr_db_min']}", flush=True)
+    rates: dict[str, float] = {}
+    for label, root in roots.items():
+        for shuffle in ("global", "interleave"):
+            ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8")
+            n = max(20, args.batches // 3) if shuffle == "global" else args.batches
+            rate, _ = loader_run(ds, shuffle, n)
+            rates[f"{label}/{shuffle}"] = round(rate, 1)
+            print(f"4 workers {label:13s} {shuffle:10s} {rate:7.1f} samples/s", flush=True)
+    res["loader_samples_per_s"] = rates
+    res["global_speedup"] = round(rates["av1_default/global"] / rates["h264_compact/global"], 1)
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="lerobot/aloha_static_coffee")
@@ -203,10 +260,10 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
     ap.add_argument("--batches", type=int, default=60)
-    ap.add_argument("--check", choices=["m49", "m50"], default="m49")
+    ap.add_argument("--check", choices=["m49", "m50", "m51"], default="m49")
     args = ap.parse_args()
     res = {"source": args.source, "episodes": args.episodes, "check": args.check}
-    res |= {"m49": check_m49, "m50": check_m50}[args.check](args)
+    res |= {"m49": check_m49, "m50": check_m50, "m51": check_m51}[args.check](args)
     out = HERE / "results" / f"core_speed_{args.check}.json"
     out.write_text(json.dumps(res, indent=2) + "\n")
     print(f"wrote {out}")

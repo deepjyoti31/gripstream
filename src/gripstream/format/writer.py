@@ -27,13 +27,21 @@ from gripstream.versioning import (
     lineage_entry,
 )
 
+# Default quality per camera codec: about the same PSNR (38 to 40 dB on ALOHA cameras), see
+# benchmarks/core_speed.py --check m51.
+DEFAULT_CRF = {"h264": 23, "h265": 28, "av1": 44, "ffv1": 0}
+
 
 @dataclass
 class PackOptions:
     """Pack settings.
 
-    profile: "compact" (long GOP, smallest files) or "random_access" (short GOP, faster seeks).
-    codec:   "h264" (default), "av1", or "ffv1" (lossless).
+    profile: "random_access" (0.5 s GOP: cheap seeks for any shuffle) or "compact" (4 s GOP,
+             smallest files). Default: "random_access" for AV1, "compact" for other codecs.
+    codec:   "av1" (default: SVT-AV1, about 2x smaller than H.264 at the same quality and as
+             fast to decode), "h264", "h265", or "ffv1" (lossless).
+    crf:     video quality, lower is better. Default per codec (`DEFAULT_CRF`): AV1 44,
+             H.264 23, H.265 28; the scales differ between codecs.
     depth_codec: "ffv1" (default: 16-bit lossless video) or "zstd" (byte-shuffle zstd, keeps
              any dtype bit-exact, larger). Integer depth outside 0..65535 uses FFV1 through
              value tables when it can, else zstd.
@@ -52,9 +60,9 @@ class PackOptions:
              stored with the dataset: it only says which machine part does the work.
     """
 
-    profile: str = "compact"
-    codec: str = "h264"
-    crf: int = 23
+    profile: str = ""  # "" picks the codec's default (see above)
+    codec: str = "av1"
+    crf: int = -1  # -1 picks DEFAULT_CRF for the codec
     gop_seconds: float | None = None  # overrides the profile default
     lowdim_chunk: int = 1024  # samples per low-dim chunk
     shard_bytes: int = 256 * 1024 * 1024
@@ -71,6 +79,10 @@ class PackOptions:
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
 
+        if self.crf is None or self.crf < 0:
+            self.crf = DEFAULT_CRF.get(self.codec, 23)
+        if not self.profile:
+            self.profile = "random_access" if self.codec == "av1" else "compact"
         self.renditions = tuple(dict.fromkeys(size_key(r) for r in self.renditions))
         if self.rendition_mode not in MODES:
             raise ValueError(f"rendition_mode must be one of {MODES}")

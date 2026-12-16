@@ -184,3 +184,27 @@ def test_reads_v0_mp4_chunks(tmp_path: Path) -> None:
     cam = ds.read(0, "observation.images.cam0", 3, 12)
     assert psnr(cam, ep.streams["observation.images.cam0"].data[3:12]) > 28
     np.testing.assert_array_equal(ds.read(0, "action"), ep.streams["action"].data)
+
+
+def test_default_pack_is_av1_short_gop(tmp_path: Path) -> None:
+    """M51: new packs store cameras as AV1 with a 0.5 s GOP; H.264 keeps its old defaults,
+    and appending to an older H.264 dataset keeps H.264."""
+    from gripstream.format.writer import DEFAULT_CRF, options_from_manifest
+
+    opts = PackOptions()
+    assert (opts.codec, opts.profile, opts.crf) == ("av1", "random_access", DEFAULT_CRF["av1"])
+    h264 = PackOptions(codec="h264")
+    assert (h264.profile, h264.crf) == ("compact", 23)
+    assert PackOptions(codec="av1", profile="compact", crf=30).crf == 30
+
+    eps = [make_episode(i, num_frames=30, fps=10.0, image_size=(32, 48)) for i in range(2)]
+    m = pack(eps, tmp_path / "av1")
+    assert m["pack"]["codec"] == "av1" and m["pack"]["gop_seconds"] == 0.5
+    ds = GsxDataset(tmp_path / "av1")
+    cam = "observation.images.cam0"
+    assert psnr(ds.read(1, cam), eps[1].streams[cam].data) > 30
+    old = pack(eps, tmp_path / "h264", PackOptions(codec="h264"))
+    again = options_from_manifest(old)
+    assert (again.codec, again.profile, again.crf) == ("h264", "compact", 23)
+    legacy = options_from_manifest({"pack": {}})  # datasets from before the pack record
+    assert legacy.codec == "h264"
