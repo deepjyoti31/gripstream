@@ -58,8 +58,20 @@ const Team = {
   loginWaiters: [],
   bound: false,
 
+  sso: false, // on-prem server: OIDC sign-in, one role per dataset
+  roles: {}, // dataset id -> role (sso)
+  globalAdmin: false,
+
   get admin() {
     return !!(this.me && this.me.role === "admin");
+  },
+
+  get canEdit() {
+    return !!(this.me && (this.me.role === "admin" || (this.sso && this.me.role === "editor")));
+  },
+
+  get canReview() {
+    return !!(this.me && (!this.sso || this.me.role !== "viewer"));
   },
 
   displayName(name) {
@@ -79,6 +91,19 @@ const Team = {
     }
     if (!me || !me.team) return;
     this.on = true;
+    if (me.sso) {
+      if (!me.user) {
+        location.href = `/auth/login?next=${encodeURIComponent(location.pathname)}`;
+        await new Promise(() => {}); // the page is leaving
+      }
+      this.sso = true;
+      this.roles = me.roles || {};
+      this.globalAdmin = !!me.global_admin;
+      $("status-link").hidden = !(me.recordings || me.global_admin || Object.values(this.roles).includes("admin"));
+      $("password-form").querySelectorAll(".pw").forEach((n) => { n.hidden = true; });
+      for (const b of $("team-dialog").querySelectorAll('.tab[data-tab="users"]')) b.hidden = !this.globalAdmin;
+      $("user-form").hidden = true;
+    }
     this.blind = me.blind;
     this.minVotes = me.min_votes;
     this.bind();
@@ -123,6 +148,10 @@ const Team = {
 
   // An API call answered 401: the session ended (expired, logged out elsewhere, disabled).
   expired() {
+    if (this.sso) {
+      location.href = `/auth/login?next=${encodeURIComponent(location.pathname)}`;
+      return;
+    }
     if (!this.on || !$("login").hidden) return;
     if (this.me) $("login-name").value = this.me.name;
     this.askLogin("Your session ended. Log in again to keep reviewing.");
@@ -132,7 +161,8 @@ const Team = {
     this.me = user;
     this.names[user.name] = user.display;
     $("team-bar").hidden = false;
-    $("me-btn").textContent = `${user.display}${user.role === "admin" ? " (admin)" : ""}`;
+    const shown = this.sso ? (user.role !== "none" ? ` (${user.role})` : "") : (user.role === "admin" ? " (admin)" : "");
+    $("me-btn").textContent = `${user.display}${shown}`;
     $("team-btn").hidden = !this.admin;
     $("f-team").hidden = false;
     $("score-train").hidden = !this.admin; // only admins retrain the shared score
@@ -150,6 +180,11 @@ const Team = {
   },
 
   async logout() {
+    if (this.sso) {
+      const r = await fetch("/auth/logout", { method: "POST", headers: JSON_HEADERS, body: "{}" }).then((x) => x.json()).catch(() => ({}));
+      location.href = r.redirect || "/";
+      return;
+    }
     await fetch("/api/logout", { method: "POST", headers: JSON_HEADERS, body: "{}" }).catch(() => {});
     location.reload();
   },
@@ -180,6 +215,7 @@ const Team = {
 
   async datasetOpened() {
     if (!this.on) return;
+    if (this.sso) this.setMe({ ...this.me, role: this.roles[S.ds.id] || "viewer" });
     const saved = sessionStorage.getItem(`gs-queue:${S.ds.id}`) || this.queue;
     this.queue = saved;
     await this.loadQueues();
@@ -554,6 +590,15 @@ const Team = {
     }
     this.users = users;
     for (const u of users) this.names[u.name] = u.display;
+    if (this.sso) { // accounts and groups live in the identity provider: read only here
+      $("u-msg").textContent = "People who signed in. Roles come from the server config and identity provider groups.";
+      gridTable("user-table", ["User", "Name shown", "Groups", "Roles", "Last sign-in", "Reviews"], users.map((u) => [
+        u.name, u.display, (u.groups || []).join(", "),
+        Object.entries(u.roles || {}).map(([d, r]) => `${d}: ${r}`).join(", ") || "none",
+        u.last_login || "", u.reviews,
+      ]));
+      return;
+    }
     const msg = $("u-msg");
     const put = async (name, body) => {
       msg.className = "small";

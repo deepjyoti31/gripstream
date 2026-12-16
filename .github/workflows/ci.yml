@@ -104,3 +104,28 @@ jobs:
         with:
           name: site
           path: site/
+
+  onprem:
+    # M48: the Docker bundle from empty volumes, then three people sign in through Keycloak
+    # in a real browser and only get their datasets and actions; every write is audited.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Random secrets for the demo stack
+        run: |
+          for v in GS_DEMO_PASSWORD GRIPSTREAM_OIDC_SECRET KC_BOOTSTRAP_ADMIN_PASSWORD; do
+            s=$(openssl rand -hex 16); echo "::add-mask::$s"; echo "$v=$s" >> "$GITHUB_ENV"
+          done
+      - run: docker compose -f deploy/compose.yaml build
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python benchmarks/m48_sso_browser.py --up --out onprem/m48_sso_browser.json
+      - if: failure()
+        run: docker compose -f deploy/compose.yaml logs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: onprem-check
+          path: onprem/

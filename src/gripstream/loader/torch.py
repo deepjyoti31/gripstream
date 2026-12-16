@@ -6,14 +6,15 @@ from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
 import torch
-from torch.utils.data import DataLoader, Dataset, Sampler
+from torch.utils.data import DataLoader, Dataset, Sampler, default_collate
 
 from gripstream.loader.distributed import resolve_replicas
-from gripstream.loader.frames import GsxFrameDataset
+from gripstream.loader.frames import GsxFrameDataset, ScaledCollate
 from gripstream.loader.mixture import MixtureDataset
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
+    InterleaveBatchSampler,
     RandomSampler,
     SequentialSampler,
 )
@@ -54,12 +55,22 @@ class TorchMixtureDataset(MixtureDataset, Dataset[dict[str, Any]]):
         return to_torch(super().__getitem__(i))
 
 
+def image_keys(dataset: Any) -> tuple[str, ...]:
+    """Camera keys of a dataset's samples (empty when it has none or does not say)."""
+    return tuple(getattr(dataset, "image_keys", ()) or ())
+
+
 class BlockShuffleSampler(BlockSampler, Sampler[int]):
     """`BlockSampler` as a torch Sampler: block-shuffled frame indices, split across ranks."""
 
 
 class ChunkShuffleBatchSampler(ChunkBatchSampler, Sampler[list[int]]):
     """`ChunkBatchSampler` as a torch batch Sampler: one GOP pool per DataLoader worker."""
+
+
+class InterleaveShuffleBatchSampler(InterleaveBatchSampler, Sampler[list[int]]):
+    """`InterleaveBatchSampler` as a torch batch Sampler: many chunks read side by side per
+    DataLoader worker."""
 
 
 class DistributedRandomSampler(RandomSampler, Sampler[int]):
@@ -91,6 +102,8 @@ def make_dataloader(
     device: None = ...,
     decode_threads: int = ...,
     device_prefetch: int = ...,
+    image_dtype: str | None = ...,
+    open_segments: int | None = ...,
 ) -> DataLoader[Batch]: ...
 
 
@@ -112,13 +125,15 @@ def make_dataloader(
     device: str | torch.device,
     decode_threads: int = ...,
     device_prefetch: int = ...,
+    image_dtype: str | None = ...,
+    open_segments: int | None = ...,
 ) -> DeviceLoader: ...
 
 
 def make_dataloader(
     dataset: TorchDataset,
     batch_size: int = 64,
-    shuffle: str | None = "block",
+    shuffle: str | None = "interleave",
     num_workers: int = 4,
     prefetch_factor: int = 4,
     pin_memory: bool = True,
@@ -131,12 +146,22 @@ def make_dataloader(
     device: str | torch.device | None = None,
     decode_threads: int = 2,
     device_prefetch: int = 2,
+    image_dtype: str | None = None,
+    open_segments: int | None = None,
 ) -> DataLoader[Batch] | DeviceLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
-    shuffle: "block" (default, cache-friendly), "chunk" (one GOP pool per worker: fastest for
-        large or many cameras, see `ChunkShuffleBatchSampler`), "global" (uniform random), or
-        None (in order; with several ranks each takes a contiguous slice).
+    shuffle: "interleave" (default: every worker reads `open_segments` video chunks side by
+        side and draws each sample from a random one, so a batch spans many episodes while
+        every decoded frame is used; see `InterleaveBatchSampler`), "block" (shuffled blocks
+        of episodes), "chunk" (one GOP pool per worker, see `ChunkShuffleBatchSampler`),
+        "global" (uniform random: every sample pays a seek into its GOP), or None (in order;
+        with several ranks each takes a contiguous slice). Mixtures read "interleave" as
+        "block".
+    open_segments: chunks each worker keeps open under "interleave". None (default) opens as
+        many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
+        small frames get many more than large ones; more open chunks mean batches that
+        repeat fewer chunks from step to step.
     num_replicas, rank: split the samples across processes for distributed training. Left
         unset, they come from `torch.distributed` or torchrun's environment (see
         `gripstream.loader.distributed`), so under `torchrun` each rank gets its own share and
@@ -153,7 +178,19 @@ def make_dataloader(
         `video_decode="device"`, camera frames are decoded there too (NVDEC on NVIDIA GPUs);
         `decode_threads` chunks are decoded at once and `device_prefetch` batches are kept
         ready.
+    image_dtype: "float" hands the model camera frames as float32 in [0, 1]; "uint8" leaves
+        them as uint8. None (default) follows the dataset: "float" unless it was made with
+        `image_dtype="uint8"`. With `device` set, workers send uint8 (a quarter of the bytes,
+        no conversion work in the workers) and whole batches are scaled on the device: the
+        fast path. Without it, batches are scaled in the workers, which costs what scaling
+        every sample did; for speed pass `device`, or take "uint8" and scale in the model.
     """
+    if image_dtype is None:
+        image_dtype = getattr(dataset, "batch_image_dtype", "float")
+    if image_dtype not in ("float", "uint8"):
+        raise ValueError("image_dtype must be None, 'float' or 'uint8'")
+    keys = image_keys(dataset) if image_dtype == "float" else ()
+    collate_fn = ScaledCollate(default_collate, keys) if keys and device is None else None
     num_replicas, rank = resolve_replicas(num_replicas, rank)
     loader = _make_dataloader(
         dataset,
@@ -168,13 +205,20 @@ def make_dataloader(
         num_replicas,
         rank,
         mp_context,
+        collate_fn,
+        open_segments,
     )
     if device is None:
         return loader
     from gripstream.loader.device import DeviceLoader
 
     return DeviceLoader(
-        loader, dataset, device, prefetch=device_prefetch, decode_threads=decode_threads
+        loader,
+        dataset,
+        device,
+        prefetch=device_prefetch,
+        decode_threads=decode_threads,
+        scale_keys=keys,
     )
 
 
@@ -191,6 +235,8 @@ def _make_dataloader(
     num_replicas: int,
     rank: int,
     mp_context: str | None,
+    collate_fn: Any = None,
+    open_segments: int | None = None,
 ) -> DataLoader[Batch]:
     sampler: Any
     if isinstance(dataset, MixtureDataset):
@@ -205,17 +251,34 @@ def _make_dataloader(
             pin_memory=pin_memory and torch.cuda.is_available(),
             drop_last=drop_last,
             multiprocessing_context=mp_context if num_workers > 0 else None,
+            collate_fn=collate_fn,
         )
-    if shuffle == "chunk":
-        batch_sampler = ChunkShuffleBatchSampler(
-            dataset,
-            batch_size,
-            num_workers,
-            seed=seed,
-            drop_last=drop_last,
-            num_replicas=num_replicas,
-            rank=rank,
-        )
+    set_access = getattr(getattr(dataset, "ds", None), "set_video_access", None)
+    if shuffle != "interleave" and set_access is not None:
+        set_access("cache")  # a dataset an earlier interleave loader switched to cursors
+    if shuffle in ("chunk", "interleave"):
+        batch_sampler: ChunkBatchSampler
+        if shuffle == "chunk":
+            batch_sampler = ChunkShuffleBatchSampler(
+                dataset,
+                batch_size,
+                num_workers,
+                seed=seed,
+                drop_last=drop_last,
+                num_replicas=num_replicas,
+                rank=rank,
+            )
+        else:
+            batch_sampler = InterleaveShuffleBatchSampler(
+                dataset,
+                batch_size,
+                num_workers,
+                open_segments=open_segments,
+                seed=seed,
+                drop_last=drop_last,
+                num_replicas=num_replicas,
+                rank=rank,
+            )
         return DataLoader(
             dataset,
             batch_sampler=batch_sampler,
@@ -224,6 +287,7 @@ def _make_dataloader(
             persistent_workers=num_workers > 0,
             pin_memory=pin_memory and torch.cuda.is_available(),
             multiprocessing_context=mp_context if num_workers > 0 else None,
+            collate_fn=collate_fn,
         )
     if shuffle == "block":
         sampler = BlockShuffleSampler(
@@ -244,7 +308,7 @@ def _make_dataloader(
                 dataset, num_replicas, rank, batch_size, drop_last
             )
     else:
-        raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
+        raise ValueError("shuffle must be 'interleave', 'block', 'chunk', 'global' or None")
     return DataLoader(
         dataset,
         batch_size=batch_size,
@@ -255,4 +319,5 @@ def _make_dataloader(
         pin_memory=pin_memory and torch.cuda.is_available(),
         drop_last=drop_last,
         multiprocessing_context=mp_context if num_workers > 0 else None,
+        collate_fn=collate_fn,
     )

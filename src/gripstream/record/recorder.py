@@ -485,7 +485,7 @@ class Recorder:
             )
             self.writer = DatasetWriter.resume(self.out, options, continue_last=unfinished)
         else:
-            opts = options or PackOptions(workers=max(1, (os.cpu_count() or 2) - 1))
+            opts = options or PackOptions(codec="h264", workers=max(1, (os.cpu_count() or 2) - 1))
             self.writer = DatasetWriter(self.out, opts, name or self.out.name)
             self.writer.source_format = "live"
         self.writer.source = source or "live recording"

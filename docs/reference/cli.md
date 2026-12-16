@@ -35,6 +35,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
@@ -102,9 +103,9 @@ gripstream pack [OPTIONS] SOURCE
 | `--layout` | `auto` | HDF5 layout: auto, aloha, robomimic or mapping. |
 | `--mapping` |  | JSON mapping: HDF5 layouts, Zarr streams or ROS topics (see docs/FORMATS.md). |
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
-| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
-| `--crf` |  | Video quality, lower is better (default 23). |
+| `--profile` |  | balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, default for other codecs). |
+| `--codec` |  | Camera codec: av1 (default), h264, h265 or ffv1 (lossless). |
+| `--crf` |  | Video quality, lower is better (default: av1 48, h264 23, h265 28). |
 | `--max-episodes` |  | Only pack the first N episodes. |
 | `--check` |  | Also run quality checks and write quality.json. |
 | `--check-profile` | `standard` | Quality profile used with --check. |
@@ -748,8 +749,8 @@ gripstream record [OPTIONS] OUT
 | `--use-sim-time` |  | Stamp header-less messages with /clock (bag replays). |
 | `--receive-time` |  | Stamp every message on arrival, ignoring header.stamp. |
 | `--discover` | `2.0` | Seconds to wait for publishers before subscribing. |
-| `--profile` |  | compact (default, smallest) or random_access (faster seeks). |
-| `--codec` |  | Camera codec: h264 (default), h265, av1 or ffv1 (lossless). |
+| `--profile` |  | compact (default for h264, smallest) or random_access (faster seeks). |
+| `--codec` |  | Camera codec: h264 (default when recording), h265, av1 or ffv1 (lossless). |
 | `--crf` |  | Video quality, lower is better (default 23). |
 | `--encoder` | `auto` | auto (the Jetson's NVENC when there is one, encoding cameras while they record), jetson or cpu (raw spill, encoded after each episode). |
 | `--camera-fps` | `30.0` | Nominal camera rate for live hardware encoding (sets the GOP in frames). |
@@ -782,6 +783,24 @@ gripstream record [OPTIONS] OUT
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## serve
+
+Run the on-prem server: catalog, team review, labels and recording status with single
+sign-on (OIDC), a role per dataset (viewer, reviewer, editor, admin) and an audit log of
+every write. Accounts live in the identity provider; roles come from the config.
+
+```
+gripstream serve [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--config`, `-c` |  | Server config (TOML or JSON): datasets, OIDC provider, roles, recordings. |
+| `--host` | `0.0.0.0` | Address to bind. |
+| `--port` | `8766` | Port. |
+| `--check` |  | Check the config and reach the identity provider, then exit. |
+| `--verbose`, `-v` |  | Log every request. |
 
 ## play
 

@@ -68,7 +68,8 @@ def _compare(a: GsxFrameDataset, b: GsxFrameDataset, exact: bool = True) -> None
             elif exact or not k.startswith("observation.images"):
                 np.testing.assert_array_equal(x[k], y[k], err_msg=f"sample {i} {k}")
             else:
-                assert np.abs(x[k] - y[k]).mean() < 0.02, (i, k)
+                diff = np.abs(x[k].astype(np.float32) - y[k].astype(np.float32)) / 255
+                assert diff.mean() < 0.02, (i, k)
 
 
 def test_ranges_and_normalise() -> None:

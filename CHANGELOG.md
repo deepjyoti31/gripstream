@@ -8,6 +8,15 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- On-prem server (M48): `gripstream serve --config FILE` serves the review dashboard, team
+  review, labels, the catalog page and a recording status page behind OpenID Connect single
+  sign-on (authorization code with PKCE; ID tokens checked against the provider's keys with
+  the standard library). Each dataset gives each person a role (viewer, reviewer, editor,
+  admin) from user names or identity provider groups; datasets without a role are hidden
+  and answer 404. Every write, allowed or refused, and every sign-in goes to an append-only
+  `audit.jsonl`, readable by admins on the Status page. `deploy/` has a Docker image, a
+  compose file with a local Keycloak and three demo users, the example config and a systemd
+  unit for installs without Docker.
 - Teleop operator app (M43): `gripstream record --operator` serves a phone-friendly page with
   a task prompt queue (`--prompts`), live camera previews, start, stop, keep and discard,
   live warnings (frozen camera, dropped stream, idle gripper, episode too short or long),
@@ -46,6 +55,33 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- AV1 is the default camera codec (M51): `gripstream pack` with no `--codec` writes AV1
+  (SVT-AV1 preset 8, CRF 48) with the `balanced` profile (1 s GOP); decode uses dav1d with
+  `max_frame_delay=1`. On 6 real ALOHA episodes (4 cameras 480x640): 2.38x smaller than
+  h264 `compact` at equal PSNR (38.91 vs 38.85 dB), 1.12x the pack time, 2.6x faster global
+  shuffle (`benchmarks/core_speed.py --check m51`). Recording still writes h264; pass
+  `--codec h264` where AV1 decode is slow or missing (Jetson has no AV1 hardware decode).
+- Interleaved GOP shuffle (M50), the new default `shuffle` of `make_dataloader` and
+  `NumpyLoader`: each worker reads `open_segments` video chunks side by side with
+  forward-only decoders (`ChunkCursor`, `GsxDataset.set_video_access("cursor")`) and draws
+  every sample from a random open chunk, so every decoded frame is used while a batch spans
+  about as many episodes as a global shuffle. `InterleaveBatchSampler`,
+  `InterleaveShuffleBatchSampler`, `interleave_batches`. On 20 real ALOHA episodes (compact
+  profile, 4 cameras 480x640, 4 workers, batch 8): 359 samples/s against 22 for `global`
+  (16x), with 6.3 episodes per batch against 7.0; a reader with 32 chunks of each camera open
+  holds about 460 MB (`benchmarks/core_speed.py --check m50`). `open_segments=None` sizes K
+  to about 512 MB of decoder state per worker (`auto_open_segments`). pusht loss parity
+  against LeRobot (`benchmarks/results/m50_loss_parity.json`): the interleaved run trains
+  slightly faster between steps 300 and 750 (up to 9 percent lower loss), so the mean gap is
+  4.8 percent, above the 1.5 percent target; from step 750 on the two curves stay within
+  2.6 percent and the final 100-step mean is 0.5 percent lower than LeRobot's.
+- uint8 images by default (M49): workers keep camera frames uint8 and loaders scale whole
+  batches to float32 in [0, 1], on the device with `make_dataloader(device=...)` (also in
+  `DeviceLoader(scale_keys=...)` and `prefetch_to_device(..., image_keys=...)` for JAX).
+  `make_dataloader` and `NumpyLoader` gain `image_dtype`; datasets gain `image_keys`;
+  `gripstream.loader.scale_images`. On real ALOHA frames (4 cameras, 480x640) a worker
+  builds samples 1.9x to 2.3x faster and sends 4x fewer bytes; 4 workers deliver 2.5x the
+  samples per second under `shuffle="chunk"` (`benchmarks/core_speed.py --check m49`).
 - Distributed packing (M42): `gripstream pack --distributed local|slurm|ray --procs N`
   splits a source into work units that workers claim from the shared output folder, pack
   and commit atomically; a merge step writes one dataset with the same fingerprint as a
@@ -102,6 +138,18 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 ### Changed
 - `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
   `max(std, 1e-8)`; values differ only in the last bits.
+
+### Changed
+- `gripstream pack` and `PackOptions()` default to AV1 with the `balanced` profile (was h264
+  `compact`); existing packs read as before. AV1 frames tagged limited range convert to RGB
+  through the fast path (same pixels, 2x faster). Interleave sizes AV1 open segments 4x
+  smaller (many dav1d contexts side by side decode slower).
+- The default `shuffle` is "interleave" (was "block"); mixtures read it as "block".
+- `GsxFrameDataset` and `GsxTorchDataset` items hold uint8 camera frames by default (was
+  float32 in [0, 1]); `make_dataloader`, `NumpyLoader` and the LeRobot adapter still hand
+  the model float32 in [0, 1]. Pass `image_dtype="float"` to the dataset for the old items,
+  and `device=` to `make_dataloader` (or take `image_dtype="uint8"` batches) for the speedup.
+  A `DeviceLoader` built by hand now returns uint8 unless given `scale_keys`.
 
 ## 0.3.0
 

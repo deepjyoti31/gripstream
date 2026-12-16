@@ -27,13 +27,27 @@ from gripstream.versioning import (
     lineage_entry,
 )
 
+# Default quality per camera codec. AV1 48 at SVT preset 8 matches or beats H.264 23's PSNR on
+# ALOHA cameras (38.4 vs 37.9 dB static, 39.0 vs 38.8 dB wrist) at about half the bytes; see
+# benchmarks/core_speed.py --check m51.
+# GOP length per profile. With AV1, 1 s is about 2.5x smaller than H.264's 4 s at the same
+# quality while a random read decodes 4x fewer frames.
+PROFILE_GOP_SECONDS = {"compact": 4.0, "balanced": 1.0, "random_access": 0.5}
+
+DEFAULT_CRF = {"h264": 23, "h265": 28, "av1": 48, "ffv1": 0}
+
 
 @dataclass
 class PackOptions:
     """Pack settings.
 
-    profile: "compact" (long GOP, smallest files) or "random_access" (short GOP, faster seeks).
-    codec:   "h264" (default), "av1", or "ffv1" (lossless).
+    profile: GOP length (`PROFILE_GOP_SECONDS`): "balanced" (1 s, the default for AV1),
+             "random_access" (0.5 s, cheapest seeks for a global shuffle) or "compact" (4 s,
+             smallest files, the default for other codecs).
+    codec:   "av1" (default: SVT-AV1, about 2x smaller than H.264 at the same quality and as
+             fast to decode), "h264", "h265", or "ffv1" (lossless).
+    crf:     video quality, lower is better. Default per codec (`DEFAULT_CRF`): AV1 48,
+             H.264 23, H.265 28; the scales differ between codecs.
     depth_codec: "ffv1" (default: 16-bit lossless video) or "zstd" (byte-shuffle zstd, keeps
              any dtype bit-exact, larger). Integer depth outside 0..65535 uses FFV1 through
              value tables when it can, else zstd.
@@ -52,9 +66,9 @@ class PackOptions:
              stored with the dataset: it only says which machine part does the work.
     """
 
-    profile: str = "compact"
-    codec: str = "h264"
-    crf: int = 23
+    profile: str = ""  # "" picks the codec's default (see above)
+    codec: str = ""  # "": av1, or h264 when the Jetson encoder is chosen (or found, for auto)
+    crf: int = -1  # -1 picks DEFAULT_CRF for the codec
     gop_seconds: float | None = None  # overrides the profile default
     lowdim_chunk: int = 1024  # samples per low-dim chunk
     shard_bytes: int = 256 * 1024 * 1024
@@ -71,14 +85,30 @@ class PackOptions:
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
 
+        if not self.codec:
+            self.codec = "h264" if self._hw_encoder_likely() else "av1"
+        if self.crf is None or self.crf < 0:
+            self.crf = DEFAULT_CRF.get(self.codec, 23)
+        if not self.profile:
+            self.profile = "balanced" if self.codec == "av1" else "compact"
         self.renditions = tuple(dict.fromkeys(size_key(r) for r in self.renditions))
         if self.rendition_mode not in MODES:
             raise ValueError(f"rendition_mode must be one of {MODES}")
 
+    def _hw_encoder_likely(self) -> bool:
+        """The Jetson encoder does H.264 and H.265 only, so an unset codec follows it."""
+        if self.encoder == "jetson":
+            return True
+        if self.encoder == "auto":
+            from gripstream.hwvideo import hw_support
+
+            return hw_support("h264") is None
+        return False
+
     def gop_frames(self, fps: float) -> int:
         seconds = self.gop_seconds
         if seconds is None:
-            seconds = {"compact": 4.0, "random_access": 0.5}.get(self.profile)
+            seconds = PROFILE_GOP_SECONDS.get(self.profile)
             if seconds is None:
                 raise ValueError(f"unknown profile {self.profile!r}")
         return max(1, int(round(seconds * fps)))

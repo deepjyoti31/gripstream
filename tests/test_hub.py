@@ -27,7 +27,7 @@ TOKEN = "hf_test_token"
 def dataset(tmp_path_factory: pytest.TempPathFactory) -> Path:
     eps = [make_episode(i, num_frames=20 + 5 * i, fps=10.0, image_size=(32, 32)) for i in range(4)]
     out = tmp_path_factory.mktemp("hub") / "d"
-    pack(eps, out, PackOptions(profile="random_access", shard_bytes=8000), name="d")
+    pack(eps, out, PackOptions(profile="random_access", shard_bytes=4000), name="d")
     (out / "labels.json").write_text(
         json.dumps({"format": "gsx-labels", "version": 1, "episodes": {}})
     )

@@ -261,7 +261,8 @@ class Preprocessor:
             "tolerance": float(ds.tolerance),
             "image_size": list(ds.image_size) if ds.image_size is not None else None,
             "resize_mode": ds.resize_mode,
-            "image_dtype": ds.image_dtype,
+            # what the training loaders hand the model (uint8 items are scaled per batch)
+            "image_dtype": ds.batch_image_dtype,
             "image_layout": ds.image_layout,
             "normalize": norm,
             "action": action,
