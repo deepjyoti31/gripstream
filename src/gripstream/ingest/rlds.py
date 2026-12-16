@@ -165,6 +165,8 @@ def _leaves(feature: dict[str, Any], prefix: str = "") -> list[_Leaf]:
     if "tensor" in feature:
         t = feature["tensor"]
         dims = tuple(int(d) for d in t.get("shape", {}).get("dimensions", []))
+        if t["dtype"] == "string":  # RT-1 era datasets keep instructions as string tensors
+            return [_Leaf(prefix, "text", dims, "string")]
         return [_Leaf(prefix, "tensor", dims, t["dtype"], t.get("encoding", "none"))]
     raise ValueError(f"unsupported TFDS feature at {prefix!r}: {cls}")
 

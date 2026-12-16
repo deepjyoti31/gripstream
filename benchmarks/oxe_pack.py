@@ -282,7 +282,7 @@ def main() -> None:
     if "pack" not in skip:
         packs = {r["dataset"]: r for r in results.get("datasets", [])}
         for name in filter(None, args.datasets.split(",")):
-            if name in packs:
+            if name in packs and "error" not in packs[name]:
                 continue
             try:
                 packs[name] = pack_one(

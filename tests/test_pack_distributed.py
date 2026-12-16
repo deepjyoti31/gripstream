@@ -134,7 +134,8 @@ def test_failing_unit_is_given_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(dist, "pack_unit", flaky)
     res = dist.run_worker(out, worker_id="w")
-    assert res["units"] == 1 and res["failed"] == dist.MAX_ATTEMPTS
+    units = len(dist.load_plan(out)["units"])
+    assert res["units"] == units - 1 and res["failed"] == dist.MAX_ATTEMPTS
     st = dist.status(out)
     assert st["failed"] == [1] and "bucket said no" in st["last_errors"][-1]["error"]
 
