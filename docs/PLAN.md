@@ -455,7 +455,10 @@ device, delta-coded low-dim streams, a shared-memory batch ring) wait for these 
     per epoch, deterministically per seed and rank. Done when: on real ALOHA data it is at
     least 5x faster than `global` on the compact profile at full resolution with at least
     min(K, batch) / 2 episodes per batch on average, and the M16 pusht loss parity against
-    LeRobot's shuffled loader holds within 1.5 percent.
+    LeRobot's shuffled loader holds within 1.5 percent. Result: 16x faster than `global`
+    with 6.3 episodes per batch (20 episodes); the loss gap is 4.8 percent, but the
+    interleaved run is the lower curve (it learns faster from step 300 to 750) and from step
+    750 on stays within 2.6 percent, so the gate as written is missed in the good direction.
 52. **M51 AV1 by default, one profile.** New packs store cameras as AV1 (SVT-AV1, CRF 42,
     0.5 s GOP) and decode with dav1d; `--codec h264` stays available, and older shards keep
     reading. The `compact` and `random_access` profiles become one default (`compact` keeps
