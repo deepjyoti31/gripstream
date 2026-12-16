@@ -46,6 +46,12 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- AV1 is the default camera codec (M51): `gripstream pack` with no `--codec` writes AV1
+  (SVT-AV1 preset 8, CRF 48) with the `balanced` profile (1 s GOP); decode uses dav1d with
+  `max_frame_delay=1`. On 6 real ALOHA episodes (4 cameras 480x640): 2.38x smaller than
+  h264 `compact` at equal PSNR (38.91 vs 38.85 dB), 1.12x the pack time, 2.6x faster global
+  shuffle (`benchmarks/core_speed.py --check m51`). Recording still writes h264; pass
+  `--codec h264` where AV1 decode is slow or missing (Jetson has no AV1 hardware decode).
 - Interleaved GOP shuffle (M50), the new default `shuffle` of `make_dataloader` and
   `NumpyLoader`: each worker reads `open_segments` video chunks side by side with
   forward-only decoders (`ChunkCursor`, `GsxDataset.set_video_access("cursor")`) and draws
@@ -110,6 +116,10 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   `benchmarks/record_service_soak.py` is the 8 hour soak with kills and link cuts.
 
 ### Changed
+- `gripstream pack` and `PackOptions()` default to AV1 with the `balanced` profile (was h264
+  `compact`); existing packs read as before. AV1 frames tagged limited range convert to RGB
+  through the fast path (same pixels, 2x faster). Interleave sizes AV1 open segments 4x
+  smaller (many dav1d contexts side by side decode slower).
 - The default `shuffle` is "interleave" (was "block"); mixtures read it as "block".
 - `GsxFrameDataset` and `GsxTorchDataset` items hold uint8 camera frames by default (was
   float32 in [0, 1]); `make_dataloader`, `NumpyLoader` and the LeRobot adapter still hand
