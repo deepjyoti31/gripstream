@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 from gripstream.loader.distributed import resolve_replicas
-from gripstream.loader.frames import collate
+from gripstream.loader.frames import ScaledCollate, collate
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
@@ -103,6 +103,11 @@ class NumpyLoader:
     prefetch_factor: batches in flight per worker.
     mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
         deadlock workers started with "fork".
+    image_dtype: "float" gives camera frames as float32 in [0, 1], scaled per batch in the
+        workers; "uint8" leaves them as uint8, a quarter of the bytes to move and no scaling
+        work on the CPU (the fast path: scale on the accelerator). None (default) follows the
+        dataset: "float" unless it was made with `image_dtype="uint8"`. For JAX take "uint8" and let
+        `prefetch_to_device(..., image_keys=loader.image_keys)` scale on the device.
     sampler / batch_sampler: override the sampler made from `shuffle`. Anything with
         `set_epoch` gets it called by `set_epoch`.
     num_replicas / rank: split samples across processes (multi-GPU or multi-host training).
@@ -130,8 +135,17 @@ class NumpyLoader:
         collate_fn: Callable[[Sequence[Any]], Any] = collate,
         sampler: Iterable[int] | None = None,
         batch_sampler: Iterable[list[int]] | None = None,
+        image_dtype: str | None = None,
     ) -> None:
+        if image_dtype is None:
+            image_dtype = getattr(dataset, "batch_image_dtype", "float")
+        if image_dtype not in ("float", "uint8"):
+            raise ValueError("image_dtype must be None, 'float' or 'uint8'")
         self.dataset = dataset
+        self.image_dtype = image_dtype
+        self.image_keys: tuple[str, ...] = tuple(getattr(dataset, "image_keys", ()) or ())
+        if image_dtype == "float" and self.image_keys:
+            collate_fn = ScaledCollate(collate_fn, self.image_keys)
         self.batch_size = batch_size
         self.drop_last = drop_last
         self.num_workers = num_workers
@@ -196,12 +210,16 @@ class NumpyLoader:
     # -- iteration ---------------------------------------------------------------------------
 
     def __iter__(self) -> Iterator[Batch]:
+        it: Iterator[Batch]
         if self.num_workers <= 0:
-            return (self.collate_fn([self.dataset[i] for i in ids]) for ids in self.batch_indices())
-        if self._pool is None:
-            self._pool = _Pool(self.dataset, self.collate_fn, self.num_workers, self.mp_context)
-        self._generation += 1
-        return self._iter_workers(self._pool, self._generation)
+            ids_iter = self.batch_indices()
+            it = (self.collate_fn([self.dataset[i] for i in ids]) for ids in ids_iter)
+        else:
+            if self._pool is None:
+                self._pool = _Pool(self.dataset, self.collate_fn, self.num_workers, self.mp_context)
+            self._generation += 1
+            it = self._iter_workers(self._pool, self._generation)
+        return it
 
     def _iter_workers(self, pool: _Pool, gen: int) -> Iterator[Batch]:
         batches = self.batch_indices()

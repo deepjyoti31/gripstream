@@ -33,8 +33,14 @@ class GsxFrameDataset:
         (`action_is_pad` marks samples past the episode end). Ignored for streams already in
         `delta_timestamps`.
     streams: which streams to load (default: all).
-    image_dtype: "float" gives float32 CHW in [0, 1] (LeRobot's convention); "uint8" gives uint8
-        CHW, four times less memory traffic, normalise on the accelerator.
+    image_dtype: None (default) keeps camera frames uint8 in every item, while
+        `make_dataloader` and `NumpyLoader` still hand the model float32 in [0, 1] by
+        scaling whole batches: on the device with `make_dataloader(device=...)` (workers
+        then send a quarter of the bytes and do no conversion work), otherwise in the
+        workers after collation (see `image_keys` and `scale_images`). "uint8" gives
+        uint8 everywhere, loaders included: scale in the model. "float" gives float32 in
+        [0, 1] straight from the dataset (LeRobot's convention), at about 2.4x the worker
+        CPU per sample.
     image_layout: "chw" (PyTorch convention, default) or "hwc" (JAX and TensorFlow convention).
     normalize: subtract mean and divide by std from norm_stats.json for state and action.
     episodes: restrict to these episode positions (for train/val splits).
@@ -87,7 +93,7 @@ class GsxFrameDataset:
         delta_timestamps: dict[str, Sequence[float]] | None = None,
         chunk_len: int | None = None,
         streams: Sequence[str] | None = None,
-        image_dtype: str = "float",
+        image_dtype: str | None = None,
         normalize: bool = False,
         episodes: Sequence[int] | None = None,
         anchor: str | None = None,
@@ -118,13 +124,15 @@ class GsxFrameDataset:
             self.chunk_len: int | None = int(chunk_len)
         else:
             self.chunk_len = None
-        if image_dtype not in ("float", "uint8"):
-            raise ValueError("image_dtype must be 'float' or 'uint8'")
+        if image_dtype not in (None, "float", "uint8"):
+            raise ValueError("image_dtype must be None, 'float' or 'uint8'")
         if image_layout not in ("chw", "hwc"):
             raise ValueError("image_layout must be 'chw' or 'hwc'")
         if video_decode not in ("worker", "device"):
             raise ValueError("video_decode must be 'worker' or 'device'")
-        self.image_dtype = image_dtype
+        self.image_dtype = image_dtype or "uint8"  # what items hold
+        # what loaders hand the model by default (see `make_dataloader`'s image_dtype)
+        self.batch_image_dtype = image_dtype or "float"
         self.image_layout = image_layout
         self.video_decode = video_decode
         self.device_cache_bytes = int(device_cache_bytes)
@@ -205,6 +213,12 @@ class GsxFrameDataset:
             for k, v in self.ds.norm_stats.items()
         }
 
+    @property
+    def image_keys(self) -> tuple[str, ...]:
+        """Sample keys that hold camera frames (uint8 unless `image_dtype="float"`); the keys
+        `scale_images` turns into float32 in [0, 1]."""
+        return tuple(s for s in self.streams if self.kinds[s] is StreamKind.CAMERA)
+
     def __len__(self) -> int:
         return len(self.index)
 
@@ -241,8 +255,10 @@ class GsxFrameDataset:
         if kind is StreamKind.CAMERA:
             if self.image_layout == "chw":
                 arr = np.moveaxis(arr, -1, -3)
-            arr = np.ascontiguousarray(arr)
-            return arr.astype(np.float32) / _INV_255 if self.image_dtype == "float" else arr
+            if self.image_dtype == "float":
+                out: npt.NDArray[Any] = arr.astype(np.float32) / _INV_255
+                return out
+            return arr  # a strided view is fine: collation copies it once into the batch
         if kind is StreamKind.DEPTH:
             m = depth_in_metres(arr, self.depth_units.get(name))
             return np.ascontiguousarray(
@@ -370,6 +386,41 @@ class GsxFrameDataset:
         else:
             item[name], item[f"{name}_valid"] = np.stack(clouds), np.stack(valid)
             item[f"{name}_is_pad"] = pad
+
+
+def scale_images(batch: dict[str, Any], keys: Sequence[str]) -> dict[str, Any]:
+    """Turn uint8 camera frames under `keys` into float32 in [0, 1], in place of the batch's
+    values (a new dict is returned). Works on numpy arrays, torch tensors and JAX arrays, so
+    the scaling runs wherever the batch already is (best: on the accelerator); values that are
+    not uint8 are left alone, and so is a batch that is not a dict."""
+    if not isinstance(batch, Mapping):
+        return batch
+    out = dict(batch)
+    for k in keys:
+        v = out.get(k)
+        if v is None or str(getattr(v, "dtype", "")).removeprefix("torch.") != "uint8":
+            continue
+        if hasattr(v, "div_"):  # torch
+            out[k] = v.float().div_(255.0)
+        elif isinstance(v, np.ndarray):
+            f = v.astype(np.float32)
+            f /= _INV_255  # the same division as torch's, so both give identical floats
+            out[k] = f
+        else:  # JAX and other array libraries
+            out[k] = v.astype("float32") / 255.0
+    return out
+
+
+class ScaledCollate:
+    """A collate function that also scales uint8 camera frames under `keys` to float32 in
+    [0, 1]; picklable, so it runs in loader workers."""
+
+    def __init__(self, collate_fn: Any, keys: Sequence[str]) -> None:
+        self.collate_fn = collate_fn
+        self.keys = tuple(keys)
+
+    def __call__(self, items: Sequence[Any]) -> Any:
+        return scale_images(self.collate_fn(items), self.keys)
 
 
 def collate(items: Sequence[dict[str, Any]]) -> dict[str, Any]:

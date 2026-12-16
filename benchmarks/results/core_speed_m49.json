@@ -1,0 +1,30 @@
+{
+  "source": "/home/user/data/aloha_full",
+  "episodes": 6,
+  "check": "m49",
+  "pack": {
+    "pack_s": 51.4,
+    "bytes": 36983365,
+    "episodes": 6,
+    "frames": 6600
+  },
+  "per_core_samples_per_s": {
+    "sequential/float": 139.3,
+    "global/float": 5.3,
+    "sequential/uint8": 267.5,
+    "global/uint8": 5.7
+  },
+  "per_core_speedup_sequential": 1.92,
+  "worker_bytes_per_batch": {
+    "float": 117973160,
+    "uint8": 29499560
+  },
+  "bytes_ratio": 4.0,
+  "loader_samples_per_s": {
+    "chunk/float_batches": 174.1,
+    "chunk/uint8_batches": 438.4,
+    "global/float_batches": 22.6,
+    "global/uint8_batches": 23.4
+  },
+  "loader_speedup_chunk": 2.52
+}

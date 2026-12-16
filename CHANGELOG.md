@@ -8,6 +8,13 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- uint8 images by default (M49): workers keep camera frames uint8 and loaders scale whole
+  batches to float32 in [0, 1], on the device with `make_dataloader(device=...)` (also in
+  `DeviceLoader(scale_keys=...)` and `prefetch_to_device(..., image_keys=...)` for JAX).
+  `make_dataloader` and `NumpyLoader` gain `image_dtype`; datasets gain `image_keys`;
+  `gripstream.loader.scale_images`. On real ALOHA frames (4 cameras, 480x640) a worker
+  builds samples 1.9x to 2.3x faster and sends 4x fewer bytes; 4 workers deliver 2.5x the
+  samples per second under `shuffle="chunk"` (`benchmarks/core_speed.py --check m49`).
 - Distributed packing (M42): `gripstream pack --distributed local|slurm|ray --procs N`
   splits a source into work units that workers claim from the shared output folder, pack
   and commit atomically; a merge step writes one dataset with the same fingerprint as a
@@ -49,6 +56,13 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   writes the manifest last and resumes after drops. `--ros-python python3` runs the ROS node
   in JetPack 5's Python 3.8 and passes messages over a pipe.
   `benchmarks/record_service_soak.py` is the 8 hour soak with kills and link cuts.
+
+### Changed
+- `GsxFrameDataset` and `GsxTorchDataset` items hold uint8 camera frames by default (was
+  float32 in [0, 1]); `make_dataloader`, `NumpyLoader` and the LeRobot adapter still hand
+  the model float32 in [0, 1]. Pass `image_dtype="float"` to the dataset for the old items,
+  and `device=` to `make_dataloader` (or take `image_dtype="uint8"` batches) for the speedup.
+  A `DeviceLoader` built by hand now returns uint8 unless given `scale_keys`.
 
 ## 0.3.0
 

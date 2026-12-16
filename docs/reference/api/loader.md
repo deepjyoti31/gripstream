@@ -6,6 +6,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.frames.collate
 
+::: gripstream.loader.frames.scale_images
+
 ::: gripstream.loader.numpy.NumpyLoader
 
 ::: gripstream.loader.torch.GsxTorchDataset

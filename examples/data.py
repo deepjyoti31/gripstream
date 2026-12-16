@@ -61,13 +61,16 @@ def load(
             episodes=episodes,
             video_decode=video_decode,
         )
+        # workers send uint8 frames; they become float in [0, 1] on `device` (or on the CPU
+        # after collation when no device is given)
         dl: Any = make_dataloader(
-            ds, batch_size=batch_size, shuffle="global", num_workers=num_workers, seed=seed
+            ds,
+            batch_size=batch_size,
+            shuffle="global",
+            num_workers=num_workers,
+            seed=seed,
+            device=device,
         )
-        if device is not None:
-            from gripstream.loader.device import DeviceLoader
-
-            dl = DeviceLoader(dl, ds, device)
         stats = json.loads((Path(path) / "norm_stats.json").read_text())
         mm = {k: (v["min"], v["max"]) for k, v in stats.items()}
         return _loop(dl), mm, probe_fps(source)

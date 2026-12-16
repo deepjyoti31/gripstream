@@ -74,8 +74,11 @@ def test_basic_item(packed: tuple[Path, list]) -> None:
     assert int(item["frame_index"]) == 7
     np.testing.assert_array_equal(item["action"].numpy(), eps[1].streams["action"].data[7])
     img = item["observation.images.cam0"]
-    assert img.shape == (3, 32, 32) and img.dtype == torch.float32
-    assert 0.0 <= float(img.min()) and float(img.max()) <= 1.0
+    assert img.shape == (3, 32, 32) and img.dtype == torch.uint8  # items stay uint8 (M49)
+    as_float = GsxTorchDataset(root, image_dtype="float")[20 + 7]["observation.images.cam0"]
+    assert as_float.dtype == torch.float32
+    assert 0.0 <= float(as_float.min()) and float(as_float.max()) <= 1.0
+    torch.testing.assert_close(as_float, img.float() / 255, rtol=0, atol=0)
     assert item["task"] == eps[1].task
 
 
