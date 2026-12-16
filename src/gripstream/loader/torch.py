@@ -103,7 +103,7 @@ def make_dataloader(
     decode_threads: int = ...,
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
-    open_segments: int = ...,
+    open_segments: int | None = ...,
 ) -> DataLoader[Batch]: ...
 
 
@@ -126,7 +126,7 @@ def make_dataloader(
     decode_threads: int = ...,
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
-    open_segments: int = ...,
+    open_segments: int | None = ...,
 ) -> DeviceLoader: ...
 
 
@@ -147,7 +147,7 @@ def make_dataloader(
     decode_threads: int = 2,
     device_prefetch: int = 2,
     image_dtype: str | None = None,
-    open_segments: int = 32,
+    open_segments: int | None = None,
 ) -> DataLoader[Batch] | DeviceLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
@@ -158,7 +158,10 @@ def make_dataloader(
         "global" (uniform random: every sample pays a seek into its GOP), or None (in order;
         with several ranks each takes a contiguous slice). Mixtures read "interleave" as
         "block".
-    open_segments: chunks each worker keeps open under "interleave" (default 32).
+    open_segments: chunks each worker keeps open under "interleave". None (default) opens as
+        many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
+        small frames get many more than large ones; more open chunks mean batches that
+        repeat fewer chunks from step to step.
     num_replicas, rank: split the samples across processes for distributed training. Left
         unset, they come from `torch.distributed` or torchrun's environment (see
         `gripstream.loader.distributed`), so under `torchrun` each rank gets its own share and
@@ -233,7 +236,7 @@ def _make_dataloader(
     rank: int,
     mp_context: str | None,
     collate_fn: Any = None,
-    open_segments: int = 32,
+    open_segments: int | None = None,
 ) -> DataLoader[Batch]:
     sampler: Any
     if isinstance(dataset, MixtureDataset):

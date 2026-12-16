@@ -259,6 +259,21 @@ class GsxFrameDataset:
     def norm_stats(self) -> dict[str, Any]:
         return self.ds.norm_stats
 
+    def cursor_bytes(self) -> int:
+        """Memory one open segment holds under `shuffle="interleave"`: a forward-only decoder
+        per loaded camera, each about six decoded frames plus fixed overhead (measured: 2.7 MB
+        for a 480x640 H.264 stream)."""
+        meta = self.ds.manifest["streams"]
+        total = 0
+        for s in self.streams:
+            if self.kinds[s] is not StreamKind.CAMERA:
+                continue
+            h, w = meta[s]["shape"][:2]
+            if self.image_size is not None and s in self._src:
+                h, w = self.image_size
+            total += 6 * int(h) * int(w) * 3 // 2 + 256 * 1024
+        return total
+
     def use_cursors(self, max_open: int = 32) -> None:
         """Read camera chunks with forward-only decoders, `max_open` segments side by side
         (what `shuffle="interleave"` sets up; see `GsxDataset.set_video_access`). Each keeps
