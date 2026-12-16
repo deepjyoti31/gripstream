@@ -209,3 +209,43 @@ def test_real_models() -> None:
     meta: dict[str, Any] = blur.models
     assert set(meta) == {"faces", "people"}
     json.dumps(meta)
+
+
+def test_model_download_is_safe_in_parallel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Several processes (here threads) fetching the same model must not trip over one
+    another's partial file, and a bad checksum leaves nothing behind."""
+    import hashlib
+    import threading
+
+    from gripstream.blur import detect
+    from gripstream.testing.http_server import serve_directory
+
+    site = tmp_path / "site"
+    site.mkdir()
+    blob = bytes(range(256)) * 4000
+    (site / "m.onnx").write_bytes(blob)
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("GRIPSTREAM_MODELS", str(cache))
+    with serve_directory(site) as server:
+        good = detect.ModelFile("m.onnx", f"{server.url}/m.onnx", hashlib.sha256(blob).hexdigest(), "MIT")
+        monkeypatch.setitem(detect.MODELS, "test", good)
+        out: list[Any] = []
+
+        def get() -> None:
+            try:
+                out.append(detect.model_path("test"))
+            except Exception as e:  # noqa: BLE001
+                out.append(e)
+
+        threads = [threading.Thread(target=get) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert all(isinstance(p, Path) and p.read_bytes() == blob for p in out), out
+        assert sorted(x.name for x in cache.iterdir()) == ["m.onnx"]
+        bad = detect.ModelFile("x.onnx", f"{server.url}/m.onnx", "0" * 64, "MIT")
+        monkeypatch.setitem(detect.MODELS, "bad", bad)
+        with pytest.raises(ValueError, match="checksum"):
+            detect.model_path("bad")
+        assert sorted(x.name for x in cache.iterdir()) == ["m.onnx"]

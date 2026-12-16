@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import tempfile
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,15 +94,20 @@ def model_path(key: str, path: str | Path | None = None) -> Path:
     if p.is_file() and _sha256(p) == m.sha256:
         return p
     root.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".part")
-    with urllib.request.urlopen(m.url, timeout=60) as r, tmp.open("wb") as f:  # noqa: S310
-        while block := r.read(1 << 20):
-            f.write(block)
-    got = _sha256(tmp)
-    if got != m.sha256:
+    # A temp file of its own: several processes may download the same model at once.
+    fd, name = tempfile.mkstemp(prefix=f".{m.name}-", suffix=".part", dir=root)
+    tmp = Path(name)
+    try:
+        with urllib.request.urlopen(m.url, timeout=60) as r, os.fdopen(fd, "wb") as f:  # noqa: S310
+            while block := r.read(1 << 20):
+                f.write(block)
+        got = _sha256(tmp)
+        if got != m.sha256:
+            raise ValueError(f"{m.name}: checksum {got} does not match the pinned {m.sha256}")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, p)
+    finally:
         tmp.unlink(missing_ok=True)
-        raise ValueError(f"{m.name}: checksum {got} does not match the pinned {m.sha256}")
-    os.replace(tmp, p)
     return p
 
 
