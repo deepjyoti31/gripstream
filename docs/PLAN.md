@@ -414,7 +414,8 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
 47. **M46 New sensors.** Stream kinds `wrench` (6-axis force-torque), `tactile` (image-like
     tactile sensors, lossless) and `audio` (FLAC, or Opus where chosen), with readers for ROS
     (`WrenchStamped`, audio messages), HDF5, Zarr and RLDS, loader alignment by timestamp, and
-    dashboard plots and playback. Shard format v4. Done when: a real public dataset with
+    dashboard plots and playback. Shard format v5 (v4 went to H.265 in M31). Done when: a
+    real public dataset with
     force-torque and one with tactile images pack and read back bit-exact, FLAC audio
     round-trips bit-exact, and loader samples align each sensor within one sample period of
     the requested timestamp.
@@ -423,7 +424,9 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     depth, point clouds, joint states, wrench), `/clock`, rate control, loop and episode
     selection, and a Python API for hardware-in-the-loop tests. Done when: recording a play of
     a packed dataset with `gripstream record` gives back the same fingerprint, and message
-    timing at 1x has a p99 error under 5 ms on 4 cores.
+    timing at 1x has a p99 error under 5 ms on 4 cores. Status: met on the TUM RGB-D bags (same
+    fingerprint; publish timing p99 2.0 ms while recording); see
+    `benchmarks/m47_play_record.py`.
 49. **M48 On-prem server bundle.** One Docker image (and a compose file) serving the catalog,
     team review, labels and recording status together, with OIDC single sign-on, per-dataset
     roles (viewer, reviewer, editor, admin), an audit log and data kept on mounted volumes;

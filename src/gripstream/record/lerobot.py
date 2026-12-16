@@ -78,17 +78,21 @@ def record_lerobot(
     fps: float = 30.0,
     episode_time_s: float = 60.0,
     reset_time_s: float = 10.0,
-    num_episodes: int = 1,
+    num_episodes: int | None = 1,
     task: str | None = None,
     control: EpisodeControl | None = None,
     log: Callable[[str], None] = print,
+    wait_for_start: bool = False,
 ) -> dict[str, Any]:
     """Run a LeRobot-style record loop; returns timing stats.
 
     teleop: a LeRobot teleoperator (`get_action()`), or `policy`: a function from observation
         to action dict (for recording policy rollouts). One of them is needed.
     control: episode rules and key handling; one with `max_episodes=num_episodes` is made if
-        not given.
+        not given (`num_episodes=None`: no limit, the control ends the session).
+    wait_for_start: episodes start only when something else starts them (an `OperatorApp`
+        or a button); until then the robot keeps following the teleop and the frames go to
+        the recorder's live monitor only.
     Every step reads the observation, gets the action, sends it to the robot and adds one frame;
     steps that overrun 1/fps are counted as `late_steps`.
     """
@@ -98,7 +102,7 @@ def record_lerobot(
     for k, v in frames.names.items():
         recorder.names.setdefault(k, v)
     control = control or EpisodeControl(recorder, max_episodes=num_episodes, task=task)
-    if control.max_episodes is None:
+    if control.max_episodes is None and num_episodes is not None:
         control.max_episodes = num_episodes
     if control.task is None:
         control.task = task
@@ -110,12 +114,14 @@ def record_lerobot(
         robot.send_action(action)
         return action
 
-    def run(seconds: float, record: bool) -> None:
+    def run(seconds: float, record: bool, episode: int | None = None) -> None:
         start = time.perf_counter()
         nxt = start
         while not control.done and time.perf_counter() - start < seconds:
             if record and not recorder.recording:  # stopped or discarded by a key
                 return
+            if record and episode is not None and recorder.episode_index != episode:
+                return  # stopped and the next one started: reset the sim for it first
             if record and getattr(robot, "episode_ended", False):  # a sim robot's episode ended
                 return
             if not record and recorder.recording:  # started early during the reset
@@ -131,10 +137,29 @@ def record_lerobot(
                 stats["max_step_ms"] = max(stats["max_step_ms"], round(took, 2))
                 if took > period * 1000:
                     stats["late_steps"] += 1
+            elif recorder.monitor is not None:
+                recorder.observe_frame(frames.frame(obs, action))
             nxt += period
             if nxt < time.perf_counter():  # fell behind: do not try to catch up
                 nxt = time.perf_counter()
             _sleep_until(nxt)
+
+    if wait_for_start:
+        while not control.done:
+            run(float("inf"), record=False)  # returns once an episode starts
+            if control.done:
+                break
+            idx = recorder.episode_index
+            if callable(getattr(robot, "start_episode", None)):
+                # a sim robot resets now; samples taken during the reset are not recorded
+                robot.start_episode()
+            if idx is not None:
+                log(f"recording episode {idx}")
+            run(episode_time_s, record=True, episode=idx)
+            if recorder.recording and recorder.episode_index == idx:
+                control.stop()
+        stats["episodes"] = control.stopped
+        return stats
 
     while not control.done:
         if not recorder.recording:

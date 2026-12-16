@@ -46,6 +46,7 @@ nav:
       - Packing: guide/packing.md
       - Loading data: guide/loading.md
       - Depth and point clouds: guide/depth.md
+      - Force, touch and sound: guide/sensors.md
       - Training-resolution renditions: guide/renditions.md
       - Multi-GPU and GPU decoding: guide/multi-gpu.md
       - Review dashboard: guide/review.md
@@ -56,6 +57,7 @@ nav:
       - Hugging Face Hub: guide/hub.md
       - Object storage (S3, MinIO, GCS, Azure): guide/object-storage.md
       - Live recording: guide/recording.md
+      - Play to ROS 2: guide/playback.md
       - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
@@ -70,6 +72,7 @@ nav:
           - Packing and format: reference/api/format.md
           - Loaders: reference/api/loader.md
           - Depth and point clouds: reference/api/depth.md
+          - Sensors: reference/api/sensors.md
           - Renditions: reference/api/renditions.md
           - Dataset tools: reference/api/tools.md
           - Episode edits: reference/api/edits.md
@@ -77,6 +80,7 @@ nav:
           - Hugging Face Hub: reference/api/hub.md
           - Object storage: reference/api/objstore.md
           - Live recording: reference/api/record.md
+          - Play to ROS 2: reference/api/play.md
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md

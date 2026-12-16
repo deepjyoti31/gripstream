@@ -21,7 +21,8 @@ import numpy.typing as npt
 
 from gripstream.depth import as_depth
 from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
-from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.schema import SENSOR_KINDS, Episode, Stream, StreamKind
+from gripstream.sensors import guess_sensor, per_step_sensor, sensor_stream_name
 
 # keys that diffusion-policy datasets use for actions and robot state
 _ACTION_KEYS = {"action", "actions"}
@@ -59,6 +60,9 @@ def _is_image_shape(shape: tuple[int, ...]) -> bool:
 
 
 def _default_kind(key: str, shape: tuple[int, ...]) -> StreamKind:
+    sensor = guess_sensor(key, tuple(shape[1:]), _is_image_shape(shape))
+    if sensor is not None:
+        return StreamKind(sensor)
     low = key.lower()
     if "depth" in low:
         hw = shape[1:-1] if len(shape) == 4 and shape[-1] == 1 else shape[1:]
@@ -76,6 +80,8 @@ def _default_kind(key: str, shape: tuple[int, ...]) -> StreamKind:
 
 
 def _default_name(key: str, kind: StreamKind) -> str:
+    if kind in SENSOR_KINDS:
+        return sensor_stream_name(key, kind)
     if kind is StreamKind.ACTION:
         return "action"
     if kind is StreamKind.CAMERA:
@@ -191,6 +197,7 @@ class ZarrReader(Reader):
         try:
             data = root["data"]
             streams: dict[str, Stream] = {}
+            rates: dict[str, float] = {}
             for name, (key, kind) in self._plan.items():
                 raw = np.asarray(data[key][start:end])
                 if m is not None:
@@ -199,6 +206,12 @@ class ZarrReader(Reader):
                     arr = to_uint8_frames(raw)
                 elif kind is StreamKind.DEPTH:
                     arr = as_depth(raw)
+                elif kind in SENSOR_KINDS:
+                    arr, ts, extra = per_step_sensor(kind, raw, t, 1.0 / float(self.fps or 10.0))
+                    if "sample_rate" in extra:
+                        rates[name] = float(extra["sample_rate"])
+                    streams[name] = Stream(name, kind, arr, ts)
+                    continue
                 elif raw.dtype.kind == "f":
                     arr = raw.astype(np.float32, copy=False)
                 else:
@@ -208,6 +221,8 @@ class ZarrReader(Reader):
             if store is not None:
                 store.close()
         meta: dict[str, object] = {"source_rows": [start, end]}
+        if rates:
+            meta["sample_rates"] = rates
         task = self.task
         if m is not None:
             meta.update(m.metadata())

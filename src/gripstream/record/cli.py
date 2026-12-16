@@ -129,6 +129,35 @@ def record_cmd(
     button_key: int | None = typer.Option(
         None, help="Key code for --usb-button (default: any key; 57 space, 28 enter)."
     ),
+    operator: bool = typer.Option(
+        False,
+        "--operator",
+        help="Serve the teleop operator app on the status page (port 8765 unless "
+        "--status-port): prompts, previews, keep or discard, live warnings, operator stats.",
+    ),
+    prompts: Path | None = typer.Option(
+        None,
+        help="Task prompts for the operator app: a text file (one per line) or JSON.",
+    ),
+    prompt_repeats: int = typer.Option(1, help="Kept episodes to record for each prompt."),
+    reset_time: float = typer.Option(
+        0.0, help="Operator app: reset countdown after each episode, in seconds."
+    ),
+    auto_next: bool = typer.Option(
+        False, "--auto-next", help="Operator app: start the next episode when the reset ends."
+    ),
+    min_length: float | None = typer.Option(
+        None, help="Live warning for episodes shorter than this many seconds."
+    ),
+    max_length: float | None = typer.Option(
+        None, help="Live warning while an episode runs longer than this many seconds."
+    ),
+    freeze_after: float = typer.Option(
+        1.0, help="Live warning when a camera repeats one frame this long (0: off)."
+    ),
+    gripper_idle: float = typer.Option(
+        15.0, help="Live warning when no gripper column moves this long in an episode (0: off)."
+    ),
     systemd_unit: bool = typer.Option(
         False,
         "--systemd-unit",
@@ -242,6 +271,31 @@ def record_cmd(
         buttons.append(svc.ButtonPoller(control, gpio_button))
     if usb_button is not None:
         buttons.append(svc.InputButton(control, usb_button, key=button_key))
+    app = None
+    if operator or prompts is not None:
+        from gripstream.record.live import LiveChecks, LiveMonitor
+        from gripstream.record.operator import OperatorApp, PromptQueue, load_prompts
+
+        if status_port is None:
+            status_port = 8765
+        queue = PromptQueue(
+            [(t, n * prompt_repeats) for t, n in load_prompts(prompts)] if prompts else None,
+            state_path=out / ".recording" / "prompts.json",
+        )
+        checks = LiveChecks(
+            freeze_s=freeze_after or None,
+            gripper_idle_s=gripper_idle or None,
+            min_episode_s=min_length,
+            max_episode_s=max_length,
+        )
+        app = OperatorApp(
+            rec,
+            control,
+            monitor=LiveMonitor(checks, names=rec.names),
+            prompts=queue,
+            reset_s=reset_time,
+            auto_next=auto_next,
+        )
     min_free_bytes = _size(min_free) if (service or upload or status_port) else None
     runner = svc.RecordService(
         rec,
@@ -253,12 +307,14 @@ def record_cmd(
         status_port=status_port,
         status_token=status_token,
         status_file=status_file,
+        operator=app,
     )
     if runner.disk is not None:
         control.start_guard = runner.allow_start
     runner.start()
     if runner.server is not None:
-        console.print(f"status page: http://{status_host}:{runner.server.port}/")
+        page = "operator app" if app is not None else "status page"
+        console.print(f"{page}: http://{status_host}:{runner.server.port}/")
     for u in upload:
         console.print(f"uploading packed episodes to {escape(u)}")
     key_ctl = None
@@ -282,6 +338,8 @@ def record_cmd(
             on_tick=runner.tick,
         )
     except (ImportError, OSError, TimeoutError) as e:
+        if app is not None:
+            app.close()
         runner.close(upload_timeout=0)
         rec.close(discard_open=True)
         console.print(f"[red]error[/red]: {escape(str(e))}")
@@ -291,6 +349,8 @@ def record_cmd(
             key_ctl.stop()
         if restore is not None:
             restore()
+    if app is not None:
+        app.close()  # a take still waiting for keep or discard is kept
     console.print("finishing: packing the last episodes")
     m = rec.close()
     if upload:

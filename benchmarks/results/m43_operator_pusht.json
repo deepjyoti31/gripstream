@@ -1,0 +1,53 @@
+{
+ "episodes": 10,
+ "frames": 274,
+ "tasks_match_prompts": true,
+ "freeze_warning_latency": [
+  {
+   "where": "between episodes",
+   "seconds": 1.287
+  },
+  {
+   "where": "recording",
+   "seconds": 1.286
+  },
+  {
+   "where": "between episodes",
+   "seconds": 1.284
+  }
+ ],
+ "freeze_ok": true,
+ "page_stats": {
+  "ana": {
+   "kept": 5,
+   "discarded": 1,
+   "kept_s": 12.4
+  },
+  "bo": {
+   "kept": 5,
+   "discarded": 1,
+   "kept_s": 14
+  }
+ },
+ "expected_stats": {
+  "ana": {
+   "kept": 5,
+   "discarded": 1,
+   "kept_s": 12.400217
+  },
+  "bo": {
+   "kept": 5,
+   "discarded": 1,
+   "kept_s": 14.000252
+  }
+ },
+ "stats_match": true,
+ "record_loop": {
+  "steps": 326,
+  "late_steps": 0,
+  "episodes": 12,
+  "max_step_ms": 7.14
+ },
+ "wall_seconds": 41.7,
+ "passed": true
+}

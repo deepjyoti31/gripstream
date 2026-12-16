@@ -1,0 +1,460 @@
+{
+ "kuka_wrench": {
+  "bit_exact": true,
+  "mismatches": [],
+  "streams": {
+   "action": {
+    "kind": "action",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 4000,
+    "stored_bytes": 3744,
+    "ratio": 1.07
+   },
+   "observation.ee_vel": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 3000,
+    "stored_bytes": 2829,
+    "ratio": 1.06
+   },
+   "observation.ee_yaw": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 4000,
+    "stored_bytes": 3112,
+    "ratio": 1.29
+   },
+   "observation.ee_orientation_vel": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 3000,
+    "stored_bytes": 2916,
+    "ratio": 1.03
+   },
+   "observation.ee_yaw_delta": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 4000,
+    "stored_bytes": 3818,
+    "ratio": 1.05
+   },
+   "observation.contact": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 50000,
+    "stored_bytes": 226,
+    "ratio": 221.24
+   },
+   "observation.joint_pos": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 7000,
+    "stored_bytes": 4944,
+    "ratio": 1.42
+   },
+   "observation.wrench.ee_forces_continuous": {
+    "kind": "wrench",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 300000,
+    "stored_bytes": 127226,
+    "ratio": 2.36
+   },
+   "observation.joint_vel": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 7000,
+    "stored_bytes": 6770,
+    "ratio": 1.03
+   },
+   "observation.ee_position": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 3000,
+    "stored_bytes": 2394,
+    "ratio": 1.25
+   },
+   "observation.state": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 8000,
+    "stored_bytes": 6733,
+    "ratio": 1.19
+   },
+   "observation.ee_orientation": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 4000,
+    "stored_bytes": 3317,
+    "ratio": 1.21
+   },
+   "observation.optical_flow": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 32768000,
+    "stored_bytes": 2936972,
+    "ratio": 11.16
+   }
+  },
+  "episodes": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "read_s": 0.25,
+  "pack_s": 0.78,
+  "shapes": {
+   "action": [
+    50,
+    4
+   ],
+   "observation.ee_vel": [
+    50,
+    3
+   ],
+   "observation.ee_yaw": [
+    50,
+    4
+   ],
+   "observation.ee_orientation_vel": [
+    50,
+    3
+   ],
+   "observation.ee_yaw_delta": [
+    50,
+    4
+   ],
+   "observation.contact": [
+    50,
+    50
+   ],
+   "observation.joint_pos": [
+    50,
+    7
+   ],
+   "observation.wrench.ee_forces_continuous": [
+    2500,
+    6
+   ],
+   "observation.joint_vel": [
+    50,
+    7
+   ],
+   "observation.ee_position": [
+    50,
+    3
+   ],
+   "observation.state": [
+    50,
+    8
+   ],
+   "observation.ee_orientation": [
+    50,
+    4
+   ],
+   "observation.optical_flow": [
+    50,
+    128,
+    128,
+    2
+   ]
+  },
+  "sample_rates": {},
+  "alignment": {
+   "samples": 200,
+   "wrong_sample": [],
+   "streams": {
+    "observation.wrench.ee_forces_continuous": {
+     "sample_period_s": 0.0010000000000000009,
+     "worst_error_s": 9.536743172944284e-08,
+     "within_one_period": true
+    }
+   }
+  }
+ },
+ "fuse_tactile_audio": {
+  "bit_exact": true,
+  "mismatches": [],
+  "streams": {
+   "observation.audio.mic": {
+    "kind": "audio",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 16405200,
+    "stored_bytes": 2513882,
+    "ratio": 6.53
+   },
+   "observation.has_imu": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 724,
+    "stored_bytes": 128,
+    "ratio": 5.66
+   },
+   "observation.tactile.digit_0_background": {
+    "kind": "tactile",
+    "codec": "ffv1",
+    "raw_bytes": 41702400,
+    "stored_bytes": 10752938,
+    "ratio": 3.88
+   },
+   "observation.imu_euler": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 32580,
+    "stored_bytes": 3527,
+    "ratio": 9.24
+   },
+   "observation.imu_acceleration": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 32580,
+    "stored_bytes": 6275,
+    "ratio": 5.19
+   },
+   "observation.tactile.digit_0": {
+    "kind": "tactile",
+    "codec": "ffv1",
+    "raw_bytes": 41702400,
+    "stored_bytes": 10779429,
+    "ratio": 3.87
+   },
+   "observation.asym": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 741376,
+    "stored_bytes": 669679,
+    "ratio": 1.11
+   },
+   "observation.asym_tac": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 741376,
+    "stored_bytes": 671189,
+    "ratio": 1.1
+   },
+   "observation.uniform_tac": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 741376,
+    "stored_bytes": 657313,
+    "ratio": 1.13
+   },
+   "observation.is_button_traj": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 724,
+    "stored_bytes": 104,
+    "ratio": 6.96
+   },
+   "observation.mel_spectro": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 11862016,
+    "stored_bytes": 5660236,
+    "ratio": 2.1
+   },
+   "observation.tactile.digit_1": {
+    "kind": "tactile",
+    "codec": "ffv1",
+    "raw_bytes": 41702400,
+    "stored_bytes": 11273960,
+    "ratio": 3.7
+   },
+   "observation.has_mic": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 724,
+    "stored_bytes": 123,
+    "ratio": 5.89
+   },
+   "observation.state": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 5068,
+    "stored_bytes": 4347,
+    "ratio": 1.17
+   },
+   "observation.tactile.digit_1_background": {
+    "kind": "tactile",
+    "codec": "ffv1",
+    "raw_bytes": 41702400,
+    "stored_bytes": 11284795,
+    "ratio": 3.7
+   },
+   "observation.uniform": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 741376,
+    "stored_bytes": 656416,
+    "ratio": 1.13
+   },
+   "observation.imu_gyro": {
+    "kind": "state",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 32580,
+    "stored_bytes": 7204,
+    "ratio": 4.52
+   },
+   "action": {
+    "kind": "action",
+    "codec": "zstd-shuffle",
+    "raw_bytes": 5068,
+    "stored_bytes": 4757,
+    "ratio": 1.07
+   }
+  },
+  "episodes": [
+   0,
+   1,
+   2,
+   13,
+   15,
+   16
+  ],
+  "read_s": 1.41,
+  "pack_s": 1.19,
+  "shapes": {
+   "observation.audio.mic": [
+    882000,
+    1
+   ],
+   "observation.has_imu": [
+    20,
+    1
+   ],
+   "observation.tactile.digit_0_background": [
+    20,
+    240,
+    320,
+    3
+   ],
+   "observation.imu_euler": [
+    20,
+    45
+   ],
+   "observation.imu_acceleration": [
+    20,
+    45
+   ],
+   "observation.tactile.digit_0": [
+    20,
+    240,
+    320,
+    3
+   ],
+   "observation.asym": [
+    20,
+    1024
+   ],
+   "observation.asym_tac": [
+    20,
+    1024
+   ],
+   "observation.uniform_tac": [
+    20,
+    1024
+   ],
+   "observation.is_button_traj": [
+    20,
+    1
+   ],
+   "observation.mel_spectro": [
+    20,
+    128,
+    128
+   ],
+   "observation.tactile.digit_1": [
+    20,
+    240,
+    320,
+    3
+   ],
+   "observation.has_mic": [
+    20,
+    1
+   ],
+   "observation.state": [
+    20,
+    7
+   ],
+   "observation.tactile.digit_1_background": [
+    20,
+    240,
+    320,
+    3
+   ],
+   "observation.uniform": [
+    20,
+    1024
+   ],
+   "observation.imu_gyro": [
+    20,
+    45
+   ],
+   "action": [
+    20,
+    7
+   ]
+  },
+  "sample_rates": {
+   "observation.audio.mic": 44100.0
+  },
+  "alignment": {
+   "samples": 181,
+   "wrong_sample": [],
+   "streams": {
+    "observation.audio.mic": {
+     "sample_period_s": 2.2675736961463855e-05,
+     "worst_error_s": 3.8146972691777137e-07,
+     "within_one_period": true
+    },
+    "observation.tactile.digit_0_background": {
+     "sample_period_s": 0.20000000000000018,
+     "worst_error_s": 3.8146972691777137e-07,
+     "within_one_period": true
+    },
+    "observation.tactile.digit_0": {
+     "sample_period_s": 0.20000000000000018,
+     "worst_error_s": 3.8146972691777137e-07,
+     "within_one_period": true
+    },
+    "observation.tactile.digit_1": {
+     "sample_period_s": 0.20000000000000018,
+     "worst_error_s": 3.8146972691777137e-07,
+     "within_one_period": true
+    },
+    "observation.tactile.digit_1_background": {
+     "sample_period_s": 0.20000000000000018,
+     "worst_error_s": 3.8146972691777137e-07,
+     "within_one_period": true
+    }
+   }
+  }
+ },
+ "speech_audio": {
+  "utterances": 20,
+  "seconds": 187.7,
+  "flac": {
+   "bit_exact": true,
+   "mismatches": [],
+   "streams": {
+    "observation.audio.mic": {
+     "kind": "audio",
+     "codec": "flac",
+     "raw_bytes": 6005280,
+     "stored_bytes": 3537791,
+     "ratio": 1.7
+    }
+   }
+  },
+  "opus": {
+   "snr_db_median": 26.7,
+   "snr_db_min": 23.5,
+   "raw_bytes": 6005280,
+   "stored_bytes": 2611843,
+   "ratio": 2.3
+  }
+ },
+ "passed": true
+}
