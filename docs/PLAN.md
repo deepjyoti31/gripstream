@@ -465,6 +465,10 @@ device, delta-coded low-dim streams, a shared-memory batch ring) wait for these 
     the long GOP for whoever wants it). Done when: on real ALOHA cameras the default pack is
     at least 2x smaller than the v0.5 default compact pack at equal or higher PSNR, global
     shuffle is at least 4x faster than v0.5 compact, and packing is no more than 2x slower.
+    Result: tuning moved the default to CRF 48 with a 1 s GOP (the `balanced` profile; 0.5 s
+    gave only 1.6 to 1.9x). On 6 ALOHA episodes: 2.38x smaller, PSNR 38.91 vs 38.85 dB,
+    packing 1.12x slower, global shuffle 2.6x faster (missed: 4x). Interleave, the default
+    shuffle, runs 205 vs 228 samples/s. Recording and Jetson users keep `--codec h264`.
 
 ## Risks
 

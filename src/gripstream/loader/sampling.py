@@ -407,11 +407,11 @@ OPEN_SEGMENT_BYTES = 512 * 1024 * 1024  # decoder state an interleaving worker m
 
 def auto_open_segments(dataset: Any, budget: int = OPEN_SEGMENT_BYTES) -> int:
     """How many segments an interleaving worker keeps open: as many as fit `budget` bytes of
-    decoder state (`dataset.cursor_bytes()`), at least 16 and at most 1024."""
+    decoder state (`dataset.cursor_bytes()`), at least 8 and at most 1024."""
     per = int(getattr(dataset, "cursor_bytes", lambda: 0)() or 0)
     if per <= 0:
         return 64
-    return int(min(1024, max(16, budget // per)))
+    return int(min(1024, max(8, budget // per)))
 
 
 class InterleaveBatchSampler(ChunkBatchSampler):

@@ -16,6 +16,7 @@ import numpy.typing as npt
 from gripstream.depth import Intrinsics, PointCloudSpec, depth_in_metres, depth_to_cloud
 from gripstream.edits import EditPlan, Edits, Piece, load_edits
 from gripstream.format.reader import GsxDataset
+from gripstream.format.writer import PROFILE_GOP_SECONDS
 from gripstream.loader.language import LanguageConfig, LanguageTable
 from gripstream.loader.sampling import FrameIndex, nearest_indices
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
@@ -262,8 +263,11 @@ class GsxFrameDataset:
     def cursor_bytes(self) -> int:
         """Memory one open segment holds under `shuffle="interleave"`: a forward-only decoder
         per loaded camera, each about six decoded frames plus fixed overhead (measured: 2.7 MB
-        for a 480x640 H.264 stream)."""
+        for a 480x640 H.264 stream). AV1 counts four times that: a dav1d context holds
+        about twice the memory, and many of them side by side decode slower (on ALOHA, 8 open
+        segments ran 249 samples/s, 23 ran 183)."""
         meta = self.ds.manifest["streams"]
+        frames = 24 if self.ds.manifest.get("pack", {}).get("codec") == "av1" else 6
         total = 0
         for s in self.streams:
             if self.kinds[s] is not StreamKind.CAMERA:
@@ -271,7 +275,7 @@ class GsxFrameDataset:
             h, w = meta[s]["shape"][:2]
             if self.image_size is not None and s in self._src:
                 h, w = self.image_size
-            total += 6 * int(h) * int(w) * 3 // 2 + 256 * 1024
+            total += frames * int(h) * int(w) * 3 // 2 + 256 * 1024
         return total
 
     def use_cursors(self, max_open: int = 32) -> None:
@@ -295,9 +299,7 @@ class GsxFrameDataset:
         """(anchor frames per camera GOP, decoded bytes of one GOP over the loaded cameras)."""
         m = self.ds.manifest
         pack = m.get("pack", {})
-        gop_s = pack.get("gop_seconds") or {"compact": 4.0, "random_access": 0.5}.get(
-            pack.get("profile"), 1.0
-        )
+        gop_s = pack.get("gop_seconds") or PROFILE_GOP_SECONDS.get(pack.get("profile"), 1.0)
         meta = m["streams"]
         anchor_rate = float(meta[self.anchor]["rate_hz"]) or 1.0
         seg_bytes = 0
