@@ -63,6 +63,7 @@ __all__ = [
     "make_dataloader",
     "nearest_indices",
     "resolve_replicas",
+    "scale_images",
     "set_epoch",
     "yuv420_to_rgb",
 ]
@@ -70,6 +71,7 @@ __all__ = [
 _LAZY = {
     "GsxFrameDataset": "frames",
     "collate": "frames",
+    "scale_images": "frames",
     "NumpyLoader": "numpy",
     "LanguageConfig": "language",
     "LanguageTable": "language",

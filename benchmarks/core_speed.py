@@ -1,0 +1,153 @@
+"""Core speed checks (M49 to M51) on lerobot/aloha_static_coffee.
+
+    uv run python benchmarks/core_speed.py --source ../data/aloha_full --episodes 6 --check m49
+
+Packs the first `--episodes` episodes (4 cameras, 480x640, 50 Hz) once per pack setting into
+`--work` (reused on later runs) and measures, with action chunks of 16:
+
+- `m49`: worker cost of a sample with float images (the v0.5 default) and with uint8 images
+  (the M49 default), read in order and in a global shuffle on one core; the bytes a batch
+  moves from the workers; and DataLoader throughput (4 workers, batch 8) with float images
+  made in the workers against uint8 batches, which is what reaches the device when
+  `make_dataloader(device=...)` scales there (this machine has no GPU to scale on).
+
+`--source` is a LeRobot dataset folder (v3.0) or Hub repo id. Results go to
+`benchmarks/results/core_speed_<check>.json`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from gripstream.format import PackOptions
+from gripstream.format.writer import DatasetWriter
+from gripstream.ingest import open_dataset
+from gripstream.loader import GsxFrameDataset, GsxTorchDataset, make_dataloader
+
+HERE = Path(__file__).resolve().parent
+CHUNK = 16
+
+
+def packed(args: argparse.Namespace, label: str, opts: PackOptions) -> tuple[Path, dict[str, Any]]:
+    """Pack the first episodes with `opts` into work/label once; later runs reuse it."""
+    out = args.work / label
+    done = out / "pack.json"
+    if done.exists():
+        return out, json.loads(done.read_text())
+    reader = open_dataset(args.source)
+    n = min(args.episodes, reader.num_episodes)
+    t0 = time.perf_counter()
+    w = DatasetWriter(out, opts, reader.name)
+    w.source_format = reader.format_name
+    for i in range(n):
+        w.add(reader.read_episode(i))
+        print(f"[{label}] packed episode {i + 1}/{n}", flush=True)
+    m = w.close()
+    info = {
+        "pack_s": round(time.perf_counter() - t0, 1),
+        "bytes": int(m["total_bytes"]),
+        "episodes": int(m["num_episodes"]),
+        "frames": int(m["num_frames"]),
+    }
+    done.write_text(json.dumps(info))
+    return out, info
+
+
+def per_core(ds: GsxFrameDataset, order: str, n: int) -> float:
+    """Samples per second of `ds[i]` in this process (one core), after one warm-up read."""
+    rng = np.random.default_rng(0)
+    if order == "global":
+        idx = rng.permutation(len(ds))[:n]
+    else:
+        start = int(rng.integers(0, max(1, len(ds) - n)))
+        idx = np.arange(start, start + n)
+    ds[int(idx[0])]
+    t = time.perf_counter()
+    for i in idx:
+        ds[int(i)]
+    return n / (time.perf_counter() - t)
+
+
+def batch_bytes(batch: dict[str, Any]) -> int:
+    return sum(int(v.nbytes) for v in batch.values() if hasattr(v, "nbytes"))
+
+
+def loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any) -> float:
+    dl = make_dataloader(
+        ds, batch_size=batch, num_workers=4, shuffle=shuffle, seed=0, pin_memory=False, **kw
+    )
+    it = iter(dl)
+    for _ in range(3):  # worker start-up and first decodes are not part of the rate
+        next(it)
+    t = time.perf_counter()
+    n = 0
+    for _ in range(batches):
+        b = next(it, None)
+        if b is None:
+            break
+        n += len(b["frame_index"])
+    rate = n / (time.perf_counter() - t)
+    del it, dl
+    return rate
+
+
+def check_m49(args: argparse.Namespace) -> dict[str, Any]:
+    root, info = packed(args, "h264_compact", PackOptions(profile="compact"))
+    res: dict[str, Any] = {"pack": info}
+    one: dict[str, float] = {}
+    for dtype in ("float", None):
+        name = "float" if dtype else "uint8"
+        ds = GsxFrameDataset(root, chunk_len=CHUNK, image_dtype=dtype)
+        for order, n in (("sequential", args.samples), ("global", max(20, args.samples // 10))):
+            rate = per_core(ds, order, n)
+            one[f"{order}/{name}"] = round(rate, 1)
+            print(f"1 core {order:10s} {name:5s} {rate:7.1f} samples/s", flush=True)
+    res["per_core_samples_per_s"] = one
+    res["per_core_speedup_sequential"] = round(one["sequential/uint8"] / one["sequential/float"], 2)
+    # bytes that cross from the workers per batch of 8
+    sizes = {}
+    for dtype in ("float", None):
+        ds_t = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype=dtype)
+        item = ds_t[0]
+        sizes["float" if dtype else "uint8"] = 8 * batch_bytes(item)
+    res["worker_bytes_per_batch"] = sizes
+    res["bytes_ratio"] = round(sizes["float"] / sizes["uint8"], 2)
+    print(f"bytes per batch from the workers: {sizes} ({res['bytes_ratio']}x)", flush=True)
+    rates: dict[str, float] = {}
+    for shuffle in ("chunk", "global"):
+        for dtype in ("float", "uint8"):
+            name = f"{dtype}_batches"
+            ds_t = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype=dtype)
+            rate = loader_rate(ds_t, shuffle, args.batches)
+            rates[f"{shuffle}/{name}"] = round(rate, 1)
+            print(f"4 workers {shuffle:6s} {name:20s} {rate:7.1f} samples/s", flush=True)
+    res["loader_samples_per_s"] = rates
+    speedup = rates["chunk/uint8_batches"] / rates["chunk/float_batches"]
+    res["loader_speedup_chunk"] = round(speedup, 2)
+    return res
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default="lerobot/aloha_static_coffee")
+    ap.add_argument("--work", type=Path, default=Path("/tmp/core_speed"))
+    ap.add_argument("--episodes", type=int, default=6)
+    ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
+    ap.add_argument("--batches", type=int, default=60)
+    ap.add_argument("--check", choices=["m49"], default="m49")
+    args = ap.parse_args()
+    res = {"source": args.source, "episodes": args.episodes, "check": args.check}
+    res |= {"m49": check_m49}[args.check](args)
+    out = HERE / "results" / f"core_speed_{args.check}.json"
+    out.write_text(json.dumps(res, indent=2) + "\n")
+    print(f"wrote {out}")
+
+
+if __name__ == "__main__":
+    main()
