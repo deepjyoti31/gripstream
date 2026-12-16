@@ -47,10 +47,20 @@ from gripstream.record.recorder import SPILL_DIR, Recorder
 COMMANDS = ("start", "stop", "toggle", "discard", "save", "drop")
 
 
-def run_command(control: EpisodeControl, command: str) -> dict[str, Any]:
-    """Apply one command to the recorder; returns {"ok": bool, "message": str}."""
+def run_command(
+    control: EpisodeControl, command: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Apply one command to the recorder; returns {"ok": bool, "message": str}.
+
+    With an operator app on the control (`OperatorApp`), its commands apply instead: `save`
+    means keep and `drop` means discard, and `body` may carry the operator's name.
+    """
     rec = control.recorder
     cmd = command.strip().lower()
+    app = control.operator_app
+    if app is not None:
+        cmd = {"save": "keep", "drop": "discard"}.get(cmd, cmd)
+        return dict(app.command({**(body or {}), "command": cmd}))
     if cmd == "start":
         idx = control.start()
         return {"ok": idx is not None, "message": f"episode {idx} started"}
@@ -510,7 +520,9 @@ class StatusServer:
     """`GET /` (a page), `GET /status` (JSON) and `POST /command` for a running recorder.
 
     Commands are accepted from the same machine, or from anywhere when `token` is set and
-    sent along ({"command": "save", "token": "..."}).
+    sent along ({"command": "save", "token": "..."}). With an `OperatorApp`, `/` is the
+    operator app, `/info` the plain status page, and `GET /preview/<stream>` returns a camera
+    preview (it also needs the token as `?token=` when one is set).
     """
 
     def __init__(
@@ -520,10 +532,12 @@ class StatusServer:
         host: str = "127.0.0.1",
         port: int = 8765,
         token: str | None = None,
+        operator: Any = None,
     ) -> None:
         self.status = status
         self.control = control
         self.token = token
+        self.operator = operator
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -542,13 +556,37 @@ class StatusServer:
                 self._send(code, json.dumps(data, default=str).encode(), "application/json")
 
             def do_GET(self) -> None:  # noqa: N802
-                path = self.path.split("?", 1)[0]
-                if path == "/":
+                path, _, query = self.path.partition("?")
+                app = server.operator
+                if path == "/" and app is not None:
+                    from gripstream.record.operator import operator_page
+
+                    self._send(200, operator_page(), "text/html; charset=utf-8")
+                elif path in ("/", "/info"):
                     self._send(200, _PAGE.encode(), "text/html; charset=utf-8")
                 elif path == "/status":
                     self._json(200, server.status())
+                elif path.startswith("/preview/") and app is not None:
+                    self._preview(app, path, query)
                 else:
                     self._json(404, {"error": "not found"})
+
+            def _preview(self, app: Any, path: str, query: str) -> None:
+                from urllib.parse import parse_qs, unquote
+
+                from gripstream.record.live import encode_preview
+
+                if server.token is not None:
+                    given = parse_qs(query).get("token", [""])[0]
+                    if given != server.token:
+                        self._json(403, {"error": "previews need the token"})
+                        return
+                got = app.monitor.preview(unquote(path[len("/preview/") :]))
+                if got is None:
+                    self._json(404, {"error": "no frame yet"})
+                    return
+                body, ctype = encode_preview(got[0])
+                self._send(200, body, ctype)
 
             def do_POST(self) -> None:  # noqa: N802
                 if self.path.split("?", 1)[0] != "/command" or server.control is None:
@@ -568,7 +606,8 @@ class StatusServer:
                 if not allowed:
                     self._json(403, {"ok": False, "message": "commands need the token"})
                     return
-                self._json(200, run_command(server.control, str(body.get("command", ""))))
+                cmd = str(body.get("command", ""))
+                self._json(200, run_command(server.control, cmd, body))
 
         self.httpd = ThreadingHTTPServer((host, port), Handler)
         self.httpd.daemon_threads = True
@@ -605,9 +644,11 @@ class RecordService:
         status_port: int | None = None,
         status_token: str | None = None,
         status_file: str | Path | None = None,
+        operator: Any = None,
     ) -> None:
         self.recorder = recorder
         self.control = control
+        self.operator = operator  # an OperatorApp, served at / of the status page
         self.uploads = list(uploads or [])
         self.buttons = list(buttons or [])
         self.disk = DiskGuard(control, min_free_bytes) if min_free_bytes else None
@@ -615,7 +656,12 @@ class RecordService:
         self.status_file = Path(status_file) if status_file else None
         self.server = (
             StatusServer(
-                self.status, control, status_host or "127.0.0.1", status_port, status_token
+                self.status,
+                control,
+                status_host or "127.0.0.1",
+                status_port,
+                status_token,
+                operator=operator,
             )
             if status_port is not None
             else None
@@ -627,6 +673,8 @@ class RecordService:
             u.start()
         for b in self.buttons:
             b.start()
+        if self.operator is not None:
+            self.operator.start()
         if self.server is not None:
             self.server.start()
         return self
@@ -662,11 +710,15 @@ class RecordService:
             s["disk_free_bytes"] = self.disk.free
             s["disk_low"] = self.disk.low
         s["uploads"] = [u.info() for u in self.uploads]
+        if self.operator is not None:
+            s["operator"] = self.operator.status()
         return s
 
     def close(self, upload_timeout: float = 30.0) -> None:
         for b in self.buttons:
             b.stop()
+        if self.operator is not None:
+            self.operator.close()
         for u in self.uploads:
             u.stop(finish_timeout=upload_timeout)
         if self.server is not None:

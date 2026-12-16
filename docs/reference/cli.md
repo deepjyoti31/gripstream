@@ -768,6 +768,15 @@ gripstream record [OPTIONS] OUT
 | `--gpio-button` |  | Start/stop button on a GPIO value file (/sys/class/gpio/gpioN/value, pressed reads 0). Hold 2 s: save the newest take, or discard while recording. |
 | `--usb-button` |  | Start/stop button, pedal or keyboard: a /dev/input/event* device. |
 | `--button-key` |  | Key code for --usb-button (default: any key; 57 space, 28 enter). |
+| `--operator` |  | Serve the teleop operator app on the status page (port 8765 unless --status-port): prompts, previews, keep or discard, live warnings, operator stats. |
+| `--prompts` |  | Task prompts for the operator app: a text file (one per line) or JSON. |
+| `--prompt-repeats` | `1` | Kept episodes to record for each prompt. |
+| `--reset-time` | `0.0` | Operator app: reset countdown after each episode, in seconds. |
+| `--auto-next` |  | Operator app: start the next episode when the reset ends. |
+| `--min-length` |  | Live warning for episodes shorter than this many seconds. |
+| `--max-length` |  | Live warning while an episode runs longer than this many seconds. |
+| `--freeze-after` | `1.0` | Live warning when a camera repeats one frame this long (0: off). |
+| `--gripper-idle` | `15.0` | Live warning when no gripper column moves this long in an episode (0: off). |
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |

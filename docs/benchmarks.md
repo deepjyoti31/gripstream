@@ -244,6 +244,24 @@ state (state and action padded to 14 dims with masks). All episodes of these dat
 the standard quality profile, so the quality filters are exercised on flags in the unit
 tests. Results: `benchmarks/results/m38_catalog_real.json`.
 
+## Teleop operator app (M43)
+
+`benchmarks/m43_operator_pusht.py` records from LeRobot's PushT simulation (LeRobot 0.7.1,
+`gym-pusht`, 10 Hz, the scripted sweep of `examples/record_lerobot.py` as the teleoperator)
+with the operator app served as `record --operator` does, and drives the page in headless
+Chromium as two people: "ana" on a 1280x860 laptop screen and "bo" on an emulated iPhone 13.
+Results in `benchmarks/results/m43_operator_pusht.json` (4 cores, no GPU).
+
+| Check | Result |
+|---|---|
+| Prompted episodes in the dataset | 10 of 10, tasks equal to the prompts in queue order (2 discarded takes recorded again) |
+| Frozen camera planted, time until the page shows it | 1.29 s while recording, 1.28 and 1.29 s between episodes (1 s threshold plus the 250 ms poll) |
+| Per-operator stats on the page | ana 5 kept, 1 discarded, 12.4 s; bo 5 kept, 1 discarded, 14.0 s: equal to the script's own log and the manifest durations |
+| Record loop | 326 steps, none late, slowest 14.5 ms |
+
+Screenshots: `benchmarks/results/m43_operator_phone.png` (end of the session) and
+`m43_frozen_warning_phone.png`.
+
 ## Distributed packing at Open X-Embodiment scale (M42)
 
 `benchmarks/oxe_pack.py` packs Open X-Embodiment datasets with `--distributed local` on this
