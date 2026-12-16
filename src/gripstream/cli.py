@@ -215,6 +215,11 @@ def pack(
     depth_codec: str | None = typer.Option(
         None, help="Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger)."
     ),
+    audio_codec: str | None = typer.Option(
+        None,
+        help="Audio codec: flac (default, lossless for int16 audio) or opus (lossy, smaller; "
+        "8, 12, 16, 24 or 48 kHz). Other audio dtypes are stored with zstd.",
+    ),
     rendition: list[str] | None = typer.Option(
         None,
         "--rendition",
@@ -301,7 +306,16 @@ def pack(
     t0 = time.perf_counter()
     given = any(
         v is not None
-        for v in (profile, codec, crf, depth_resolution, depth_unit, depth_codec, rendition_mode)
+        for v in (
+            profile,
+            codec,
+            crf,
+            depth_resolution,
+            depth_unit,
+            depth_codec,
+            rendition_mode,
+            audio_codec,
+        )
     ) or bool(rendition)
     opts = (
         None  # keep the existing dataset's settings
@@ -316,6 +330,7 @@ def pack(
             depth_unit=depth_unit,
             renditions=tuple(rendition or ()),
             rendition_mode=rendition_mode or "stretch",
+            audio_codec=audio_codec or "flac",
         )
     )
     collector = None
@@ -1590,6 +1605,10 @@ app.command("pull")(pull_cmd)
 from gripstream.record.cli import record_cmd  # noqa: E402
 
 app.command("record")(record_cmd)
+
+from gripstream.play.cli import play_cmd  # noqa: E402
+
+app.command("play")(play_cmd)
 
 
 if __name__ == "__main__":

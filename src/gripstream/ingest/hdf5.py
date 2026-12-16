@@ -16,6 +16,13 @@ import numpy.typing as npt
 from gripstream.depth import as_depth
 from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.sensors import (
+    audio_rate,
+    even_times,
+    guess_sensor,
+    per_step_sensor,
+    sensor_stream_name,
+)
 
 
 def _h5py() -> Any:
@@ -74,6 +81,7 @@ class StreamMapping:
     path: str
     kind: StreamKind
     timestamps: str | None = None  # dataset path with per-sample timestamps in seconds
+    sample_rate: float | None = None  # audio: samples per second
 
 
 @dataclass
@@ -97,6 +105,7 @@ class HDF5Mapping:
                 path=s["path"],
                 kind=StreamKind(s.get("kind", "other")),
                 timestamps=s.get("timestamps"),
+                sample_rate=float(s["sample_rate"]) if s.get("sample_rate") else None,
             )
             for name, s in d["streams"].items()
         }
@@ -287,10 +296,18 @@ class HDF5Reader(Reader):
         action = np.asarray(g["actions"][()], dtype=np.float32)
         t = _uniform_timestamps(action.shape[0], fps)
         streams: dict[str, Stream] = {"action": Stream("action", StreamKind.ACTION, action, t)}
+        rates: dict[str, float] = {}
         if "obs" in g:
             for key in sorted(g["obs"].keys()):
                 ds = g["obs"][key]
-                if _is_image(ds):
+                sensor = guess_sensor(key, tuple(ds.shape[1:]), _is_image(ds))
+                if sensor is not None:
+                    name = sensor_stream_name(key, sensor)
+                    arr, ts, got = per_step_sensor(sensor, ds[()], t, 1.0 / fps)
+                    if "sample_rate" in got:
+                        rates[name] = float(got["sample_rate"])
+                    streams[name] = Stream(name, sensor, arr, ts)
+                elif _is_image(ds):
                     name = f"observation.images.{key}"
                     streams[name] = Stream(name, StreamKind.CAMERA, ds[()], t.copy())
                 elif _is_depth(key, ds):
@@ -316,15 +333,17 @@ class HDF5Reader(Reader):
                 task = json.loads(f["data"].attrs["env_args"]).get("env_name")
             except (ValueError, TypeError):
                 task = None
-        return Episode(
-            index=index, streams=streams, task=task, metadata={"demo": g.name.split("/")[-1]}
-        )
+        meta: dict[str, object] = {"demo": g.name.split("/")[-1]}
+        if rates:
+            meta["sample_rates"] = rates
+        return Episode(index=index, streams=streams, task=task, metadata=meta)
 
     def _read_mapping(self, g: Any, index: int) -> Episode:
         m = self.mapping
         assert m is not None
         fps = self.fps or m.fps
         streams: dict[str, Stream] = {}
+        rates: dict[str, float] = {}
         for name, sm in m.streams.items():
             if sm.path not in g:
                 raise KeyError(f"episode {index}: missing dataset {sm.path!r} for stream {name!r}")
@@ -335,18 +354,32 @@ class HDF5Reader(Reader):
                 data = np.asarray(raw)
             elif sm.kind is StreamKind.DEPTH:
                 data = as_depth(raw)
+            elif sm.kind in (StreamKind.TACTILE, StreamKind.AUDIO):
+                data = np.asarray(raw)  # stored as they are: lossless codecs per dtype
+                if sm.kind is StreamKind.AUDIO and data.ndim == 1:
+                    data = data.reshape(-1, 1)
             else:
                 data = np.asarray(raw, dtype=np.float32)
             if sm.timestamps is not None:
                 ts = np.asarray(g[sm.timestamps][()], dtype=np.float64)
                 ts = ts - ts[0] if ts.size else ts
+            elif sm.kind is StreamKind.AUDIO and sm.sample_rate:
+                ts = even_times(data.shape[0], sm.sample_rate)
+            elif sm.kind in (StreamKind.WRENCH, StreamKind.AUDIO) and data.ndim == 3:
+                # K readings (or an audio window) per step
+                steps = _uniform_timestamps(data.shape[0], fps)
+                data, ts, extra = per_step_sensor(sm.kind, data, steps, 1.0 / fps, sm.sample_rate)
+                rates.update({name: extra["sample_rate"]} if "sample_rate" in extra else {})
             else:
                 ts = _uniform_timestamps(data.shape[0], fps)
+            if sm.kind is StreamKind.AUDIO and name not in rates:
+                rates[name] = float(sm.sample_rate or audio_rate(ts))
             streams[name] = Stream(name, sm.kind, data, ts)
         task = m.task
         if m.task_attr is not None and m.task_attr in g.attrs:
             task = _as_str(g.attrs[m.task_attr])
-        return Episode(index=index, streams=streams, task=task)
+        meta: dict[str, object] = {"sample_rates": rates} if rates else {}
+        return Episode(index=index, streams=streams, task=task, metadata=meta)
 
 
 def _export_map(file: Path) -> ExportMap | None:
