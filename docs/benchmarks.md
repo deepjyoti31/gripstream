@@ -261,3 +261,27 @@ Results in `benchmarks/results/m43_operator_pusht.json` (4 cores, no GPU).
 
 Screenshots: `benchmarks/results/m43_operator_phone.png` (end of the session) and
 `m43_frozen_warning_phone.png`.
+
+## Distributed packing at Open X-Embodiment scale (M42)
+
+`benchmarks/oxe_pack.py` packs Open X-Embodiment datasets with `--distributed local` on this
+4-core, 15 GB machine, every worker reading its episodes straight from
+`gs://gresearch/robotics` (anonymous; about 158 MB/s from the container). H.264 cameras,
+compact profile.
+
+| Check | Result |
+| --- | --- |
+| 10 whole datasets, 4 workers (tokyo_u_lsmo, asu_table_top, ucsd_kitchen, austin_buds, columbia_cairlab_pusht_real, dlr_edan, ucsd_pick_and_place, berkeley_cable_routing, jaco_play, berkeley_fanuc) | 4,814 episodes, 348,702 frames, 36.9 GB of TFRecords to 692 MB in 846 s (43.6 MB/s read) |
+| 14 datasets, first 24 episodes each (adds austin_sailor, viola, stanford_hydra, toto) | 336 episodes, 14.3 GB to 325 MB in 350 s |
+| austin_buds (50 episodes), 1 worker vs 4, one encoder thread and no read-ahead each | 116.3 s vs 37.2 s: 3.13x |
+| same, with one episode of read-ahead per worker | 97.9 s vs 34.4 s: 2.85x (a read-ahead worker already uses more than one core) |
+| same, single-process `pack` with all threads vs 4 workers | 52.4 s vs 34.4 s: 1.52x |
+| ucsd_kitchen (24 episodes, FFV1): single process vs 4 workers | same fingerprint |
+| same, one worker killed with SIGKILL during a unit | 9 attempts for 8 units (1 redone), same fingerprint |
+
+Threads inside one process scale poorly here because PyAV holds the GIL while it encodes, so
+worker processes are the way to use more cores even on one machine. A real Ray 2.61 run
+(local cluster, 3 workers) gives the single-process fingerprint, and a Ray worker killed
+during a unit is retried by Ray and loses only that unit. Results:
+`benchmarks/results/oxe_pack.json` (scaling, fingerprint, 14 datasets) and
+`benchmarks/results/oxe_pack_full.json` (10 whole datasets).

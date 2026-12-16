@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -164,6 +165,8 @@ def _leaves(feature: dict[str, Any], prefix: str = "") -> list[_Leaf]:
     if "tensor" in feature:
         t = feature["tensor"]
         dims = tuple(int(d) for d in t.get("shape", {}).get("dimensions", []))
+        if t["dtype"] == "string":  # RT-1 era datasets keep instructions as string tensors
+            return [_Leaf(prefix, "text", dims, "string")]
         return [_Leaf(prefix, "tensor", dims, t["dtype"], t.get("encoding", "none"))]
     raise ValueError(f"unsupported TFDS feature at {prefix!r}: {cls}")
 
@@ -275,6 +278,62 @@ def find_tfds_dir(path: Path) -> Path | None:
     return None
 
 
+def remote_fs(url: str, storage_options: dict[str, Any] | None = None) -> tuple[Any, str]:
+    """fsspec file system and path for `url`. Google Cloud Storage reads anonymously (public
+    buckets such as `gs://gresearch/robotics`) unless credentials or options are given."""
+    try:
+        import fsspec
+    except ImportError as e:  # pragma: no cover
+        raise ImportError(
+            "reading from a URL needs fsspec: pip install 'gripstream[remote]' (plus "
+            "'gripstream[gcs]' or '[s3]' for buckets)"
+        ) from e
+    opts = dict(storage_options or {})
+    protocol = url.split("://", 1)[0].lower()
+    if (
+        protocol in ("gs", "gcs")
+        and not opts
+        and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    ):
+        opts["token"] = "anon"
+    fs, path = fsspec.core.url_to_fs(url, **opts)
+    return fs, str(path)
+
+
+def find_tfds_url(url: str, storage_options: dict[str, Any] | None = None) -> str | None:
+    """Like `find_tfds_dir` for a URL: the version folder (highest wins), as a URL, or None."""
+    fs, root = remote_fs(url, storage_options)
+    root = root.rstrip("/")
+    protocol = url.split("://", 1)[0]
+    base = url.rstrip("/")
+
+    def has(p: str) -> bool:
+        try:
+            return bool(fs.exists(f"{p}/features.json")) and bool(
+                fs.exists(f"{p}/dataset_info.json")
+            )
+        except Exception:
+            return False
+
+    if has(root):
+        return base
+    for pattern in ("*/features.json", "*/*/features.json"):
+        try:
+            found = [str(p).rsplit("/", 1)[0] for p in fs.glob(f"{root}/{pattern}")]
+        except Exception:  # HTTP(S) cannot list
+            return None
+        found = [p for p in found if has(p)]
+        if found:
+            found.sort(
+                key=lambda p: [
+                    int(x) if x.isdigit() else x for x in p.rsplit("/", 1)[-1].split(".")
+                ]
+            )
+            rel = found[-1][len(root) :].lstrip("/")
+            return f"{base}/{rel}" if protocol else found[-1]
+    return None
+
+
 @dataclass
 class _RecordRef:
     file: Path
@@ -300,10 +359,21 @@ class RLDSReader(Reader):
     _info: dict[str, Any] = field(init=False, repr=False)
     _step_leaves: list[tuple[str, _Leaf]] = field(init=False, repr=False)
     _records: list[_RecordRef] = field(init=False, repr=False)
+    storage_options: dict[str, Any] | None = None
+    _fs: Any = field(default=None, init=False, repr=False)
+    _root: str = field(default="", init=False, repr=False)
+    _remote_files: list[str] = field(default_factory=list, init=False, repr=False)
+    _remote_index: dict[int, list[tuple[int, int]]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    _file_counts: list[int] = field(default_factory=list, init=False, repr=False)
 
     format_name = "rlds"
 
     def __post_init__(self) -> None:
+        if isinstance(self.path, str) and "://" in self.path and not self.path.startswith("file:"):
+            self._init_remote(self.path)
+            return
         self.path = Path(self.path)
         found = find_tfds_dir(self.path)
         if found is None:
@@ -311,24 +381,119 @@ class RLDSReader(Reader):
         self._dir = found
         self._info = json.loads((found / "dataset_info.json").read_text())
         map_file = found / "gripstream.json"
-        if map_file.exists():
-            self._export = ExportMap.parse(map_file.read_text())
+        self._setup(
+            json.loads((found / "features.json").read_text()),
+            map_file.read_text() if map_file.exists() else None,
+            str(found),
+        )
+        files = sorted(found.glob(f"*-{self.split}.tfrecord*"))
+        if not files:
+            raise FileNotFoundError(
+                f"{found}: no TFRecord files for split {self.split!r}; splits: {self._splits()}"
+            )
+        self._records = [_RecordRef(f, off, ln) for f in files for off, ln in index_tfrecord(f)]
+        counts: dict[Path, int] = {}
+        for r in self._records:
+            counts[r.file] = counts.get(r.file, 0) + 1
+        self._file_counts = [counts.get(f, 0) for f in files]
+
+    def _splits(self) -> list[str]:
+        return sorted({s["name"] for s in self._info.get("splits", [])})
+
+    def _setup(self, features: dict[str, Any], export_map: str | None, where: str) -> None:
+        if export_map is not None:
+            self._export = ExportMap.parse(export_map)
         if self.fps is None:
             self.fps = (self._export.fps if self._export is not None else 0.0) or 10.0
-        features = json.loads((found / "features.json").read_text())
         leaves = _leaves(features)
         self._step_leaves = [
             (lf.path.removeprefix("steps/"), lf) for lf in leaves if lf.path.startswith("steps/")
         ]
         if not self._step_leaves:
-            raise ValueError(f"{found}: features.json has no 'steps'; is this an RLDS dataset?")
-        files = sorted(found.glob(f"*-{self.split}.tfrecord*"))
-        if not files:
-            splits = sorted({s["name"] for s in self._info.get("splits", [])})
-            raise FileNotFoundError(
-                f"{found}: no TFRecord files for split {self.split!r}; splits: {splits}"
+            raise ValueError(f"{where}: features.json has no 'steps'; is this an RLDS dataset?")
+
+    def _init_remote(self, url: str) -> None:
+        """Read the dataset straight from object storage or HTTP(S) through fsspec.
+
+        File names and per-file episode counts come from `dataset_info.json` (TFDS records
+        `shardLengths`), so nothing is listed or scanned up front; a file's record offsets are
+        read from its record headers (ranged reads) the first time one of its episodes is
+        needed. Each episode is then one ranged read.
+        """
+        fs, root = remote_fs(url, self.storage_options)
+        found = find_tfds_url(url, self.storage_options)
+        if found is None:
+            raise FileNotFoundError(f"{url}: no features.json and dataset_info.json")
+        root = fs._strip_protocol(found) if hasattr(fs, "_strip_protocol") else found
+        self._fs, self._root = fs, str(root).rstrip("/")
+        self._dir = Path(self._root)
+        self._info = json.loads(fs.cat_file(f"{self._root}/dataset_info.json"))
+        export_map = None
+        if fs.exists(f"{self._root}/gripstream.json"):
+            export_map = fs.cat_file(f"{self._root}/gripstream.json").decode()
+        features = json.loads(fs.cat_file(f"{self._root}/features.json"))
+        self._setup(features, export_map, url)
+        split = next((s for s in self._info.get("splits", []) if s["name"] == self.split), None)
+        name = str(self._info.get("name") or "")
+        lengths = [int(x) for x in (split or {}).get("shardLengths", [])]
+        if split is not None and lengths and name:
+            n = len(lengths)
+            fmt = str(self._info.get("fileFormat") or "tfrecord")
+            self._remote_files = [
+                f"{self._root}/{name}-{self.split}.{fmt}-{i:05d}-of-{n:05d}" for i in range(n)
+            ]
+            self._file_counts = lengths
+        else:
+            self._remote_files = sorted(
+                str(p) for p in fs.glob(f"{self._root}/*-{self.split}.tfrecord*")
             )
-        self._records = [_RecordRef(f, off, ln) for f in files for off, ln in index_tfrecord(f)]
+            if not self._remote_files:
+                raise FileNotFoundError(
+                    f"{url}: no TFRecord files for split {self.split!r}; splits: {self._splits()}"
+                )
+            self._file_counts = [len(self._index_remote(i)) for i in range(len(self._remote_files))]
+        self._records = []
+
+    def _index_remote(self, file_index: int) -> list[tuple[int, int]]:
+        cached = self._remote_index.get(file_index)
+        if cached is not None:
+            return cached
+        path = self._remote_files[file_index]
+        count = self._file_counts[file_index] if self._file_counts else None
+        size = None if count is not None else int(self._fs.size(path))
+        out: list[tuple[int, int]] = []
+        pos = 0
+        while (count is None or len(out) < count) and (size is None or pos < size):
+            head = self._fs.cat_file(path, pos, pos + 12)
+            if len(head) < 12:
+                if not head and count is None:
+                    break
+                raise ValueError(f"{path}: truncated record header at byte {pos}")
+            (length,) = _U64.unpack_from(head)
+            out.append((pos + 12, length))
+            pos += 12 + length + 4
+        self._remote_index[file_index] = out
+        return out
+
+    def _locate(self, index: int) -> tuple[int, int]:
+        """(file index, record index in that file) of episode `index`."""
+        import bisect
+
+        starts = self._file_starts()
+        f = bisect.bisect_right(starts, index) - 1
+        return f, index - starts[f]
+
+    def _file_starts(self) -> list[int]:
+        starts, total = [], 0
+        for c in self._file_counts:
+            starts.append(total)
+            total += c
+        return starts
+
+    def unit_boundaries(self) -> list[int]:
+        """Episode positions where a new TFRecord file starts (work units for distributed
+        packing keep to whole files, so each worker reads a file front to back)."""
+        return [s for s, c in zip(self._file_starts(), self._file_counts, strict=True) if c]
 
     @property
     def name(self) -> str:
@@ -336,13 +501,26 @@ class RLDSReader(Reader):
 
     @property
     def num_episodes(self) -> int:
+        if self._fs is not None:
+            return int(sum(self._file_counts))
         return len(self._records)
 
+    def _source_file(self, index: int) -> str:
+        if self._fs is not None:
+            return self._remote_files[self._locate(index)[0]]
+        return str(self._records[index].file)
+
     def read_raw(self, index: int) -> dict[str, list[bytes] | npt.NDArray[Any]]:
+        if self._fs is not None:
+            if not 0 <= index < self.num_episodes:
+                raise IndexError(index)
+            f, k = self._locate(index)
+            off, ln = self._index_remote(f)[k]
+            return parse_example(self._fs.cat_file(self._remote_files[f], off, off + ln))
         ref = self._records[index]
-        with open(ref.file, "rb") as f:
-            f.seek(ref.offset)
-            buf = f.read(ref.length)
+        with open(ref.file, "rb") as fh:
+            fh.seek(ref.offset)
+            buf = fh.read(ref.length)
         return parse_example(buf)
 
     def read_episode(self, index: int) -> Episode:
@@ -399,7 +577,7 @@ class RLDSReader(Reader):
             if data.shape[0] != n:
                 raise ValueError(f"episode {index}, {name}: {data.shape[0]} steps, expected {n}")
             streams[name] = Stream(name, kind, data, t.copy())
-        metadata: dict[str, object] = {"source_file": str(self._records[index].file)}
+        metadata: dict[str, object] = {"source_file": self._source_file(index)}
         if m is not None:
             metadata.update(m.metadata())
         for key, raw in ex.items():
