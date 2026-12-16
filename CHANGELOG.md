@@ -134,6 +134,21 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   writes the manifest last and resumes after drops. `--ros-python python3` runs the ROS node
   in JetPack 5's Python 3.8 and passes messages over a pipe.
   `benchmarks/record_service_soak.py` is the 8 hour soak with kills and link cuts.
+- Deploy-time preprocessing (M33): `gripstream.deploy.Preprocessor` applies the training
+  loader's transforms to live observations (resize, layout, dtype, normalisation,
+  observation history with pad masks, language tokens), un-normalises action chunks and runs
+  them through an `ActionQueue` (open-loop chunks or ACT temporal ensembling). NumPy only;
+  saved as `preprocessor.json` (the training examples write it next to `--save`
+  checkpoints); `input_spec()` for ONNX and TensorRT; `examples/eval_pusht.py`;
+  `benchmarks/deploy_check.py` times it on the robot computer.
+- Loaders take `normalize={stream: mode}` with LeRobot's modes (`mean_std`, `min_max`,
+  `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
+  stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
+  "numpy"); without PyAV it falls back to a NumPy area filter.
+
+### Changed
+- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
+  `max(std, 1e-8)`; values differ only in the last bits.
 
 ### Changed
 - `gripstream pack` and `PackOptions()` default to AV1 with the `balanced` profile (was h264

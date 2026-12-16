@@ -512,9 +512,12 @@ def test_team_concurrent_reviewers_lose_no_writes(team: tuple[str, Path], datase
             body = {"rating": plan[name][pos], "tags": [f"by-{name}"]}
         return clients[name].call("PUT", f"/api/datasets/synth/episodes/{pos}/annotation", body)[0]
 
-    jobs = [(n, p, r) for r in (0, 1) for p in range(6) for n in plan]
-    with ThreadPoolExecutor(8) as pool:
-        assert set(pool.map(rate, jobs)) == {200}
+    # A PUT replaces the reviewer's annotation, so each round finishes before the next starts:
+    # in one pool, a round-0 note could land after the same reviewer's round-1 rating.
+    for r in (0, 1):
+        jobs = [(n, p, r) for p in range(6) for n in plan]
+        with ThreadPoolExecutor(8) as pool:
+            assert set(pool.map(rate, jobs)) == {200}
 
     reviews = json.loads((dataset / "reviews.json").read_text())["episodes"]
     for name, ratings in plan.items():

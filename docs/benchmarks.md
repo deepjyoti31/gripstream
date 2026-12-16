@@ -218,6 +218,53 @@ cameras, 30 fps), packed with `--profile random_access`.
 Only the H.264 chunks a cut or trim passes through are decoded and encoded again; every other
 chunk is copied byte for byte. Results: `benchmarks/results/m37_edits_browser.json`.
 
+## Deploy-time preprocessing (M33)
+
+`benchmarks/m33_deploy_replay.py` decodes source episodes as a robot would see them (camera
+frames straight from the LeRobot videos, state from the parquet), feeds them step by step
+through a `Preprocessor` built with the training loader's settings and compares every step
+with the loader's sample for the same frame. Results in
+`benchmarks/results/m33_deploy_replay.json`; 4 cores, no GPU.
+
+| Dataset | Settings | Steps | Low-dim and pad masks | Camera PSNR (min / mean) | `prepare()` |
+| --- | --- | --- | --- | --- | --- |
+| lerobot/pusht, 5 eps | 2 obs steps, 96x96, min-max | 494 | 3,952 / 3,952 bit-exact | 36.5 / 39.2 dB | 0.12 ms |
+| lerobot/svla_so101_pickplace, 5 eps | 2 obs steps, 2 cameras 480x640 to 224x224, mean/std | 1,261 | 7,566 / 7,566 bit-exact | 41.8 / 43.2 dB | 2.3 ms |
+
+The camera difference is the video codec: the loader reads frames that went through H.264
+once more when packed. With lossless FFV1 shards (the unit tests) cameras match bit for bit
+too, with and without stored renditions.
+
+`benchmarks/m33_pusht_sim.py` runs LeRobot's pretrained `lerobot/diffusion_pusht` closed-loop
+in the PushT simulator twice per episode from the same seeds: once through LeRobot's own
+evaluation path (`preprocess_observation`, the policy's saved pre- and post-processors and
+`select_action` queues), once with raw observations through a `Preprocessor` built from the
+packed `lerobot/pusht` (2 observation steps, min-max state and action, mean/std images with
+the checkpoint's stats) and `Preprocessor.act` handling the 16-step chunk (8 actions per
+query). Results in `benchmarks/results/m33_pusht_sim.json`.
+
+| Path | Episodes | Success | Same outcome | Largest action difference |
+| --- | --- | --- | --- | --- |
+| LeRobot's preprocessing | 10 | 5 / 10 | | |
+| gripstream `Preprocessor` | 10 | 5 / 10 | 10 / 10 | 0 over 2,430 steps |
+
+Both paths drew the same diffusion noise, and every one of the 2,430 actions was the same
+bit for bit, so the success rates are the same by construction. (The checkpoint's model card
+reports 65.4% over 500 episodes; 10 episodes is a small sample. Each episode takes about 3
+minutes per path on this CPU.)
+
+The policies trained by `examples/` need far more CPU time than this machine has to reach a
+useful success rate on PushT (the pretrained policy took 175,000 steps), so the closed-loop
+check uses LeRobot's pretrained checkpoint; `examples/eval_pusht.py` runs the examples'
+policies the same way from the `preprocessor.json` their training writes.
+
+`benchmarks/deploy_check.py` times `prepare()` on the machine it runs on: on this x86 cloud
+machine, three 480x640 cameras resized to 224x224 with mean/std, a 14-dim state and two
+observation steps take 3.9 ms per step (p95 4.9 ms) with PyAV, 4.6 ms with OpenCV on 3 threads and 15.7 ms with the NumPy filter; resizing is about 85% of it. The M33 target (at most 5 ms on a
+Jetson Xavier NX) is still to be measured on the board. Its ARM cores are slower than this
+machine's, so CPU resizing of three 480x640 cameras will probably not fit in 5 ms there;
+setting the cameras to capture at the training size (or close to it) removes most of the cost.
+
 ## Dataset catalog (M38)
 
 `benchmarks/m38_catalog_real.py` links five packed real datasets into a scratch folder and

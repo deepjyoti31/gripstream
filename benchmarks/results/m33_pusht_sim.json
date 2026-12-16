@@ -1,0 +1,110 @@
+{
+ "episodes": 10,
+ "lerobot_success_rate": 0.5,
+ "gripstream_success_rate": 0.5,
+ "same_outcome": 10,
+ "max_action_diff": 0.0,
+ "policy": "/home/user/data/diffusion_pusht",
+ "episodes_detail": [
+  {
+   "seed": 1000,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 205,
+   "gripstream_steps": 205,
+   "max_action_diff": 0.0,
+   "lerobot_s": 237.5,
+   "gripstream_s": 411.3
+  },
+  {
+   "seed": 1001,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 276.7,
+   "gripstream_s": 300.5
+  },
+  {
+   "seed": 1002,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 272,
+   "gripstream_steps": 272,
+   "max_action_diff": 0.0,
+   "lerobot_s": 216.1,
+   "gripstream_s": 193.8
+  },
+  {
+   "seed": 1003,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 278.9,
+   "gripstream_s": 214.5
+  },
+  {
+   "seed": 1004,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 155,
+   "gripstream_steps": 155,
+   "max_action_diff": 0.0,
+   "lerobot_s": 113.0,
+   "gripstream_s": 107.6
+  },
+  {
+   "seed": 1005,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 208.2,
+   "gripstream_s": 192.8
+  },
+  {
+   "seed": 1006,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 208.7,
+   "gripstream_s": 214.0
+  },
+  {
+   "seed": 1007,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 162,
+   "gripstream_steps": 162,
+   "max_action_diff": 0.0,
+   "lerobot_s": 122.1,
+   "gripstream_s": 126.3
+  },
+  {
+   "seed": 1008,
+   "lerobot_success": false,
+   "gripstream_success": false,
+   "lerobot_steps": 300,
+   "gripstream_steps": 300,
+   "max_action_diff": 0.0,
+   "lerobot_s": 218.0,
+   "gripstream_s": 219.7
+  },
+  {
+   "seed": 1009,
+   "lerobot_success": true,
+   "gripstream_success": true,
+   "lerobot_steps": 136,
+   "gripstream_steps": 136,
+   "max_action_diff": 0.0,
+   "lerobot_s": 92.9,
+   "gripstream_s": 89.0
+  }
+ ]
+}

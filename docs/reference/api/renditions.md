@@ -12,6 +12,10 @@ Smaller stored copies of camera and depth streams. The guide is
 
 ::: gripstream.renditions.resize_frames
 
+::: gripstream.renditions.resize_backend
+
+::: gripstream.renditions.resize_rgb_numpy
+
 ::: gripstream.renditions.geometry
 
 ::: gripstream.renditions.Geometry

@@ -106,6 +106,22 @@ def load(
     raise ValueError(f"unknown source {source!r}: use gsx:PATH or lerobot:PATH")
 
 
+def save_preprocessor(
+    source: str, delta: dict[str, list[float]], checkpoint: Path, n_action_steps: int | None = None
+) -> Path | None:
+    """Write `<checkpoint>.preprocessor.json`: the loader settings of this run as a
+    `gripstream.deploy.Preprocessor`, so the policy runs on a robot with the same inputs."""
+    kind, _, path = source.partition(":")
+    if kind != "gsx":
+        return None
+    from gripstream.deploy import Preprocessor
+
+    pre = Preprocessor.from_dataset(
+        path, delta_timestamps=delta, streams=list(delta), n_action_steps=n_action_steps
+    )
+    return pre.save(checkpoint.with_suffix(".preprocessor.json"))
+
+
 def _flat(x: Any) -> list[float]:
     return [float(v) for v in torch.as_tensor(x).flatten()]
 

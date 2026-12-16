@@ -30,7 +30,15 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from data import LossOf, camera_key, ddp, load, probe_fps, rank_mean  # noqa: E402
+from data import (  # noqa: E402
+    LossOf,
+    camera_key,
+    ddp,
+    load,
+    probe_fps,
+    rank_mean,
+    save_preprocessor,
+)
 from models import DiffusionConfig, DiffusionPolicy  # noqa: E402
 
 from gripstream.loader.distributed import destroy_distributed, init_distributed  # noqa: E402
@@ -144,8 +152,19 @@ def main() -> None:
     if log:
         log.close()
     if args.save and main_rank:
-        torch.save({"config": cfg.__dict__, "state_dict": policy.state_dict()}, args.save)
+        torch.save(
+            {
+                "policy": "diffusion",
+                "camera": cam,
+                "config": cfg.__dict__,
+                "state_dict": policy.state_dict(),
+            },
+            args.save,
+        )
         print(f"saved {args.save}")
+        pre = save_preprocessor(args.data, delta, args.save, cfg.n_action_steps)
+        if pre:
+            print(f"saved {pre} (inputs for gripstream.deploy.Preprocessor)")
     destroy_distributed()
 
 

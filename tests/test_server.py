@@ -409,7 +409,10 @@ def test_sign_in_and_dataset_visibility(server: tuple[str, FakeIdP, Path]) -> No
     assert dave.call("GET", "/api/datasets")[1]["datasets"] == []
     # A forged or tampered session cookie is not a session.
     forged = Browser(base, idp)
-    forged.cookies["gs_session"] = alice.cookies["gs_session"][:-2] + "AA"
+    # Change the signature's first character: all of its bits count (the last character's low
+    # bits do not, so changing only the tail could leave the signature as it was).
+    data, mac = alice.cookies["gs_session"].split(".")
+    forged.cookies["gs_session"] = f"{data}.{'B' if mac[0] == 'A' else 'A'}{mac[1:]}"
     assert forged.call("GET", "/api/datasets")[0] == 401
     logins = [e for e in _audit(tmp) if e.get("action") == "login"]
     assert {e["user"] for e in logins} == {"alice", "bob", "carol", "dave"}

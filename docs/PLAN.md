@@ -301,7 +301,13 @@ is met by that script's output. Each format change bumps `FORMAT_VERSION` and is
     identical to the training loader's samples (bit-exact low-dim, cameras within the PSNR
     floor), and a policy trained by `examples/` runs closed-loop on the LeRobot PushT sim at
     the same success rate as with LeRobot's own preprocessing, and on the Xavier NX the
-    preprocessor adds at most 5 ms per step at 3 cameras.
+    preprocessor adds at most 5 ms per step at 3 cameras. (done except the Xavier NX timing: replayed
+    PushT and SO-101 episodes give bit-exact low-dim inputs and cameras at 36.5 dB or more,
+    the codec's cost; in the PushT sim LeRobot's pretrained `diffusion_pusht` gives the same
+    actions bit for bit through the preprocessor as through LeRobot's own path, 5/10 successes
+    each, since CPU-trained `examples/` policies do not reach a useful success rate here.
+    `benchmarks/deploy_check.py` gives 3.9 ms per step for 3 cameras on the x86 build machine;
+    Deep runs it on the board. See `benchmarks.md`.)
 35. **M34 Real GPU check.** Run `benchmarks/gpu_check.py` from M28 on a rented 2-GPU NVIDIA
     machine (Deep's call when and where) and fix what it finds; add GPU loader numbers to
     `benchmarks.md`. Done when: `gpu_check.json` reports a 2-GPU DDP epoch that sees every
