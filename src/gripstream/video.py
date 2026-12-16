@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import io
 import struct
 import threading
@@ -534,6 +535,78 @@ class PacketDecoder:
         finally:
             ctx.flush_buffers()
         return frames
+
+
+class ChunkCursor:
+    """Decodes one packet chunk forward only, on its own decoder, keeping the last `keep`
+    frames.
+
+    Reading frames of a chunk in increasing order costs one decode per frame, and the
+    decoder state is all the memory a chunk in progress holds (no decoded GOP in a cache), so
+    many chunks can be open at once: that is what `shuffle="interleave"` reads with. `frame(k)`
+    returns None when frame `k` is behind the kept window (the caller decodes it another way).
+    """
+
+    def __init__(
+        self, chunk: bytes, codec: str, size: tuple[int, int], keep: int = 2, threads: int = 1
+    ) -> None:
+        av = _av()
+        extradata, self._packets = split_packets(chunk)
+        err: Exception | None = None
+        self._ctx: Any = None
+        for name in DECODERS.get(codec, (codec,)):
+            try:
+                ctx = av.CodecContext.create(name, "r")
+                if extradata:
+                    ctx.extradata = extradata
+                ctx.height, ctx.width = size
+                ctx.thread_count = threads
+                ctx.open()
+                self._ctx = ctx
+                break
+            except Exception as e:  # noqa: BLE001  decoder missing in this FFmpeg build
+                err = e
+        if self._ctx is None:
+            raise RuntimeError(f"no working {codec} decoder in this FFmpeg build") from err
+        self.count = len(self._packets)
+        self.keep = max(1, keep)
+        self._next_packet = 0
+        self._frames: collections.deque[Any] = collections.deque()
+        self._decoded = 0  # frames decoded so far; the kept ones end at this index
+        self.nbytes = 0
+
+    @property
+    def first_kept(self) -> int:
+        return self._decoded - len(self._frames)
+
+    def can_serve(self, k: int) -> bool:
+        return k >= self.first_kept
+
+    def frame(self, k: int) -> Any:
+        """Frame `k` (0-based within the chunk) as an av.VideoFrame, or None if it is behind
+        the kept window."""
+        if k < self.first_kept or k >= self.count:
+            return None
+        av = _av()
+        while self._decoded <= k:
+            if self._next_packet < self.count:
+                got = self._ctx.decode(av.Packet(self._packets[self._next_packet]))
+                self._next_packet += 1
+            else:
+                got = self._ctx.decode(None)
+                if not got:
+                    return None
+            for f in got:
+                self._frames.append(f)
+                self._decoded += 1
+            while len(self._frames) > self.keep and self.first_kept < k:
+                self._frames.popleft()
+        return self._frames[k - self.first_kept]
+
+    def close(self) -> None:
+        self._frames.clear()
+        self._ctx = None
+        self._packets = []
 
 
 def _hw_label(codec: str, size: tuple[int, int]) -> str:

@@ -268,8 +268,10 @@ class MixtureDataset:
         """The sampler `NumpyLoader` and `make_dataloader` use for this dataset."""
         if shuffle == "chunk":
             raise ValueError("shuffle='chunk' is not supported for mixtures; use 'block'")
+        if shuffle == "interleave":  # the loaders' default; mixtures draw blocks per source
+            shuffle = "block"
         if shuffle not in ("block", "global", None):
-            raise ValueError("shuffle must be 'block', 'global' or None")
+            raise ValueError("shuffle must be 'interleave', 'block', 'global' or None")
         return MixtureSampler(
             self,
             seed=seed,

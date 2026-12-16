@@ -14,6 +14,7 @@ from gripstream.loader.mixture import MixtureDataset
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
+    InterleaveBatchSampler,
     RandomSampler,
     SequentialSampler,
 )
@@ -67,6 +68,11 @@ class ChunkShuffleBatchSampler(ChunkBatchSampler, Sampler[list[int]]):
     """`ChunkBatchSampler` as a torch batch Sampler: one GOP pool per DataLoader worker."""
 
 
+class InterleaveShuffleBatchSampler(InterleaveBatchSampler, Sampler[list[int]]):
+    """`InterleaveBatchSampler` as a torch batch Sampler: many chunks read side by side per
+    DataLoader worker."""
+
+
 class DistributedRandomSampler(RandomSampler, Sampler[int]):
     """`RandomSampler` as a torch Sampler: a uniform shuffle, split across ranks."""
 
@@ -97,6 +103,7 @@ def make_dataloader(
     decode_threads: int = ...,
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
+    open_segments: int = ...,
 ) -> DataLoader[Batch]: ...
 
 
@@ -119,13 +126,14 @@ def make_dataloader(
     decode_threads: int = ...,
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
+    open_segments: int = ...,
 ) -> DeviceLoader: ...
 
 
 def make_dataloader(
     dataset: TorchDataset,
     batch_size: int = 64,
-    shuffle: str | None = "block",
+    shuffle: str | None = "interleave",
     num_workers: int = 4,
     prefetch_factor: int = 4,
     pin_memory: bool = True,
@@ -139,12 +147,18 @@ def make_dataloader(
     decode_threads: int = 2,
     device_prefetch: int = 2,
     image_dtype: str | None = None,
+    open_segments: int = 32,
 ) -> DataLoader[Batch] | DeviceLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
-    shuffle: "block" (default, cache-friendly), "chunk" (one GOP pool per worker: fastest for
-        large or many cameras, see `ChunkShuffleBatchSampler`), "global" (uniform random), or
-        None (in order; with several ranks each takes a contiguous slice).
+    shuffle: "interleave" (default: every worker reads `open_segments` video chunks side by
+        side and draws each sample from a random one, so a batch spans many episodes while
+        every decoded frame is used; see `InterleaveBatchSampler`), "block" (shuffled blocks
+        of episodes), "chunk" (one GOP pool per worker, see `ChunkShuffleBatchSampler`),
+        "global" (uniform random: every sample pays a seek into its GOP), or None (in order;
+        with several ranks each takes a contiguous slice). Mixtures read "interleave" as
+        "block".
+    open_segments: chunks each worker keeps open under "interleave" (default 32).
     num_replicas, rank: split the samples across processes for distributed training. Left
         unset, they come from `torch.distributed` or torchrun's environment (see
         `gripstream.loader.distributed`), so under `torchrun` each rank gets its own share and
@@ -189,6 +203,7 @@ def make_dataloader(
         rank,
         mp_context,
         collate_fn,
+        open_segments,
     )
     if device is None:
         return loader
@@ -218,6 +233,7 @@ def _make_dataloader(
     rank: int,
     mp_context: str | None,
     collate_fn: Any = None,
+    open_segments: int = 32,
 ) -> DataLoader[Batch]:
     sampler: Any
     if isinstance(dataset, MixtureDataset):
@@ -234,16 +250,32 @@ def _make_dataloader(
             multiprocessing_context=mp_context if num_workers > 0 else None,
             collate_fn=collate_fn,
         )
-    if shuffle == "chunk":
-        batch_sampler = ChunkShuffleBatchSampler(
-            dataset,
-            batch_size,
-            num_workers,
-            seed=seed,
-            drop_last=drop_last,
-            num_replicas=num_replicas,
-            rank=rank,
-        )
+    set_access = getattr(getattr(dataset, "ds", None), "set_video_access", None)
+    if shuffle != "interleave" and set_access is not None:
+        set_access("cache")  # a dataset an earlier interleave loader switched to cursors
+    if shuffle in ("chunk", "interleave"):
+        batch_sampler: ChunkBatchSampler
+        if shuffle == "chunk":
+            batch_sampler = ChunkShuffleBatchSampler(
+                dataset,
+                batch_size,
+                num_workers,
+                seed=seed,
+                drop_last=drop_last,
+                num_replicas=num_replicas,
+                rank=rank,
+            )
+        else:
+            batch_sampler = InterleaveShuffleBatchSampler(
+                dataset,
+                batch_size,
+                num_workers,
+                open_segments=open_segments,
+                seed=seed,
+                drop_last=drop_last,
+                num_replicas=num_replicas,
+                rank=rank,
+            )
         return DataLoader(
             dataset,
             batch_sampler=batch_sampler,
@@ -273,7 +305,7 @@ def _make_dataloader(
                 dataset, num_replicas, rank, batch_size, drop_last
             )
     else:
-        raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
+        raise ValueError("shuffle must be 'interleave', 'block', 'chunk', 'global' or None")
     return DataLoader(
         dataset,
         batch_size=batch_size,

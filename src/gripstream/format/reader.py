@@ -147,6 +147,53 @@ class GsxDataset:
         self._cache = _LRU(cache_bytes)
         self._lock = threading.Lock()
         self._decoder: Any = None
+        self.video_access = "cache"
+        self.cursor_keep = 2
+        self.max_cursors = 256
+        self._cursors: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+
+    def set_video_access(self, mode: str, keep: int = 2, max_cursors: int = 256) -> None:
+        """How video chunks are decoded for reads.
+
+        "cache" (default): a chunk is decoded up to the frame asked for and its frames kept in
+        the decoded-frame cache, so later reads anywhere in the chunk are cheap; best for
+        random and block-shuffled reads.
+        "cursor": every chunk in use gets its own forward-only decoder (`ChunkCursor`) that
+        keeps only its last `keep` frames; reads that move forward through a chunk cost one
+        decode per frame and almost no memory, so up to `max_cursors` chunks can be read side
+        by side. This is what `shuffle="interleave"` needs. A read behind a cursor's window
+        starts a new cursor.
+        """
+        if mode not in ("cache", "cursor"):
+            raise ValueError("video access must be 'cache' or 'cursor'")
+        self.video_access = mode
+        self.cursor_keep = max(1, int(keep))
+        self.max_cursors = max(1, int(max_cursors))
+        self._cursors.clear()
+
+    def _cursor_frame(self, ep: int, idx: _StreamIndex, name: str, ci: int, k: int) -> Any:
+        """Frame `k` of chunk `ci` through its forward-only cursor."""
+        from gripstream.video import ChunkCursor
+
+        key = (ep, name, ci)
+        cur = self._cursors.get(key)
+        if cur is not None and cur.can_serve(k):
+            self._cursors.move_to_end(key)
+        else:
+            if cur is not None:
+                cur.close()
+            off, ln, _, _ = idx.chunks[ci]
+            shard = int(self.manifest["episodes"][ep]["shard"])
+            raw = self._pread(shard, off, ln)
+            cur = ChunkCursor(raw, idx.codec, idx.coded_size, self.cursor_keep)
+            self._cursors[key] = cur
+            while len(self._cursors) > self.max_cursors:
+                _, old = self._cursors.popitem(last=False)
+                old.close()
+        frame = cur.frame(k)
+        if frame is None:
+            raise RuntimeError(f"episode {ep} {name}: chunk {ci} has no frame {k}")
+        return frame
 
     @property
     def remote(self) -> bool:
@@ -184,6 +231,7 @@ class GsxDataset:
             self._pid = os.getpid()
             self._cache = _LRU(self._cache.max_bytes)
             self._decoder = None
+            self._cursors = OrderedDict()
         return self.store.pread(self.manifest["shards"][shard]["file"], offset, length)
 
     def _episode_footer(self, ep: int) -> dict[str, Any]:
@@ -355,6 +403,11 @@ class GsxDataset:
                 arrays = self._intra_frames(ep, idx, name, ci, lo - cstart, hi - cstart)
                 out[lo - start : hi - start] = np.stack(arrays)
                 continue
+            if self.video_access == "cursor":
+                for k in range(lo, hi):
+                    frame = self._cursor_frame(ep, idx, name, ci, k - cstart)
+                    out[k - start] = self._frame_array(idx, frame)
+                continue
             frames = self._video(ep, name, ci, hi - cstart)
             for k in range(lo, hi):
                 out[k - start] = self._frame_array(idx, frames[k - cstart])
@@ -460,7 +513,9 @@ class GsxDataset:
 
     def __getstate__(self) -> dict[str, Any]:
         state = self.__dict__.copy()
-        state.update({"_lock": None, "_cache": self._cache.max_bytes, "_decoder": None})
+        state.update(
+            {"_lock": None, "_cache": self._cache.max_bytes, "_decoder": None, "_cursors": None}
+        )
         return state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
@@ -468,4 +523,5 @@ class GsxDataset:
         self.__dict__.update(state)
         self._cache = _LRU(cache_bytes)
         self._lock = threading.Lock()
+        self._cursors = OrderedDict()
         self._pid = os.getpid()

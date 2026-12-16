@@ -226,6 +226,23 @@ class GsxFrameDataset:
     def norm_stats(self) -> dict[str, Any]:
         return self.ds.norm_stats
 
+    def use_cursors(self, max_open: int = 32) -> None:
+        """Read camera chunks with forward-only decoders, `max_open` segments side by side
+        (what `shuffle="interleave"` sets up; see `GsxDataset.set_video_access`). Each keeps
+        just enough recent frames for this dataset's camera `delta_timestamps` windows."""
+        meta = self.ds.manifest["streams"]
+        keep, cams = 2, 0
+        for s in self.streams:
+            if self.kinds[s] is not StreamKind.CAMERA:
+                continue
+            cams += 1
+            d = self.delta.get(s)
+            if d is not None and d.size:
+                rate = float(meta[s]["rate_hz"]) or 1.0
+                span = float(np.max(d)) - float(np.min(d))
+                keep = max(keep, int(np.ceil(span * rate)) + 2)
+        self.ds.set_video_access("cursor", keep=keep, max_cursors=2 * max_open * max(1, cams) + 8)
+
     def video_segment(self) -> tuple[int, int]:
         """(anchor frames per camera GOP, decoded bytes of one GOP over the loaded cameras)."""
         m = self.ds.manifest

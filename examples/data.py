@@ -41,6 +41,7 @@ def load(
     episodes: list[int] | None = None,
     device: str | None = None,
     video_decode: str = "worker",
+    shuffle: str = "global",
 ) -> tuple[Iterator[dict[str, Any]], dict[str, tuple[list[float], list[float]]], float]:
     """(endless batch iterator, {stream: (min, max)}, fps) for `source`.
 
@@ -48,6 +49,8 @@ def load(
         caller builds them from `fps` (use `probe_fps` first).
     device, video_decode: for `gsx:` sources, batches arrive on `device`, prefetched by a
         background thread; `video_decode="device"` also decodes the cameras there (NVDEC).
+    shuffle: sample order for `gsx:` sources ("global" matches LeRobot's loader;
+        "interleave" is gripstream's default, see `make_dataloader`).
     Under torchrun each rank gets its own share of the samples.
     """
     kind, _, path = source.partition(":")
@@ -66,7 +69,7 @@ def load(
         dl: Any = make_dataloader(
             ds,
             batch_size=batch_size,
-            shuffle="global",
+            shuffle=shuffle,
             num_workers=num_workers,
             seed=seed,
             device=device,

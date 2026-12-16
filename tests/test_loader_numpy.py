@@ -44,7 +44,7 @@ def test_item_layout_and_types(packed: Path) -> None:
         GsxFrameDataset(packed, image_layout="nhwc")
 
 
-@pytest.mark.parametrize("shuffle", ["block", "chunk", "global", None])
+@pytest.mark.parametrize("shuffle", ["interleave", "block", "chunk", "global", None])
 def test_numpy_loader_covers_epoch(packed: Path, shuffle: str | None) -> None:
     ds = GsxFrameDataset(packed, chunk_len=4)
     with NumpyLoader(ds, batch_size=8, num_workers=2, shuffle=shuffle, drop_last=False) as dl:

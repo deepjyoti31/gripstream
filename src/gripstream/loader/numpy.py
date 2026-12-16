@@ -19,6 +19,7 @@ from gripstream.loader.frames import ScaledCollate, collate
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
+    InterleaveBatchSampler,
     RandomSampler,
     SequentialSampler,
 )
@@ -97,8 +98,11 @@ class NumpyLoader:
     """Iterate batches of numpy arrays from a frame dataset.
 
     dataset: a `GsxFrameDataset`, `MixtureDataset` or any map-style dataset of numpy samples.
-    shuffle: "block" (default, cache-friendly), "chunk" (one GOP pool per worker, fastest for
-        large or many cameras), "global" (uniform random), or None (in order).
+    shuffle: "interleave" (default: many video chunks read side by side per worker, see
+        `InterleaveBatchSampler`), "block" (shuffled blocks of episodes), "chunk" (one GOP
+        pool per worker), "global" (uniform random), or None (in order). Mixtures read
+        "interleave" as "block".
+    open_segments: chunks each worker keeps open under "interleave" (default 32).
     num_workers: worker processes; 0 loads in the calling thread.
     prefetch_factor: batches in flight per worker.
     mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
@@ -123,7 +127,7 @@ class NumpyLoader:
         self,
         dataset: Any,
         batch_size: int = 64,
-        shuffle: str | None = "block",
+        shuffle: str | None = "interleave",
         num_workers: int = 4,
         prefetch_factor: int = 4,
         drop_last: bool = True,
@@ -136,6 +140,7 @@ class NumpyLoader:
         sampler: Iterable[int] | None = None,
         batch_sampler: Iterable[list[int]] | None = None,
         image_dtype: str | None = None,
+        open_segments: int = 32,
     ) -> None:
         if image_dtype is None:
             image_dtype = getattr(dataset, "batch_image_dtype", "float")
@@ -155,12 +160,26 @@ class NumpyLoader:
         self.sampler: Iterable[int] | None = None
         self.batch_sampler: Iterable[list[int]] | None = batch_sampler
         num_replicas, rank = resolve_replicas(num_replicas, rank)
+        set_access = getattr(getattr(dataset, "ds", None), "set_video_access", None)
+        if shuffle != "interleave" and set_access is not None:
+            set_access("cache")  # a dataset an earlier interleave loader switched to cursors
         if batch_sampler is None:
             if sampler is not None:
                 self.sampler = sampler
             elif hasattr(dataset, "default_sampler"):  # e.g. MixtureDataset
                 self.sampler = dataset.default_sampler(
                     shuffle, seed, block_episodes, num_replicas, rank
+                )
+            elif shuffle == "interleave":
+                self.batch_sampler = InterleaveBatchSampler(
+                    dataset,
+                    batch_size,
+                    num_workers,
+                    open_segments=open_segments,
+                    seed=seed,
+                    drop_last=drop_last,
+                    num_replicas=num_replicas,
+                    rank=rank,
                 )
             elif shuffle == "chunk":
                 self.batch_sampler = ChunkBatchSampler(
@@ -183,7 +202,7 @@ class NumpyLoader:
             elif shuffle is None:
                 self.sampler = SequentialSampler(dataset, num_replicas, rank, batch_size, drop_last)
             else:
-                raise ValueError("shuffle must be 'block', 'chunk', 'global' or None")
+                raise ValueError("shuffle must be 'interleave', 'block', 'chunk', 'global' or None")
         self._pool: _Pool | None = None
         self._generation = 0
 
