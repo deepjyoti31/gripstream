@@ -35,6 +35,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 
@@ -764,6 +765,39 @@ gripstream record [OPTIONS] OUT
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## play
+
+Publish episodes to ROS 2 with their original topics and message types.
+
+Streams read from a ROS recording go back to their topic and type (Image,
+CompressedImage as PNG, depth, PointCloud2, JointState, WrenchStamped, any other message
+of numbers); other streams get a topic by kind (see the guide). Header stamps run on the
+play clock, which /clock publishes. Run with ROS 2 sourced.
+
+```
+gripstream play [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder or URL. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--episodes`, `-e` |  | Positions to play, e.g. 0-9,12 (default: all). |
+| `--rate` | `1.0` | Play speed: 2 is twice as fast, 0.5 half. |
+| `--loop` |  | Repeat the episodes until stopped. |
+| `--clock`, `--no-clock` |  | Publish /clock. |
+| `--clock-hz` | `100.0` | /clock messages per second. |
+| `--stream`, `-s` |  | Only this stream (repeat for more). |
+| `--topics` |  | JSON file of per-stream overrides: {"<stream>": {"topic": ..., "type": ..., "frame_id": ...} or null to leave it out}. |
+| `--gap` | `1.0` | Seconds of play clock between episodes. |
+| `--delay` | `1.0` | Seconds between advertising the topics and the first message. |
+| `--ros-python` |  | Python with rclpy that runs the ROS 2 node (default: this one if it has rclpy, else python3). On JetPack 5: python3 (3.8). |
+| `--queue-depth` | `50` | QoS history depth of the publishers (fast streams keep 2 s of messages). |
+| `--list` |  | Print the topics and message types, publish nothing. |
+| `--stats` |  | Write timing stats as JSON here. |
 
 ## rendition
 

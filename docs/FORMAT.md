@@ -45,6 +45,15 @@ fingerprint covers full-resolution data only:
 episodes[i]:   "rendition_hashes": {"<stream>@224x224": hex}
 ```
 
+Streams read from a ROS recording carry an optional `"ros"` entry (readers ignore it if
+absent; it is not part of the fingerprint), used by `gripstream play`:
+
+```
+"ros": {"topic": str, "type": "pkg/msg/Name", "field": str (optional), "frame_id": str,
+        "encoding": str (Image) | "format": str (CompressedImage),
+        "names": [str] (JointState names), "sizes": [int] (array lengths in field order)}
+```
+
 Sensor stream entries (v5) add: `wrench` entries get default `"names"` (`force.x`,
 `force.y`, `force.z`, `torque.x`, `torque.y`, `torque.z`) when the source has none, and
 `audio` entries add `"sample_rate": float` (samples per second).

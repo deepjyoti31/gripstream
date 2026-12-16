@@ -260,3 +260,22 @@ reads them back (results in `benchmarks/results/m46_sensors_real.json`; 4-core c
 Loader alignment (200 random frames per dataset, anchor `action`): every sensor sample is the
 one nearest the frame time, worst error 0.4 microseconds against sample periods of 1 ms
 (wrench), 200 ms (tactile) and 23 microseconds (audio); audio windows end on that sample.
+
+## Play to ROS 2 (M47)
+
+`benchmarks/m47_play_record.py` packs the TUM RGB-D `freiburg1_xyz` and `freiburg1_rpy` bags
+(colour 640x480 and 32FC1 depth at 30 Hz with CameraInfo, IMU at about 480 Hz; FFV1, so
+lossless), plays the dataset with `gripstream play` at 1x and records it with `gripstream
+record --use-sim-time --codec ffv1` (ROS 2 Jazzy, 4-core container, results in
+`benchmarks/results/m47_play_record.json`):
+
+| | Result |
+|---|---|
+| Recording vs dataset played | same fingerprint; every stream the same sample count, timestamps and data (29,228 IMU messages, 1,521 colour and 1,520 depth frames) |
+| Publish time vs due time, during the recording (35,310 messages) | p50 0.12 ms, p99 1.97 ms, max 5.3 ms late |
+| Same, playing episode 0 with nothing else running | p50 0.11 ms, p99 1.10 ms, max 4.6 ms |
+| Receive time minus stamp at a separate Python subscriber, spread around its median, play alone | IMU p99 3.2 ms; colour images p99 11.6 ms (1 MB messages, deserialized in Python) |
+| Same, during the recording (the recorder encodes two 640x480 FFV1 streams at 30 Hz on the same 4 cores) | IMU p99 76 ms, colour p99 14 ms: the subscriber itself is starved of CPU, the publish times above are not affected |
+
+Messages without a header would come back with the recorder's receive time instead; the TUM
+topics all have headers.

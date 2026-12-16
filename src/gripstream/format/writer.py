@@ -392,6 +392,7 @@ class DatasetWriter:
             spec = DatasetSpec.from_episode(self.name, episode, self.source_format)
             names = {k: [str(x) for x in v] for k, v in _metadata_map(episode, "names").items()}
             intrinsics = _metadata_map(episode, "intrinsics")
+            ros = _metadata_map(episode, "ros")
             self._streams = {
                 n: {
                     "kind": sp.kind.value,
@@ -400,6 +401,7 @@ class DatasetWriter:
                     "rate_hz": sp.rate_hz,
                     **({"names": names[n]} if n in names else {}),
                     **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
+                    **({"ros": dict(ros[n])} if isinstance(ros.get(n), dict) else {}),
                 }
                 for n, sp in spec.streams.items()
             }

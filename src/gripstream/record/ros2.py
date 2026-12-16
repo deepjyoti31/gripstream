@@ -41,6 +41,7 @@ from gripstream.ingest.ros import (
     _stream_name,
     is_depth_encoding,
     resample_points,
+    ros_origin,
 )
 from gripstream.record.control import EpisodeControl
 from gripstream.record.recorder import Recorder
@@ -179,6 +180,7 @@ class RosTopicRecorder:
                         self._info_for.setdefault(cand, []).append((p, rank))
         self._intrinsics: dict[int, tuple[int, dict[str, Any]]] = {}  # id(plan) -> rank, value
         self._units: dict[int, float] = {}  # id(plan) -> metres per depth step
+        self._origin: dict[str, dict[str, Any]] = {}  # stream -> ROS origin (manifest "ros")
 
     @property
     def topics(self) -> list[str]:
@@ -231,6 +233,9 @@ class RosTopicRecorder:
                 value = np.asarray(value, dtype=np.float32)
                 if value.size == 0:  # e.g. JointState without velocity, as offline
                     continue
+            if p.name not in self._origin:  # topic and type, for `gripstream play`
+                self._origin[p.name] = ros_origin(p, msg, msgtype)
+                self.recorder.update_metadata({"ros": {p.name: self._origin[p.name]}})
             try:
                 self.recorder.add(p.name, value, t_ns=ns)
             except ValueError as e:  # size changed mid-episode: drop the stream, say so once

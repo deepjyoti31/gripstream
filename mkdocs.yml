@@ -57,6 +57,7 @@ nav:
       - Hugging Face Hub: guide/hub.md
       - Object storage (S3, MinIO, GCS, Azure): guide/object-storage.md
       - Live recording: guide/recording.md
+      - Play to ROS 2: guide/playback.md
       - ARM64 and NVIDIA Jetson: guide/jetson.md
       - Auto-labelling: guide/labelling.md
       - Visual search and duplicates: guide/search.md
@@ -79,6 +80,7 @@ nav:
           - Hugging Face Hub: reference/api/hub.md
           - Object storage: reference/api/objstore.md
           - Live recording: reference/api/record.md
+          - Play to ROS 2: reference/api/play.md
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
