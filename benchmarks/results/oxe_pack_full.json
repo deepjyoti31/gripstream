@@ -1,0 +1,786 @@
+{
+ "procs": 4,
+ "cpus": 4,
+ "datasets": [
+  {
+   "dataset": "tokyo_u_lsmo_converted_externally_to_rlds",
+   "episodes": 50,
+   "of_episodes": 50,
+   "frames": 11925,
+   "streams": {
+    "observation.state": [
+     "state",
+     [
+      13
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      120,
+      120,
+      3
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      7
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ]
+   },
+   "source_bytes": 352017875,
+   "packed_bytes": 12769808,
+   "ratio": 27.57,
+   "seconds": 15.3,
+   "episodes_per_s": 3.276,
+   "frames_per_s": 781.3,
+   "source_mb_per_s": 23.1,
+   "units": 13,
+   "lost_units": 0,
+   "fingerprint": "9e5e173168952507b32283153b16a69330db2d4de0fb52f3b7c08ca9c24bb1c5"
+  },
+  {
+   "dataset": "asu_table_top_converted_externally_to_rlds",
+   "episodes": 110,
+   "of_episodes": 110,
+   "frames": 26113,
+   "streams": {
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "ground_truth_states.pepsi": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.bread": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.coke": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.cube": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.EE": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.bottle": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "ground_truth_states.milk": [
+     "other",
+     [
+      6
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      7
+     ]
+    ],
+    "observation.state_vel": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "action_delta": [
+     "other",
+     [
+      7
+     ]
+    ]
+   },
+   "source_bytes": 773431435,
+   "packed_bytes": 26217479,
+   "ratio": 29.5,
+   "seconds": 31.7,
+   "episodes_per_s": 3.474,
+   "frames_per_s": 824.8,
+   "source_mb_per_s": 24.4,
+   "units": 18,
+   "lost_units": 0,
+   "fingerprint": "87c22a6877dc75a03084f58487ef51961a6e2580158f384a77ab092f89da10fe"
+  },
+  {
+   "dataset": "ucsd_kitchen_dataset_converted_externally_to_rlds",
+   "episodes": 150,
+   "of_episodes": 150,
+   "frames": 3970,
+   "streams": {
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      8
+     ]
+    ],
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      21
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      480,
+      640,
+      3
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ]
+   },
+   "source_bytes": 1423313304,
+   "packed_bytes": 31345058,
+   "ratio": 45.41,
+   "seconds": 35.9,
+   "episodes_per_s": 4.178,
+   "frames_per_s": 110.6,
+   "source_mb_per_s": 39.6,
+   "units": 17,
+   "lost_units": 0,
+   "fingerprint": "a5c23c7dbe6c1fab08f3b990f11a0a5fb72bbfe4e53bf61e6b9f2f12eab5c582"
+  },
+  {
+   "dataset": "austin_buds_dataset_converted_externally_to_rlds",
+   "episodes": 50,
+   "of_episodes": 50,
+   "frames": 34112,
+   "streams": {
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      7
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      24
+     ]
+    ],
+    "observation.images.wrist_image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ]
+   },
+   "source_bytes": 1604210665,
+   "packed_bytes": 44587383,
+   "ratio": 35.98,
+   "seconds": 32.4,
+   "episodes_per_s": 1.544,
+   "frames_per_s": 1053.6,
+   "source_mb_per_s": 49.5,
+   "units": 16,
+   "lost_units": 0,
+   "fingerprint": "12d8ae2607a14842440f7fc925178b54b3e665e13acbe73db18ff54b298b5246"
+  },
+  {
+   "dataset": "columbia_cairlab_pusht_real",
+   "episodes": 122,
+   "of_episodes": 122,
+   "frames": 24924,
+   "streams": {
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "action.gripper_closedness_action": [
+     "action",
+     [
+      1
+     ]
+    ],
+    "action.terminate_episode": [
+     "action",
+     [
+      1
+     ]
+    ],
+    "action.rotation_delta": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "action.world_vector": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "observation.images.wrist_image": [
+     "camera",
+     [
+      240,
+      320,
+      3
+     ]
+    ],
+    "observation.robot_state": [
+     "state",
+     [
+      2
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      240,
+      320,
+      3
+     ]
+    ],
+    "observation.natural_language_embedding": [
+     "state",
+     [
+      512
+     ]
+    ]
+   },
+   "source_bytes": 2699326199,
+   "packed_bytes": 47391737,
+   "ratio": 56.96,
+   "seconds": 68.4,
+   "episodes_per_s": 1.784,
+   "frames_per_s": 364.4,
+   "source_mb_per_s": 39.5,
+   "units": 21,
+   "lost_units": 0,
+   "fingerprint": "72021ce7379ad2bb45b609fb71586369780bd5eaca690befca489afdc5214d8c"
+  },
+  {
+   "dataset": "dlr_edan_shared_control_converted_externally_to_rlds",
+   "episodes": 104,
+   "of_episodes": 104,
+   "frames": 8928,
+   "streams": {
+    "action": [
+     "action",
+     [
+      7
+     ]
+    ],
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      360,
+      640,
+      3
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ]
+   },
+   "source_bytes": 3316378421,
+   "packed_bytes": 35265825,
+   "ratio": 94.04,
+   "seconds": 49.8,
+   "episodes_per_s": 2.089,
+   "frames_per_s": 179.4,
+   "source_mb_per_s": 66.6,
+   "units": 18,
+   "lost_units": 0,
+   "fingerprint": "84d991d8db2fd081c3dbd43a87ee5cbf4c7e68231d7ae020a76566a7bf8ce63c"
+  },
+  {
+   "dataset": "ucsd_pick_and_place_dataset_converted_externally_to_rlds",
+   "episodes": 1355,
+   "of_episodes": 1355,
+   "frames": 67750,
+   "streams": {
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      4
+     ]
+    ]
+   },
+   "source_bytes": 3788052220,
+   "packed_bytes": 64824109,
+   "ratio": 58.44,
+   "seconds": 124.6,
+   "episodes_per_s": 10.872,
+   "frames_per_s": 543.6,
+   "source_mb_per_s": 30.4,
+   "units": 24,
+   "lost_units": 0,
+   "fingerprint": "862ba0d3e19f5b2cdcc99380a8a60355b2f90e5034efdf30fa036eeec1a63fc4"
+  },
+  {
+   "dataset": "berkeley_cable_routing",
+   "episodes": 1482,
+   "of_episodes": 1482,
+   "frames": 38240,
+   "streams": {
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "action.terminate_episode": [
+     "action",
+     [
+      1
+     ]
+    ],
+    "action.rotation_delta": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "action.world_vector": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "observation.images.top_image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "observation.images.wrist225_image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "observation.natural_language_embedding": [
+     "state",
+     [
+      512
+     ]
+    ],
+    "observation.images.wrist45_image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      128,
+      128,
+      3
+     ]
+    ],
+    "observation.robot_state": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ]
+   },
+   "source_bytes": 4526600607,
+   "packed_bytes": 147771816,
+   "ratio": 30.63,
+   "seconds": 133.5,
+   "episodes_per_s": 11.1,
+   "frames_per_s": 286.4,
+   "source_mb_per_s": 33.9,
+   "units": 25,
+   "lost_units": 0,
+   "fingerprint": "ab7f12e0c843d9223cf60e85c3fb9167dc6e051467bbcf9bfd193103457872d0"
+  },
+  {
+   "dataset": "jaco_play",
+   "episodes": 976,
+   "of_episodes": 976,
+   "frames": 70127,
+   "streams": {
+    "action.world_vector": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "action.gripper_closedness_action": [
+     "action",
+     [
+      1
+     ]
+    ],
+    "action.terminate_episode": [
+     "action",
+     [
+      3
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "observation.end_effector_cartesian_pos": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "observation.natural_language_embedding": [
+     "state",
+     [
+      512
+     ]
+    ],
+    "observation.images.image_wrist": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "observation.end_effector_cartesian_velocity": [
+     "state",
+     [
+      6
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "observation.joint_pos": [
+     "state",
+     [
+      8
+     ]
+    ]
+   },
+   "source_bytes": 8917111901,
+   "packed_bytes": 139379367,
+   "ratio": 63.98,
+   "seconds": 182.1,
+   "episodes_per_s": 5.359,
+   "frames_per_s": 385.0,
+   "source_mb_per_s": 49.0,
+   "units": 29,
+   "lost_units": 0,
+   "fingerprint": "6a2d017a0c80e6bc1826d0a6a69cd09476a4a11f1b94c4898018a33e07dd2c4f"
+  },
+  {
+   "dataset": "berkeley_fanuc_manipulation",
+   "episodes": 415,
+   "of_episodes": 415,
+   "frames": 62613,
+   "streams": {
+    "discount": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "next.reward": [
+     "other",
+     [
+      1
+     ]
+    ],
+    "action": [
+     "action",
+     [
+      6
+     ]
+    ],
+    "language_embedding": [
+     "other",
+     [
+      512
+     ]
+    ],
+    "observation.end_effector_state": [
+     "state",
+     [
+      7
+     ]
+    ],
+    "observation.state": [
+     "state",
+     [
+      13
+     ]
+    ],
+    "observation.images.image": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "observation.images.wrist_image": [
+     "camera",
+     [
+      224,
+      224,
+      3
+     ]
+    ],
+    "next.done": [
+     "other",
+     [
+      1
+     ]
+    ]
+   },
+   "source_bytes": 9504057094,
+   "packed_bytes": 142116899,
+   "ratio": 66.87,
+   "seconds": 172.3,
+   "episodes_per_s": 2.408,
+   "frames_per_s": 363.3,
+   "source_mb_per_s": 55.1,
+   "units": 29,
+   "lost_units": 0,
+   "fingerprint": "d0ff3d8bc918a7eeeecf4ed55609a6c7afffd67847cd4f23b8cc65384a1317fd"
+  }
+ ],
+ "summary": {
+  "datasets_packed": 10,
+  "episodes": 4814,
+  "frames": 348702,
+  "source_bytes": 36904499721,
+  "packed_bytes": 691669481,
+  "seconds": 846.0
+ }
+}

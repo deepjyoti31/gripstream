@@ -18,11 +18,16 @@ class StreamKind(str, Enum):
     OTHER = "other"  # any other numeric array, shape (T, ...)
     DEPTH = "depth"  # depth images, shape (T, H, W): integer sensor units or float metres
     POINTS = "points"  # fixed-size point clouds, shape (T, N, C) with x, y, z first
+    WRENCH = "wrench"  # 6-axis force-torque, shape (T, 6): fx, fy, fz, tx, ty, tz
+    TACTILE = "tactile"  # image-like tactile sensors, (T, H, W) or (T, H, W, C), lossless
+    AUDIO = "audio"  # PCM samples, shape (T, channels), one timestamp per sample
 
 
 # Kinds stored as one image per sample (video codecs), and kinds that are plain vectors.
 IMAGE_KINDS = (StreamKind.CAMERA, StreamKind.DEPTH)
-LOWDIM_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.OTHER)
+LOWDIM_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.OTHER, StreamKind.WRENCH)
+# Kinds added in format v5 (wrench, tactile, audio): older readers cannot open them.
+SENSOR_KINDS = (StreamKind.WRENCH, StreamKind.TACTILE, StreamKind.AUDIO)
 
 
 @dataclass

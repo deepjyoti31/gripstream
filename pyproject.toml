@@ -78,7 +78,7 @@ packages = ["gripstream"]
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["gripstream.record.ros_bridge"]  # runs on the system Python 3.8 of JetPack 5
+module = ["gripstream.record.ros_bridge", "gripstream.play.play_bridge"]  # run on JetPack 5 Python 3.8
 ignore_errors = true
 
 [tool.pytest.ini_options]
@@ -92,7 +92,8 @@ testpaths = ["tests"]
 "src/gripstream/hub/cli.py" = ["B008"]
 "src/gripstream/record/cli.py" = ["B008"]
 "src/gripstream/catalog/cli.py" = ["B008"]
+"src/gripstream/play/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*", "gcsfs.*", "s3fs.*", "adlfs.*", "azure.*", "moto.*", "cv2.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "rosgraph_msgs.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*", "gcsfs.*", "s3fs.*", "adlfs.*", "azure.*", "moto.*", "cv2.*"]
 ignore_missing_imports = true
