@@ -23,8 +23,8 @@ In the MVP:
 
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
-Later: see the v0.2 roadmap (M9 to M18), the v0.3 roadmap (M19 to M28) and the v0.4 roadmap
-(M29 to M38) below.
+Later: see the v0.2 (M9 to M18), v0.3 (M19 to M28), v0.4 (M29 to M38) and v0.5 (M39 to
+M48) roadmaps below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -344,6 +344,101 @@ is met by that script's output. Each format change bumps `FORMAT_VERSION` and is
     own, incremental re-indexing after a dataset changes touches only that dataset, and a
     mixture built from a search result loads in training.
 
+## Roadmap v0.5 (M39 to M48)
+
+Agreed 2026-12-16. One PR per milestone; each branch merges `main` before its PR opens. Work
+runs in four parallel tracks: M39 and M40 (closing the loop from policies back to data); M41
+and M42 (training at scale: VLA inputs, then distributed packing); M43, M46 and M47 (on the
+robot: operator app, new sensors, ROS 2 playback); M44, M45 and M48 (privacy, dense labels and
+the on-prem server). M41 starts after M36 (common action spaces) merges. Each format change
+bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
+
+40. **M39 Policy evaluation tracking.** `gripstream eval` records policy rollouts (sim through
+    a gym-style environment, or real through the M24 recorder) as a packed dataset whose
+    manifest links each episode to the checkpoint (file hash), the training dataset
+    fingerprint, the M33 preprocessor and the eval settings, with success and per-episode
+    metrics in an `evals.json` sidecar. The catalog (M38) and dashboard compare checkpoints
+    and training datasets side by side and open any rollout like a training episode. Done
+    when: two checkpoints trained by `examples/` on two versions of `lerobot/pusht` are each
+    evaluated for 50 episodes on the PushT sim, the success rates in `evals.json` equal those
+    the environment reports, and every rollout traces back to the exact training dataset
+    fingerprint.
+41. **M40 Which episodes help or hurt.** `gripstream influence` scores each training episode's
+    effect on a policy's held-out loss (gradient-similarity estimates over a few checkpoints,
+    with leave-group-out retraining to confirm on small sets) into `influence.json`, shown in
+    the dashboard and usable by `subset --min-influence`. Done when: with corrupted episodes
+    (shifted or noisy actions) planted in a real dataset, at least 80 percent of them land in
+    the lowest-scored 10 percent, and retraining without the lowest-scored episodes gives a
+    lower held-out loss and an equal or higher PushT sim success rate than removing the same
+    number at random.
+42. **M41 Training inputs for VLA models.** Action tokenizers (uniform binning and a
+    FAST-style DCT plus byte-pair tokenizer, fitted per dataset or per M36 action layout and
+    saved with the dataset), pre-tokenized language from M21, and `MixtureDataset` recipes for
+    Open X-Embodiment-style mixes; the LeRobot adapter feeds pi0-FAST- and OpenVLA-style
+    policies. Done when: on real datasets the FAST-style tokenizer's round-trip error matches
+    the published reference implementation's on the same data within 5 percent at a similar
+    token count, binning round-trips within half a bin, and a VLA-style policy trains on CPU
+    from adapter batches of a two-robot mix with its loss going down.
+43. **M42 Pack at Open X-Embodiment scale.** `gripstream pack --distributed ray|slurm|local`
+    splits a source into episode work units, packs them on many workers (reading straight from
+    object storage through M14 and M35) and merges the shards into one dataset with resumable
+    progress; `benchmarks/oxe_pack.py` packs a list of OXE datasets and reports throughput and
+    sizes. Done when: a distributed pack gives the same fingerprint as a single-process pack of
+    the same input, 4 worker processes pack at least 3x faster than 1, killing a worker loses
+    only its open work unit, and at least 10 OXE datasets pack end to end from the public
+    bucket (the full OXE run is Deep's call on larger hardware).
+    Status: done on a 4-core machine (see `docs/benchmarks.md`): fingerprints match on FFV1,
+    4 one-core workers pack 3.13x faster than 1, a killed worker costs one unit, and 10 whole
+    OXE datasets (4,814 episodes, 36.9 GB) pack from the bucket in 14 minutes.
+44. **M43 Teleop operator app.** A browser screen served by `record --service` (M32) for the
+    person collecting data: a queue of task prompts, live camera previews, start, stop, keep
+    and discard controls, warnings from live quality checks (frozen camera, dropped topic,
+    gripper idle, episode too short or long), a reset countdown and per-operator stats, on a
+    phone or tablet as well as a laptop. Done when: a Playwright session against the LeRobot
+    PushT sim recorder runs 10 prompted episodes that land in the dataset with their prompts as
+    tasks, a planted frozen camera raises a warning within 2 seconds, and the per-operator
+    stats match the recorded dataset.
+45. **M44 Blur faces and people.** `gripstream blur` detects faces (and optionally whole
+    people) in camera streams with a small local model and writes a derived dataset that
+    re-encodes only the chunks with detections, records what was blurred in the lineage
+    (M10), and can run at record time. Done when: on real robot footage with people in view,
+    face recall is at least 0.95 against a hand-checked set of 200 frames, every other
+    stream and every chunk without a detection stays bit-exact, and `verify` and lineage show
+    the blur step. (done: DROID-100, 56 episodes with people in view: 65 of 66 visible faces
+    blurred on 200 hand-checked frames (0.985; 62 of 66 without the head fallback, which
+    catches faces in profile or looking down); both exterior cameras blurred with 0 of 3027
+    untouched chunks and 0 of 702 untouched streams changed; `verify` passes and lineage ends
+    with `blur`; `benchmarks/results/m44_blur_droid.json`)
+46. **M45 Boxes and masks.** Object boxes and masks from a click or a text prompt (an
+    open-vocabulary detector seeds SAM 2, which tracks through the episode), stored as an
+    RLE `masks` sidecar, editable in the dashboard and returned by the loaders per frame. Done
+    when: on a simulated dataset rendered with ground-truth segmentation, tracked masks reach
+    a mean IoU of at least 0.8 for the prompted objects across whole episodes, and masks
+    edited in a real browser come back from the loader unchanged.
+47. **M46 New sensors.** Stream kinds `wrench` (6-axis force-torque), `tactile` (image-like
+    tactile sensors, lossless) and `audio` (FLAC, or Opus where chosen), with readers for ROS
+    (`WrenchStamped`, audio messages), HDF5, Zarr and RLDS, loader alignment by timestamp, and
+    dashboard plots and playback. Shard format v5 (v4 went to H.265 in M31). Done when: a
+    real public dataset with
+    force-torque and one with tactile images pack and read back bit-exact, FLAC audio
+    round-trips bit-exact, and loader samples align each sensor within one sample period of
+    the requested timestamp.
+48. **M47 Play a dataset back into ROS 2.** `gripstream play` publishes a packed dataset's
+    episodes to ROS 2 topics with their original message types (images, compressed images,
+    depth, point clouds, joint states, wrench), `/clock`, rate control, loop and episode
+    selection, and a Python API for hardware-in-the-loop tests. Done when: recording a play of
+    a packed dataset with `gripstream record` gives back the same fingerprint, and message
+    timing at 1x has a p99 error under 5 ms on 4 cores. Status: met on the TUM RGB-D bags (same
+    fingerprint; publish timing p99 2.0 ms while recording); see
+    `benchmarks/m47_play_record.py`.
+49. **M48 On-prem server bundle.** One Docker image (and a compose file) serving the catalog,
+    team review, labels and recording status together, with OIDC single sign-on, per-dataset
+    roles (viewer, reviewer, editor, admin), an audit log and data kept on mounted volumes;
+    plus a non-Docker install for machines without it. Done when: the stack starts with one
+    command, and a Playwright run signing in through a local Keycloak as three users with
+    different roles shows each user only the datasets and actions their role allows, with
+    every write in the audit log.
+
 ## Risks
 
 - Video decode speed can make the loader slower than raw HDF5: short-GOP profile and decoded cache.
@@ -356,3 +451,7 @@ is met by that script's output. Each format change bumps `FORMAT_VERSION` and is
 - Jetson Xavier NX is capped at JetPack 5 (Python 3.8, CUDA 11.4) and NVIDIA ships no
   Python 3.10 PyTorch for it: keep on-robot code NumPy only and test the board through
   check scripts Deep runs.
+- Model licences for v0.5 (SAM 2, face detectors, open-vocabulary detectors) differ: pick
+  permissively licensed weights and record the model in the sidecar and lineage.
+- Influence estimates are noisy and costly: confirm with small retraining runs before
+  trusting a score, and never delete data on a score alone.

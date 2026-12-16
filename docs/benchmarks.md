@@ -243,3 +243,81 @@ The policy in the training check is a small CNN on one camera resized to 96x96 p
 state (state and action padded to 14 dims with masks). All episodes of these datasets pass
 the standard quality profile, so the quality filters are exercised on flags in the unit
 tests. Results: `benchmarks/results/m38_catalog_real.json`.
+
+## Teleop operator app (M43)
+
+`benchmarks/m43_operator_pusht.py` records from LeRobot's PushT simulation (LeRobot 0.7.1,
+`gym-pusht`, 10 Hz, the scripted sweep of `examples/record_lerobot.py` as the teleoperator)
+with the operator app served as `record --operator` does, and drives the page in headless
+Chromium as two people: "ana" on a 1280x860 laptop screen and "bo" on an emulated iPhone 13.
+Results in `benchmarks/results/m43_operator_pusht.json` (4 cores, no GPU).
+
+| Check | Result |
+|---|---|
+| Prompted episodes in the dataset | 10 of 10, tasks equal to the prompts in queue order (2 discarded takes recorded again) |
+| Frozen camera planted, time until the page shows it | 1.29 s while recording, 1.28 and 1.29 s between episodes (1 s threshold plus the 250 ms poll) |
+| Per-operator stats on the page | ana 5 kept, 1 discarded, 12.4 s; bo 5 kept, 1 discarded, 14.0 s: equal to the script's own log and the manifest durations |
+| Record loop | 326 steps, none late, slowest 14.5 ms |
+
+Screenshots: `benchmarks/results/m43_operator_phone.png` (end of the session) and
+`m43_frozen_warning_phone.png`.
+
+## Distributed packing at Open X-Embodiment scale (M42)
+
+`benchmarks/oxe_pack.py` packs Open X-Embodiment datasets with `--distributed local` on this
+4-core, 15 GB machine, every worker reading its episodes straight from
+`gs://gresearch/robotics` (anonymous; about 158 MB/s from the container). H.264 cameras,
+compact profile.
+
+| Check | Result |
+| --- | --- |
+| 10 whole datasets, 4 workers (tokyo_u_lsmo, asu_table_top, ucsd_kitchen, austin_buds, columbia_cairlab_pusht_real, dlr_edan, ucsd_pick_and_place, berkeley_cable_routing, jaco_play, berkeley_fanuc) | 4,814 episodes, 348,702 frames, 36.9 GB of TFRecords to 692 MB in 846 s (43.6 MB/s read) |
+| 14 datasets, first 24 episodes each (adds austin_sailor, viola, stanford_hydra, toto) | 336 episodes, 14.3 GB to 325 MB in 350 s |
+| austin_buds (50 episodes), 1 worker vs 4, one encoder thread and no read-ahead each | 116.3 s vs 37.2 s: 3.13x |
+| same, with one episode of read-ahead per worker | 97.9 s vs 34.4 s: 2.85x (a read-ahead worker already uses more than one core) |
+| same, single-process `pack` with all threads vs 4 workers | 52.4 s vs 34.4 s: 1.52x |
+| ucsd_kitchen (24 episodes, FFV1): single process vs 4 workers | same fingerprint |
+| same, one worker killed with SIGKILL during a unit | 9 attempts for 8 units (1 redone), same fingerprint |
+
+Threads inside one process scale poorly here because PyAV holds the GIL while it encodes, so
+worker processes are the way to use more cores even on one machine. A real Ray 2.61 run
+(local cluster, 3 workers) gives the single-process fingerprint, and a Ray worker killed
+during a unit is retried by Ray and loses only that unit. Results:
+`benchmarks/results/oxe_pack.json` (scaling, fingerprint, 14 datasets) and
+`benchmarks/results/oxe_pack_full.json` (10 whole datasets).
+
+## Force-torque, tactile and audio (M46)
+
+`benchmarks/m46_sensors_real.py` packs the sensor streams of three public datasets and
+reads them back (results in `benchmarks/results/m46_sensors_real.json`; 4-core container):
+
+| Source | Streams | Stored as | Ratio vs raw | Bit-exact |
+|---|---|---|---|---|
+| Stanford Kuka multimodal, 5 episodes | `ee_forces_continuous`, 50 readings per 20 Hz step, unrolled to 1 kHz `wrench` (2500 x 6 per episode) | zstd | 2.4x | yes, timestamps too |
+| FuSe, 6 episodes | 4 DIGIT `tactile` streams, 240x320 RGB at 5 Hz | FFV1 | 3.7 to 3.9x | yes |
+| FuSe, same episodes | float32 microphone, 1 s windows every step stitched into one 44.1 kHz `audio` track | zstd | 6.5x | yes |
+| LibriSpeech dummy, 20 utterances (188 s) | int16 16 kHz speech | FLAC | 1.7x | yes |
+| same | same | Opus 96 kb/s | 2.3x | no: 26.7 dB median SNR (23.5 worst) |
+
+Loader alignment (200 random frames per dataset, anchor `action`): every sensor sample is the
+one nearest the frame time, worst error 0.4 microseconds against sample periods of 1 ms
+(wrench), 200 ms (tactile) and 23 microseconds (audio); audio windows end on that sample.
+
+## Play to ROS 2 (M47)
+
+`benchmarks/m47_play_record.py` packs the TUM RGB-D `freiburg1_xyz` and `freiburg1_rpy` bags
+(colour 640x480 and 32FC1 depth at 30 Hz with CameraInfo, IMU at about 480 Hz; FFV1, so
+lossless), plays the dataset with `gripstream play` at 1x and records it with `gripstream
+record --use-sim-time --codec ffv1` (ROS 2 Jazzy, 4-core container, results in
+`benchmarks/results/m47_play_record.json`):
+
+| | Result |
+|---|---|
+| Recording vs dataset played | same fingerprint; every stream the same sample count, timestamps and data (29,228 IMU messages, 1,521 colour and 1,520 depth frames) |
+| Publish time vs due time, during the recording (35,310 messages) | p50 0.12 ms, p99 1.97 ms, max 5.3 ms late |
+| Same, playing episode 0 with nothing else running | p50 0.11 ms, p99 1.10 ms, max 4.6 ms |
+| Receive time minus stamp at a separate Python subscriber, spread around its median, play alone | IMU p99 3.2 ms; colour images p99 11.6 ms (1 MB messages, deserialized in Python) |
+| Same, during the recording (the recorder encodes two 640x480 FFV1 streams at 30 Hz on the same 4 cores) | IMU p99 76 ms, colour p99 14 ms: the subscriber itself is starved of CPU, the publish times above are not affected |
+
+Messages without a header would come back with the recorder's receive time instead; the TUM
+topics all have headers.

@@ -12,6 +12,8 @@ Detectors, the blur and the dataset tool behind `gripstream blur`. The guide is
 
 ::: gripstream.blur.blur_boxes
 
+::: gripstream.blur.head_boxes
+
 ::: gripstream.blur.hold_boxes
 
 ::: gripstream.blur.load_blur

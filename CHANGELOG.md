@@ -3,11 +3,69 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased (v0.5)
+
+Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
+
+### Added
+- Teleop operator app (M43): `gripstream record --operator` serves a phone-friendly page with
+  a task prompt queue (`--prompts`), live camera previews, start, stop, keep and discard,
+  live warnings (frozen camera, dropped stream, idle gripper, episode too short or long),
+  a reset countdown and per-operator stats (`operators.json` sidecar). `LiveMonitor`,
+  `OperatorApp`, `PromptQueue`; `record_lerobot(wait_for_start=True)` and
+  `examples/record_lerobot.py --operator-port`. Checked in headless Chromium against the
+  PushT sim (`benchmarks/m43_operator_pusht.py`).
+- Force-torque, tactile and audio streams (M46): stream kinds `wrench` (6-axis), `tactile`
+  (FFV1 keyframes, lossless) and `audio` (FLAC for int16, bit-exact; `--audio-codec opus`
+  for smaller lossy audio; zstd for other dtypes), shard format v5; older versions cannot
+  read v5 datasets. Readers: ROS `WrenchStamped`/`Wrench`, `audio_common_msgs` audio and
+  tactile-named image topics; RLDS, HDF5 and Zarr features named like force/wrench/ft,
+  tactile/gelsight/digit and audio/mic, with per-step force batches unrolled and sliding
+  microphone windows stitched into one track (`gripstream.sensors`). Audio timestamps are
+  stored as runs. The loader returns an `audio_window` of samples ending at each frame with
+  a pad mask; the dashboard plays tactile streams as videos and audio as a waveform with
+  sound. Real-data check: `benchmarks/m46_sensors_real.py`.
+
+- Face and person blurring (M44): `gripstream blur` finds faces (YuNet) and optionally whole
+  people (YOLOX-S) in camera streams, blurs them (gaussian, pixelate or fill) and writes a
+  copy that encodes again only the chunks with a detection; every other chunk and stream is
+  copied byte for byte. Low-score faces count only when they sit on a person (robot arms
+  fool the face model at low resolution), and the top of each confident person box with no
+  face is blurred too (`--heads`, on by default), which catches faces in profile or looking
+  down. `blur.json` lists every box, lineage gains a `blur` step and `record --blur faces`
+  blurs at record time. Models (MIT and Apache-2.0) download once with checksums. Real check
+  on DROID-100: 65 of 66 visible faces blurred on 200 hand-checked frames
+  (`benchmarks/m44/`, `benchmarks/m44_bitexact.py`).
+
+- Play to ROS 2 (M47): `gripstream play` publishes packed episodes to ROS 2 topics with
+  their original message types (Image, CompressedImage as PNG, depth with CameraInfo,
+  PointCloud2, JointState, WrenchStamped, audio, and any other message of numbers), with
+  `/clock`, rate control, loop, episode selection and per-stream topic overrides; streams
+  from other sources get topics by kind. `pack` now keeps each ROS stream's origin in the
+  manifest (`"ros"`). A small ROS 2 node (any Python with rclpy, like `record --ros-python`)
+  does the timing. `gripstream.play.Player` is the Python API for hardware-in-the-loop
+  tests. Real check: `benchmarks/m47_play_record.py` (TUM RGB-D, recording a play gives the
+  same fingerprint).
+
+### Changed
+- The loader counts frames of the anchor stream when another stream runs faster than it, so
+  an episode no longer yields repeated last frames (or fails) when a faster stream sets the
+  manifest's episode length.
+
 ## Unreleased (v0.4)
 
 Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
 
 ### Added
+- Distributed packing (M42): `gripstream pack --distributed local|slurm|ray --procs N`
+  splits a source into work units that workers claim from the shared output folder, pack
+  and commit atomically; a merge step writes one dataset with the same fingerprint as a
+  single-process pack (deterministic codecs). A killed worker loses only its open unit;
+  `--resume` keeps committed units; `gripstream distributed status|merge|worker`. Slurm
+  submits an array job plus a dependent merge job; Ray runs workers as retried tasks. RLDS
+  sources can be read straight from object storage or HTTP(S) (`gs://gresearch/robotics/...`,
+  anonymous for public buckets). `benchmarks/oxe_pack.py` packs Open X-Embodiment datasets
+  from the public bucket.
 - Hardware video on Jetson (M31): `--encoder auto|jetson|cpu` on `pack` and `record` uses
   NVENC through JetPack's GStreamer plugins (`gripstream.hwvideo`), falling back to the CPU
   per stream. `record` encodes cameras live, so spill files hold H.264 instead of raw

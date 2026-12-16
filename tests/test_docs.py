@@ -16,6 +16,7 @@ PACKAGES = [
     "gripstream.ingest",
     "gripstream.loader",
     "gripstream.depth",
+    "gripstream.sensors",
     "gripstream.renditions",
     "gripstream.edits",
     "gripstream.catalog",
@@ -30,6 +31,7 @@ PACKAGES = [
     "gripstream.objstore",
     "gripstream.record",
     "gripstream.blur",
+    "gripstream.play",
 ]
 
 

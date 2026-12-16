@@ -242,7 +242,9 @@ def test_real_models() -> None:
     json.dumps(meta)
 
 
-def test_model_download_is_safe_in_parallel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_model_download_is_safe_in_parallel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Several processes (here threads) fetching the same model must not trip over one
     another's partial file, and a bad checksum leaves nothing behind."""
     import hashlib
@@ -258,7 +260,9 @@ def test_model_download_is_safe_in_parallel(tmp_path: Path, monkeypatch: pytest.
     cache = tmp_path / "cache"
     monkeypatch.setenv("GRIPSTREAM_MODELS", str(cache))
     with serve_directory(site) as server:
-        good = detect.ModelFile("m.onnx", f"{server.url}/m.onnx", hashlib.sha256(blob).hexdigest(), "MIT")
+        good = detect.ModelFile(
+            "m.onnx", f"{server.url}/m.onnx", hashlib.sha256(blob).hexdigest(), "MIT"
+        )
         monkeypatch.setitem(detect.MODELS, "test", good)
         out: list[Any] = []
 

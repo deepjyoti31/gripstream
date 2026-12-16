@@ -35,6 +35,9 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`push`](#push) | Upload a packed dataset to a Hugging Face dataset repo or to object storage. |
 | [`pull`](#pull) | Download a dataset pushed with `gripstream push` (resumes an interrupted pull). |
 | [`record`](#record) | Record ROS 2 topics into episodes, encoded and checked while you record. |
+| [`blur`](#blur) | Write a copy with faces (and optionally people) blurred in camera streams. Only the |
+| [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
+| [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 
@@ -82,7 +85,8 @@ gripstream inspect [OPTIONS] SOURCE
 Read a source dataset and write .gsx shards, manifest and norm stats.
 
 Packing is checkpointed after every shard: if it stops, run the same command with
---resume to carry on from the last finished shard.
+--resume to carry on from the last finished shard. RLDS sources can be read straight
+from a bucket or URL (gs://gresearch/robotics/<dataset>/0.1.0).
 
 ```
 gripstream pack [OPTIONS] SOURCE
@@ -113,9 +117,16 @@ gripstream pack [OPTIONS] SOURCE
 | `--depth-resolution` |  | Float depth: metres per stored step (default: lossless when the values allow, else 0.001). |
 | `--depth-unit` |  | Metres per depth value when the source does not say (default: 0.001 for integers, guessed for floats). |
 | `--depth-codec` |  | Depth codec: ffv1 (default, 16-bit lossless) or zstd (any dtype, larger). |
+| `--audio-codec` |  | Audio codec: flac (default, lossless for int16 audio) or opus (lossy, smaller; 8, 12, 16, 24 or 48 kHz). Other audio dtypes are stored with zstd. |
 | `--rendition` |  | Also store cameras and depth at this size, height x width (224x224) for loaders that train at it; repeat for more sizes. Existing datasets: gripstream rendition add. |
 | `--rendition-mode` |  | How frames fit a rendition size: stretch (default), pad or crop. |
 | `--encoder` | `auto` | Where H.264/H.265 cameras are encoded: auto (the Jetson's NVENC when this is a Jetson with it, else the CPU), jetson or cpu. |
+| `--distributed` |  | Pack on many worker processes: local (this machine), slurm (sbatch array job plus a merge job) or ray (Ray cluster). Workers share --out; see gripstream.format.distributed. |
+| `--procs` | `4` | Worker processes with --distributed. |
+| `--unit-episodes` |  | Episodes per work unit with --distributed (default: about 4 per worker). |
+| `--slurm-arg` |  | Extra #SBATCH line, e.g. --partition=cpu; repeatable. |
+| `--no-submit` |  | With --distributed slurm: write the job scripts only. |
+| `--ray-address` |  | With --distributed ray: cluster address (default: start Ray locally). |
 
 ## check
 
@@ -750,6 +761,7 @@ gripstream record [OPTIONS] OUT
 | `--service` |  | Run unattended (robot boot): no keys, SIGTERM or SIGINT finish cleanly, uploads, buttons and the status page below. |
 | `--ros-python` |  | Run the ROS 2 node in this Python (JetPack 5: python3, whose rclpy is for Python 3.8) and pass messages over a pipe. |
 | `--upload` |  | Copy packed episodes here in the background, resuming after network drops (folder, sftp://, s3://, gs://, hf://datasets/<repo>, ...; repeat). |
+| `--blur` |  | Blur before packing: faces, or faces+people (see `gripstream blur`). |
 | `--hold-takes` |  | Keep stopped episodes as unsaved takes; save (or a long button press) keeps one. |
 | `--take-budget` |  | Disk for unsaved takes before the oldest go, e.g. 20GB (with --hold-takes). |
 | `--min-free` | `2GB` | Refuse new episodes below this much free disk; stop below half (none: off). |
@@ -760,9 +772,137 @@ gripstream record [OPTIONS] OUT
 | `--gpio-button` |  | Start/stop button on a GPIO value file (/sys/class/gpio/gpioN/value, pressed reads 0). Hold 2 s: save the newest take, or discard while recording. |
 | `--usb-button` |  | Start/stop button, pedal or keyboard: a /dev/input/event* device. |
 | `--button-key` |  | Key code for --usb-button (default: any key; 57 space, 28 enter). |
+| `--operator` |  | Serve the teleop operator app on the status page (port 8765 unless --status-port): prompts, previews, keep or discard, live warnings, operator stats. |
+| `--prompts` |  | Task prompts for the operator app: a text file (one per line) or JSON. |
+| `--prompt-repeats` | `1` | Kept episodes to record for each prompt. |
+| `--reset-time` | `0.0` | Operator app: reset countdown after each episode, in seconds. |
+| `--auto-next` |  | Operator app: start the next episode when the reset ends. |
+| `--min-length` |  | Live warning for episodes shorter than this many seconds. |
+| `--max-length` |  | Live warning while an episode runs longer than this many seconds. |
+| `--freeze-after` | `1.0` | Live warning when a camera repeats one frame this long (0: off). |
+| `--gripper-idle` | `15.0` | Live warning when no gripper column moves this long in an episode (0: off). |
 | `--systemd-unit` |  | Print a systemd unit that runs this command with --service at boot, and exit. |
 | `--unit-user` |  | User for --systemd-unit. |
 | `--ros-setup` |  | ROS 2 setup script the unit sources (e.g. /opt/ros/humble/setup.bash). |
+
+## blur
+
+Write a copy with faces (and optionally people) blurred in camera streams. Only the
+chunks with a detection are encoded again; everything else is copied byte for byte.
+
+```
+gripstream blur [OPTIONS] PATH OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+| `OUT` | Output folder for the blurred copy. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--faces`, `--no-faces` |  | Blur faces (YuNet). |
+| `--people` |  | Also blur whole people (YOLOX-S). |
+| `--stream`, `-s` |  | Camera stream to blur (repeat; default: all cameras). |
+| `--face-score` | `0.4` | Face detection threshold. |
+| `--person-score` | `0.35` | Person detection threshold. |
+| `--margin` | `0.25` | Grow boxes by this fraction on every side. |
+| `--hold` | `0.25` | Also blur each box this many seconds before and after it was found. |
+| `--min-side` | `1080` | Scale frames up to this shorter side before face detection. |
+| `--tile`, `--no-tile` |  | Also detect on 2x2 tiles: smaller faces, about 2x slower. |
+| `--method` | `gaussian` | gaussian, pixelate or fill. |
+| `--face-sure` | `0.85` | Faces below this score count only if they sit on a detected person. |
+| `--heads`, `--no-heads` |  | Also blur the top of each person box with no face found (profile and downward faces; about 1.3x slower). |
+| `--head-score` | `0.6` | Person threshold for --heads. |
+| `--face-model` |  | Local YuNet ONNX file (no download). |
+| `--person-model` |  | Local YOLOX-S ONNX file (no download). |
+| `--name` |  | Dataset name (default: the folder name). |
+| `--overwrite` |  | Replace a non-empty output. |
+
+## play
+
+Publish episodes to ROS 2 with their original topics and message types.
+
+Streams read from a ROS recording go back to their topic and type (Image,
+CompressedImage as PNG, depth, PointCloud2, JointState, WrenchStamped, any other message
+of numbers); other streams get a topic by kind (see the guide). Header stamps run on the
+play clock, which /clock publishes. Run with ROS 2 sourced.
+
+```
+gripstream play [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder or URL. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--episodes`, `-e` |  | Positions to play, e.g. 0-9,12 (default: all). |
+| `--rate` | `1.0` | Play speed: 2 is twice as fast, 0.5 half. |
+| `--loop` |  | Repeat the episodes until stopped. |
+| `--clock`, `--no-clock` |  | Publish /clock. |
+| `--clock-hz` | `100.0` | /clock messages per second. |
+| `--stream`, `-s` |  | Only this stream (repeat for more). |
+| `--topics` |  | JSON file of per-stream overrides: {"<stream>": {"topic": ..., "type": ..., "frame_id": ...} or null to leave it out}. |
+| `--gap` | `1.0` | Seconds of play clock between episodes. |
+| `--delay` | `1.0` | Seconds between advertising the topics and the first message. |
+| `--ros-python` |  | Python with rclpy that runs the ROS 2 node (default: this one if it has rclpy, else python3). On JetPack 5: python3 (3.8). |
+| `--queue-depth` | `50` | QoS history depth of the publishers (fast streams keep 2 s of messages). |
+| `--list` |  | Print the topics and message types, publish nothing. |
+| `--stats` |  | Write timing stats as JSON here. |
+
+## distributed
+
+Run, follow and finish distributed packs (gripstream pack --distributed).
+
+```
+gripstream distributed [OPTIONS] COMMAND [ARGS]...
+```
+
+### distributed worker
+
+Claim and pack work units until none are left (run on as many machines as you like).
+
+```
+gripstream distributed worker [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--worker-id` |  | Name shown in the event log. |
+
+### distributed status
+
+Show units done, running and given up on.
+
+```
+gripstream distributed status [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON. |
+
+### distributed merge
+
+Merge the packed units into one dataset (Slurm's merge job runs this).
+
+```
+gripstream distributed merge [OPTIONS] OUT
+```
+
+| Argument | Description |
+| --- | --- |
+| `OUT` | Output folder of a distributed pack. |
 
 ## rendition
 

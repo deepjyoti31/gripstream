@@ -137,7 +137,7 @@ def head_boxes(people: Boxes, faces: Boxes) -> Boxes:
     width, and a height of 0.35 of the box (at most its width)."""
     if not len(people):
         return people
-    out = people.copy()
+    out: Boxes = people.copy()
     bw = out[:, 2] - out[:, 0]
     bh = out[:, 3] - out[:, 1]
     out[:, 3] = out[:, 1] + np.minimum(0.35 * bh, bw)
@@ -146,9 +146,8 @@ def head_boxes(people: Boxes, faces: Boxes) -> Boxes:
         upper[:, 3] = people[:, 1] + 0.5 * bh
         cx = (faces[:, 0] + faces[:, 2])[None, :] / 2
         cy = (faces[:, 1] + faces[:, 3])[None, :] / 2
-        has = (
-            (cx >= upper[:, :1]) & (cx <= upper[:, 2:3]) & (cy >= upper[:, 1:2]) & (cy <= upper[:, 3:4])
-        ).any(axis=1)
+        inside_x = (cx >= upper[:, :1]) & (cx <= upper[:, 2:3])
+        has = (inside_x & (cy >= upper[:, 1:2]) & (cy <= upper[:, 3:4])).any(axis=1)
         out = out[~has]
     return out
 

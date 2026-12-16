@@ -20,6 +20,7 @@ dataset/
   reviews.json       optional: every reviewer's own review (gripstream review --team)
   queues.json        optional: review queues (gripstream review --team)
   blur.json          optional: boxes blurred in each frame (gripstream blur, record --blur)
+  operators.json     optional: who recorded each episode (record --operator); see below
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -45,6 +46,19 @@ fingerprint covers full-resolution data only:
 ```
 episodes[i]:   "rendition_hashes": {"<stream>@224x224": hex}
 ```
+
+Streams read from a ROS recording carry an optional `"ros"` entry (readers ignore it if
+absent; it is not part of the fingerprint), used by `gripstream play`:
+
+```
+"ros": {"topic": str, "type": "pkg/msg/Name", "field": str (optional), "frame_id": str,
+        "encoding": str (Image) | "format": str (CompressedImage),
+        "names": [str] (JointState names), "sizes": [int] (array lengths in field order)}
+```
+
+Sensor stream entries (v5) add: `wrench` entries get default `"names"` (`force.x`,
+`force.y`, `force.z`, `torque.x`, `torque.y`, `torque.z`) when the source has none, and
+`audio` entries add `"sample_rate": float` (samples per second).
 
 Depth stream entries (v2) add:
 
@@ -113,10 +127,11 @@ Footer:
  "episodes": [
    {"index": int, "task": str | null, "length": int,
     "streams": {
-      "<name>": {"kind": "camera" | "depth" | "points" | "state" | "action" | "other",
+      "<name>": {"kind": "camera" | "depth" | "points" | "state" | "action" | "other"
+                         | "wrench" | "tactile" | "audio",
                  "dtype": str, "shape": [per-sample dims], "length": int,
-                 "codec": "h264" | "h265" | "av1" | "ffv1" | "zstd-shuffle",
-                 "container": "packets",          (camera and FFV1 depth streams)
+                 "codec": "h264" | "h265" | "av1" | "ffv1" | "flac" | "opus" | "zstd-shuffle",
+                 "container": "packets",          (camera, FFV1 depth and tactile, audio)
                  "timestamps": [offset, length],
                  "chunks": [[offset, length, first sample, sample count], ...],
                  ...depth fields below}}}]}
@@ -137,6 +152,20 @@ FFV1 depth streams (v2) add:
 Depth stored with zstd (`--depth-codec zstd`, or integers that do not fit 16 bits even
 through tables) carries only `"depth_unit"`.
 
+Tactile streams stored with FFV1 (v5) add `"pix_fmt": "gray" | "gray16le" | "bgr0"` and
+`"intra": true`. Audio streams (v5) add:
+
+```
+"sample_rate":     float    samples per second
+"timestamp_runs":  true     the timestamps segment holds runs, not one stamp per sample
+```
+
+With `"timestamp_runs"`, the timestamps segment is a (runs, 2) float64 array of
+`[first sample, time of that sample]`; sample `i` of the run that starts at sample `s` with
+time `t` is at `t + (i - s) / sample_rate`, computed in float64 exactly like that (the writer
+checks that this gives back every stamp bit for bit, and stores the stamps as they are when
+it does not, or when it would take more than one run per 64 samples).
+
 Camera and depth streams (v3) may add renditions, each with its own chunks in the same shard:
 
 ```
@@ -153,7 +182,9 @@ Camera and depth streams (v3) may add renditions, each with its own chunks in th
 | camera | H.264 (default), H.265, AV1, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
 | points | byte-shuffle + zstd | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
-| state, action, other | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
+| state, action, other, wrench | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
+| tactile | FFV1 intra (`gray`, `gray16le`, `bgr0`) or byte-shuffle + zstd | lossless and bit-exact; FFV1 for uint8 with 1 or 3 channels and uint16 with 1 channel, one chunk per GOP; zstd for anything else |
+| audio | FLAC (int16, default), Opus (`audio_codec="opus"`, lossy), or byte-shuffle + zstd | (T, channels); a chunk holds about 1 s; FLAC and zstd are bit-exact |
 
 zstd chunks of every kind also stop at 1 MiB of raw data (`MAX_LOWDIM_CHUNK_BYTES`), so a
 random read of one large sample (a point cloud, a depth image) never decompresses much more.
@@ -169,6 +200,12 @@ H.264 and H.265 are Annex B with parameter sets in band, so their extradata is e
 needs its extradata. Chunks from the Jetson's hardware encoder (`--encoder jetson`, see
 `gripstream.hwvideo`) have the same layout, one access unit per packet (they may also carry
 access unit delimiters), and decode with any H.264 or H.265 decoder. Packets go straight into a long-lived decoder, with no container to open per chunk.
+
+Audio chunks use the same packet layout: FLAC packets of the chunk's samples (extradata is
+the FLAC stream info), or Opus packets (extradata is the Opus header; the encoder delay is
+trimmed and the last frame padded, so a chunk decodes to exactly its sample count, resampled
+from Opus's 48 kHz to `sample_rate`). The writer checks every FLAC chunk decodes bit-exact and
+falls back to zstd for the whole stream if one does not.
 
 Reading sample `i` of a camera stream decodes the chunk that contains it from its keyframe up
 to sample `i` and no further.
@@ -348,6 +385,21 @@ shape of an `annotations.json` entry; `final` is an admin's override:
                      "created": ISO-8601 UTC, "created_by": user, "closed": bool}}}
 ```
 
+`operators.json` is written by the teleop operator app (`gripstream record --operator`,
+`gripstream.record.OperatorApp`) and read with `gripstream.record.read_operators`:
+
+```
+{"version": 1,
+ "episodes": {"<position>": {"index": int, "operator": str | null, "task": str | null,
+                             "duration_s": float, "warnings": [live check],
+                             "recorded_at": ISO-8601}},
+ "discarded": [{"index", "operator", "task", "duration_s", "warnings", "at"}],
+ "failed": [{"index", "operator", "task", "status": "rejected" | "failed", "error", "at"}]}
+```
+
+Live checks are `frozen_camera`, `dropped_stream`, `no_data`, `gripper_idle`,
+`episode_too_short` and `episode_too_long`.
+
 In team mode `annotations.json` holds the consensus (final rating, else the majority once an
 episode has enough ratings; tags merged, notes joined with author names), so every reader of
 `annotations.json` sees the team's verdict.
@@ -420,6 +472,12 @@ fingerprint do not include renditions; `rendition_hashes` cover each rendition's
 same way.
 
 ## Version history
+
+- v5: `wrench`, `tactile` and `audio` stream kinds (see `gripstream.sensors`): FFV1 tactile
+  chunks with `pix_fmt` `gray`, `gray16le` or `bgr0`; FLAC and Opus audio chunks; audio
+  timestamps stored as runs (`"timestamp_runs"`); `"sample_rate"` on audio streams; the
+  manifest episode `"length"` no longer counts audio samples (it counts the longest other
+  stream). Readers still read v0 to v4 shards.
 
 - v4: H.265 camera chunks (`"codec": "h265"`, from the CPU's libx265 or the Jetson's
   hardware encoder). Nothing else changed; readers still read v0 to v3 shards.
