@@ -11,6 +11,11 @@ Packs the first `--episodes` episodes (4 cameras, 480x640, 50 Hz) once per pack 
   made in the workers against uint8 batches, which is what reaches the device when
   `make_dataloader(device=...)` scales there (this machine has no GPU to scale on).
 
+- `m50`: DataLoader throughput (4 workers, batch 8, uint8 batches) on the compact pack under
+  every shuffle, with the average number of distinct episodes per batch, plus the memory an
+  interleaved reader holds (resident memory added by one process reading 32 chunks of each
+  camera side by side).
+
 `--source` is a LeRobot dataset folder (v3.0) or Hub repo id. Results go to
 `benchmarks/results/core_speed_<check>.json`.
 """
@@ -78,7 +83,10 @@ def batch_bytes(batch: dict[str, Any]) -> int:
     return sum(int(v.nbytes) for v in batch.values() if hasattr(v, "nbytes"))
 
 
-def loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any) -> float:
+def loader_run(
+    ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any
+) -> tuple[float, float]:
+    """(samples/s, mean distinct episodes per batch) over `batches` batches after warm-up."""
     dl = make_dataloader(
         ds, batch_size=batch, num_workers=4, shuffle=shuffle, seed=0, pin_memory=False, **kw
     )
@@ -87,14 +95,20 @@ def loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any) 
         next(it)
     t = time.perf_counter()
     n = 0
+    eps: list[int] = []
     for _ in range(batches):
         b = next(it, None)
         if b is None:
             break
         n += len(b["frame_index"])
+        eps.append(len(set(b["episode_index"].tolist())))
     rate = n / (time.perf_counter() - t)
     del it, dl
-    return rate
+    return rate, float(np.mean(eps))
+
+
+def loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8, **kw: Any) -> float:
+    return loader_run(ds, shuffle, batches, batch, **kw)[0]
 
 
 def check_m49(args: argparse.Namespace) -> dict[str, Any]:
@@ -133,6 +147,55 @@ def check_m49(args: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
+def check_m50(args: argparse.Namespace) -> dict[str, Any]:
+    from gripstream.loader import InterleaveBatchSampler, NumpyLoader
+
+    root, info = packed(args, "h264_compact", PackOptions(profile="compact"))
+    res: dict[str, Any] = {"pack": info}
+    rates: dict[str, float] = {}
+    mixing: dict[str, float] = {}
+    runs: list[tuple[str, str, dict[str, Any]]] = [
+        ("global", "global", {}),
+        ("block", "block", {}),
+        ("chunk", "chunk", {}),
+        ("interleave_k16", "interleave", {"open_segments": 16}),
+        ("interleave_k32", "interleave", {"open_segments": 32}),
+    ]
+    for label, shuffle, extra in runs:
+        ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8")
+        n = max(20, args.batches // 3) if shuffle == "global" else args.batches
+        rate, eps = loader_run(ds, shuffle, n, **extra)
+        rates[label] = round(rate, 1)
+        mixing[label] = round(eps, 2)
+        print(f"4 workers {label:15s} {rate:7.1f} samples/s  {eps:4.2f} episodes/batch", flush=True)
+    res["loader_samples_per_s"] = rates
+    res["episodes_per_batch"] = mixing
+    res["speedup_vs_global"] = round(rates["interleave_k32"] / rates["global"], 1)
+    res["speedup_vs_chunk"] = round(rates["interleave_k32"] / rates["chunk"], 2)
+
+    # memory of one reader with 32 chunks of each camera open
+    def rss_mb() -> float:
+        return int(Path("/proc/self/statm").read_text().split()[1]) * 4096 / 2**20
+
+    ds_np = GsxFrameDataset(root, chunk_len=CHUNK, image_dtype="uint8")
+    dl = NumpyLoader(ds_np, 8, "interleave", 0, open_segments=32)
+    assert isinstance(dl.batch_sampler, InterleaveBatchSampler)
+    before = rss_mb()
+    t = time.perf_counter()
+    got = 0
+    for i, _ in enumerate(dl):
+        got += 8
+        if i >= args.samples // 8:
+            break
+    one = got / (time.perf_counter() - t)
+    grew = rss_mb() - before
+    res["one_core_interleave_samples_per_s"] = round(one, 1)
+    res["interleave_reader_rss_mb"] = round(grew, 1)
+    res["interleave_open_decoders"] = len(ds_np.ds._cursors)
+    print(f"1 core interleave {one:.1f} samples/s, +{grew:.0f} MB resident", flush=True)
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="lerobot/aloha_static_coffee")
@@ -140,10 +203,10 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
     ap.add_argument("--batches", type=int, default=60)
-    ap.add_argument("--check", choices=["m49"], default="m49")
+    ap.add_argument("--check", choices=["m49", "m50"], default="m49")
     args = ap.parse_args()
     res = {"source": args.source, "episodes": args.episodes, "check": args.check}
-    res |= {"m49": check_m49}[args.check](args)
+    res |= {"m49": check_m49, "m50": check_m50}[args.check](args)
     out = HERE / "results" / f"core_speed_{args.check}.json"
     out.write_text(json.dumps(res, indent=2) + "\n")
     print(f"wrote {out}")

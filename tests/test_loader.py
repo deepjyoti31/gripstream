@@ -132,7 +132,7 @@ def test_normalize(packed: tuple[Path, list]) -> None:
     assert torch.allclose(vals.std(0, unbiased=False), torch.ones(7), atol=1e-3)
 
 
-@pytest.mark.parametrize("shuffle", ["block", "chunk", "global", None])
+@pytest.mark.parametrize("shuffle", ["interleave", "block", "chunk", "global", None])
 def test_dataloader_workers(packed: tuple[Path, list], shuffle: str | None) -> None:
     from gripstream.loader import GsxTorchDataset, make_dataloader
 

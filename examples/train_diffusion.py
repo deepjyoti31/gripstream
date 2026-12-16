@@ -44,6 +44,12 @@ def main() -> None:
     ap.add_argument("--batch-size", type=int, default=64)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument(
+        "--shuffle",
+        default="global",
+        choices=["global", "interleave", "block", "chunk"],
+        help="sample order for gsx: data (global matches LeRobot)",
+    )
     ap.add_argument("--threads", type=int, default=0, help="torch CPU threads (0: default)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--horizon", type=int, default=16)
@@ -83,6 +89,7 @@ def main() -> None:
         args.seed,
         device=args.device,
         video_decode=args.decode,
+        shuffle=args.shuffle,
     )
 
     # Same weights for the same seed, whatever the data source (and on every rank).

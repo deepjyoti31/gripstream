@@ -18,6 +18,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.torch.ChunkShuffleBatchSampler
 
+::: gripstream.loader.torch.InterleaveShuffleBatchSampler
+
 ::: gripstream.loader.language
     options:
       members: false
@@ -41,6 +43,10 @@ Samples as numpy arrays, batched with or without PyTorch.
 ::: gripstream.loader.sampling.BlockSampler
 
 ::: gripstream.loader.sampling.ChunkBatchSampler
+
+::: gripstream.loader.sampling.InterleaveBatchSampler
+
+::: gripstream.loader.sampling.interleave_batches
 
 ::: gripstream.loader.sampling.SequentialSampler
 

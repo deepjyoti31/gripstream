@@ -217,6 +217,65 @@ class BlockSampler:
         return iter(_take(order, self._span()))
 
 
+def interleave_batches(
+    index: FrameIndex,
+    episodes: Sequence[int] | None,
+    segment_len: int,
+    open_segments: int,
+    lanes: int,
+    batch_size: int,
+    rng: np.random.Generator,
+    drop_last: bool = True,
+) -> list[list[int]]:
+    """Batches that read many video chunks side by side, each one forward only.
+
+    Episodes are cut into segments of `segment_len` frames (one video GOP), segments are
+    shuffled and dealt to `lanes` lanes (one per loader worker) exactly as `segment_batches`
+    deals them. Each lane keeps `open_segments` segments open; every next sample is the next
+    frame of a randomly chosen open segment, and a finished segment is replaced by the lane's
+    next one. A batch therefore spans about min(open_segments, batch_size) segments from as
+    many episodes, while each segment's frames are read in order, so a worker decodes every
+    frame once with a forward-only decoder per open segment (`GsxDataset.set_video_access`).
+    Lane batches are interleaved round-robin, as DataLoader hands batches to its workers.
+    """
+    segs: list[tuple[int, int]] = []
+    for k in range(len(index.episodes)) if episodes is None else episodes:
+        r = index.episode_range(k)
+        segs.extend((s, min(s + segment_len, r.stop)) for s in range(r.start, r.stop, segment_len))
+    order = rng.permutation(len(segs))
+    per_lane: list[list[list[int]]] = []
+    k_open = max(1, int(open_segments))
+    for lane in range(lanes):
+        queue = [segs[j] for j in order[lane::lanes]]
+        total = sum(b - a for a, b in queue)
+        ids = np.empty(total, dtype=np.int64)
+        pos = [a for a, _ in queue[:k_open]]
+        end = [b for _, b in queue[:k_open]]
+        nxt = len(pos)
+        picks = rng.random(total)  # one uniform draw per sample, scaled to the open count
+        for n in range(total):
+            j = int(picks[n] * len(pos))
+            ids[n] = pos[j]
+            pos[j] += 1
+            if pos[j] >= end[j]:
+                if nxt < len(queue):
+                    pos[j], end[j] = queue[nxt]
+                    nxt += 1
+                else:  # nothing left to open: drop this slot
+                    pos[j], end[j] = pos[-1], end[-1]
+                    pos.pop()
+                    end.pop()
+        full = total - total % batch_size
+        batches = [ids[b : b + batch_size].tolist() for b in range(0, full, batch_size)]
+        if full < total and not drop_last:
+            batches.append(ids[full:].tolist())
+        per_lane.append(batches)
+    out: list[list[int]] = []
+    for i in range(max((len(b) for b in per_lane), default=0)):
+        out.extend(b[i] for b in per_lane if i < len(b))
+    return out
+
+
 class ChunkBatchSampler:
     """Batch sampler for camera-heavy data with long GOPs (see `segment_batches`).
 
@@ -294,10 +353,10 @@ class ChunkBatchSampler:
             self._split_key = key
         return self._split[rank]
 
-    def _batches(self) -> list[list[int]]:
-        rng = np.random.default_rng((self.seed, self.epoch))
-        episodes = self._rank_episodes(self.rank)
-        batches = segment_batches(
+    def _lane_batches(
+        self, episodes: list[int] | None, rng: np.random.Generator
+    ) -> list[list[int]]:
+        return segment_batches(
             self.index,
             episodes,
             self.segment_len,
@@ -307,6 +366,11 @@ class ChunkBatchSampler:
             rng,
             self.drop_last,
         )
+
+    def _batches(self) -> list[list[int]]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        episodes = self._rank_episodes(self.rank)
+        batches = self._lane_batches(episodes, rng)
         if self.num_replicas == 1 or not batches:
             return batches
         return _even_out(batches, len(self))
@@ -336,6 +400,79 @@ class ChunkBatchSampler:
 
     def __iter__(self) -> Iterator[list[int]]:
         return iter(self._batches())
+
+
+OPEN_SEGMENT_BYTES = 512 * 1024 * 1024  # decoder state an interleaving worker may hold
+
+
+def auto_open_segments(dataset: Any, budget: int = OPEN_SEGMENT_BYTES) -> int:
+    """How many segments an interleaving worker keeps open: as many as fit `budget` bytes of
+    decoder state (`dataset.cursor_bytes()`), at least 16 and at most 1024."""
+    per = int(getattr(dataset, "cursor_bytes", lambda: 0)() or 0)
+    if per <= 0:
+        return 64
+    return int(min(1024, max(16, budget // per)))
+
+
+class InterleaveBatchSampler(ChunkBatchSampler):
+    """Batch sampler that reads `open_segments` video chunks side by side in every worker (see
+    `interleave_batches`): every decoded frame is used, as in a sequential read, while a batch
+    spans about min(open_segments, batch_size) episodes. Every sample appears once per epoch
+    (with `drop_last`, fewer than `batch_size` per worker are skipped), in an order fixed by
+    `seed`, the epoch and the rank.
+
+    `open_segments` None picks a count from the dataset's decoder state per segment
+    (`auto_open_segments`): many for small frames, fewer for large ones.
+
+    It switches the dataset's reader to forward-only decoders (`set_video_access("cursor")`),
+    which keep only their last few frames, so memory does not grow with the GOP length. With
+    `video_decode="device"` datasets, frames are decoded in the training process, so it
+    behaves as `ChunkBatchSampler`. Ranks split episodes as `ChunkBatchSampler` does.
+    """
+
+    def __init__(
+        self,
+        dataset: Any,
+        batch_size: int,
+        num_workers: int,
+        open_segments: int | None = None,
+        seed: int = 0,
+        drop_last: bool = True,
+        num_replicas: int = 1,
+        rank: int = 0,
+    ) -> None:
+        super().__init__(
+            dataset,
+            batch_size,
+            num_workers,
+            None,
+            seed,
+            drop_last,
+            num_replicas,
+            rank,
+        )
+        if open_segments is None:
+            open_segments = auto_open_segments(dataset)
+        self.open_segments = max(1, int(open_segments))
+        self.on_device = getattr(dataset, "video_decode", "worker") == "device"
+        if not self.on_device and hasattr(dataset, "use_cursors"):
+            dataset.use_cursors(max_open=self.open_segments)
+
+    def _lane_batches(
+        self, episodes: list[int] | None, rng: np.random.Generator
+    ) -> list[list[int]]:
+        if self.on_device:
+            return super()._lane_batches(episodes, rng)
+        return interleave_batches(
+            self.index,
+            episodes,
+            self.segment_len,
+            self.open_segments,
+            self.lanes,
+            self.batch_size,
+            rng,
+            self.drop_last,
+        )
 
 
 def _even_out(batches: list[list[int]], target: int) -> list[list[int]]:
