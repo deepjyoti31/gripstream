@@ -1,0 +1,409 @@
+{
+ "dataset": "DROID-100 (lerobot/droid_100), the 56 episodes with people in the exterior cameras, 180x320 at 15 fps",
+ "hand_check": {
+  "frames": 200,
+  "picked_by": "YOLOX-S person boxes (score >= 0.4, at least 20 px tall), round robin over episode and camera, 2 s apart (pick.py)",
+  "rule": "a face counts when facial features can be made out in the original frame; faces the DROID release already blurred are left out (tiles 7 and 197)",
+  "frames_with_visible_faces": 58,
+  "visible_faces": 66,
+  "blurred_default_without_heads": 62,
+  "recall_without_heads": 0.939,
+  "blurred_with_heads": 65,
+  "recall_with_heads": 0.985,
+  "tiles": [
+   {
+    "tile": 6,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 8,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 21,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 26,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 31,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 35,
+    "visible_faces": 3,
+    "blurred_default": 3,
+    "blurred_heads": 3
+   },
+   {
+    "tile": 39,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 47,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 48,
+    "visible_faces": 2,
+    "blurred_default": 2,
+    "blurred_heads": 2
+   },
+   {
+    "tile": 67,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 71,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 74,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 75,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 78,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 81,
+    "visible_faces": 2,
+    "blurred_default": 2,
+    "blurred_heads": 2
+   },
+   {
+    "tile": 83,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 86,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 89,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 91,
+    "visible_faces": 2,
+    "blurred_default": 1,
+    "blurred_heads": 2,
+    "note": "standing person looking down at a phone, face in profile"
+   },
+   {
+    "tile": 94,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 96,
+    "visible_faces": 2,
+    "blurred_default": 2,
+    "blurred_heads": 2
+   },
+   {
+    "tile": 99,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 113,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 116,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 118,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 119,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 120,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 122,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 124,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 127,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 129,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 130,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 133,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 143,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 146,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 148,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 149,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 150,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 151,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 153,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 155,
+    "visible_faces": 2,
+    "blurred_default": 1,
+    "blurred_heads": 2,
+    "note": "same person as tile 91"
+   },
+   {
+    "tile": 157,
+    "visible_faces": 1,
+    "blurred_default": 0,
+    "blurred_heads": 0,
+    "note": "profile with a hand at the face; person box scored 0.42, under head_score 0.6"
+   },
+   {
+    "tile": 158,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 161,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 169,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 173,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 175,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 176,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 177,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 178,
+    "visible_faces": 1,
+    "blurred_default": 0,
+    "blurred_heads": 1,
+    "note": "seated person looking down, face in profile"
+   },
+   {
+    "tile": 180,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 182,
+    "visible_faces": 2,
+    "blurred_default": 2,
+    "blurred_heads": 2
+   },
+   {
+    "tile": 183,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 186,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 193,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 196,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 198,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   },
+   {
+    "tile": 199,
+    "visible_faces": 1,
+    "blurred_default": 1,
+    "blurred_heads": 1
+   }
+  ],
+  "false_blur_note": "many face and head boxes land on robot arms and empty space (white Franka links fool YuNet at low resolution); precision was not measured"
+ },
+ "heads_eval": {
+  "detect_s_per_frame_without_heads": 0.153,
+  "detect_s_per_frame_with_heads": 0.193,
+  "frames_where_heads_adds_a_box": 44
+ },
+ "full_runs": {
+  "note": "full copies were made before the head fallback existed (heads off); the head fallback is measured on the 200 hand-check frames",
+  "exterior_image_1_left": {
+   "episodes_blurred": 40,
+   "frames_blurred": 3200,
+   "chunks_reencoded": 526,
+   "minutes": 88.5,
+   "bitexact": {
+    "episodes": 56,
+    "streams_same": 352,
+    "streams_blurred": 40,
+    "chunks_same": 1466,
+    "chunks_reencoded": 526,
+    "mismatches": [],
+    "ok": true
+   }
+  },
+  "exterior_image_2_left": {
+   "episodes_blurred": 42,
+   "frames_blurred": 2990,
+   "chunks_reencoded": 482,
+   "minutes": 85.5,
+   "bitexact": {
+    "episodes": 56,
+    "streams_same": 350,
+    "streams_blurred": 42,
+    "chunks_same": 1561,
+    "chunks_reencoded": 482,
+    "mismatches": [],
+    "ok": true
+   }
+  },
+  "verify": "gripstream verify: ok, 56 episodes, hashes match (both copies); lineage ends with a blur step"
+ },
+ "machine": "4 CPU cores, no GPU"
+}

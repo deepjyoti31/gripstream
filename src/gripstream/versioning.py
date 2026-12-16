@@ -241,6 +241,18 @@ def diff(a: str | Path, b: str | Path) -> dict[str, Any]:
     }
 
 
+def blur_summary(op: dict[str, Any]) -> str:
+    """One line for a `blur` lineage step."""
+    what = " and ".join(w for w in ("faces", "people") if op.get(w)) or "nothing"
+    models = ", ".join(m.get("name", "?") for m in (op.get("models") or {}).values())
+    at = " at record time" if op.get("at") == "record" else ""
+    return (
+        f"{what}{at} ({models}): {op.get('frames', 0)} frames in {op.get('episodes', 0)} ep, "
+        f"{op.get('chunks_blurred', 0)} chunks encoded again, "
+        f"{op.get('chunks_copied', 0)} copied"
+    )
+
+
 def format_lineage(lineage: Iterable[dict[str, Any]], indent: int = 0) -> list[str]:
     """Readable lines for `gripstream log`, oldest first; merge inputs are nested."""
     lines = []
@@ -268,6 +280,8 @@ def format_lineage(lineage: Iterable[dict[str, Any]], indent: int = 0) -> list[s
             detail = f"{len(op.get('inputs') or op.get('sources') or [])} datasets"
         elif name == "hash":
             detail = "added content hashes"
+        elif name == "blur":
+            detail = blur_summary(op)
         lines.append(f"{pad}{when}  {name:<6} {detail}".rstrip())
         for inp in op.get("inputs") or []:
             lines.append(
