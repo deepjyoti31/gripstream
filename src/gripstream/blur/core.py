@@ -61,9 +61,11 @@ class BlurOptions:
     gate_score: person threshold of that check (low: a partly hidden person still counts)
     margin: grow each box by this fraction of its size on every side
     hold_s: also blur a box this many seconds before and after the frame it was found in
-    min_side: frames are scaled up to this shorter side before face detection
+    min_side: frames are scaled up to this shorter side before face detection (1080 finds
+              faces of about 6 pixels in a 180x320 frame)
     tile: also detect faces on 2x2 overlapping tiles: finds faces under about 10 pixels
-          (background people in low-resolution cameras) at about 3x the cost
+          (background people in low-resolution cameras) at about 2x the cost of min_side
+          1080
     method: gaussian (default), pixelate or fill (solid black)
     streams: camera streams to blur (default: every camera stream)
     face_model / person_model: local model files (default: download and cache)
@@ -77,8 +79,8 @@ class BlurOptions:
     gate_score: float = 0.2
     margin: float = 0.25
     hold_s: float = 0.25
-    min_side: int = 720
-    tile: bool = True
+    min_side: int = 1080
+    tile: bool = False
     method: str = "gaussian"
     streams: list[str] | None = None
     face_model: str | None = None

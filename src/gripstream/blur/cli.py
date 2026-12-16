@@ -26,10 +26,10 @@ def blur_cmd(
         0.25, help="Also blur each box this many seconds before and after it was found."
     ),
     min_side: int = typer.Option(
-        720, help="Scale frames up to this shorter side before face detection."
+        1080, help="Scale frames up to this shorter side before face detection."
     ),
     tile: bool = typer.Option(
-        True, help="Also detect on 2x2 tiles: small faces, about 3x slower."
+        False, help="Also detect on 2x2 tiles: smaller faces, about 2x slower."
     ),
     method: str = typer.Option("gaussian", help="gaussian, pixelate or fill."),
     face_sure: float = typer.Option(

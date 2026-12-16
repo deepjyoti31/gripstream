@@ -127,7 +127,7 @@ class FaceDetector:
         *,
         score: float = 0.4,
         nms: float = 0.3,
-        min_side: int = 720,
+        min_side: int = 1080,
         tile: bool = False,
     ) -> None:
         cv2 = _cv2()
