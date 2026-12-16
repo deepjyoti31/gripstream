@@ -1,13 +1,23 @@
 # M44 hand-check helper. Paths are the ones of the M44 run (see README.md); edit them for your copy.
 """Pick up to 200 frames with people in view (YOLOX person boxes, independent of the face
 detector) from the DROID-100 exterior cameras, spread over episodes and time."""
-import json, sys, numpy as np, random
+
+import json
+import random
+import sys
+
+import numpy as np
+
 from gripstream.format import GsxDataset
+
 ds = GsxDataset("/home/user/data/droid_gsx")
 lens = [e["length"] for e in ds.manifest["episodes"]]
 starts = np.cumsum([0] + lens)
 cands = []
-for cam, f in (("observation.images.exterior_image_1_left", "ext1"), ("observation.images.exterior_image_2_left", "ext2")):
+for cam, f in (
+    ("observation.images.exterior_image_1_left", "ext1"),
+    ("observation.images.exterior_image_2_left", "ext2"),
+):
     res = json.load(open(f"/home/user/scratch/m44/{f}.json"))
     for k, v in res.items():
         g = int(k)
@@ -38,5 +48,9 @@ while len(picked) < 200 and any(groups.values()):
         picked.append(c)
         if len(picked) >= 200:
             break
-json.dump([{"camera": c[0], "episode": c[1], "frame": c[2], "people": c[3]} for c in picked], open(sys.argv[1], "w"), indent=0)
+json.dump(
+    [{"camera": c[0], "episode": c[1], "frame": c[2], "people": c[3]} for c in picked],
+    open(sys.argv[1], "w"),
+    indent=0,
+)
 print("picked", len(picked), "from", len({(c[0], c[1]) for c in picked}), "episode-cameras")

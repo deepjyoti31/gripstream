@@ -26,8 +26,14 @@ def main() -> None:
     blur = load_blur(a.blurred) or {"episodes": {}}
     s_eps, o_eps = src.manifest["episodes"], out.manifest["episodes"]
     assert len(s_eps) == len(o_eps)
-    r = {"episodes": len(s_eps), "streams_same": 0, "streams_blurred": 0, "chunks_same": 0,
-         "chunks_reencoded": 0, "mismatches": []}
+    r = {
+        "episodes": len(s_eps),
+        "streams_same": 0,
+        "streams_blurred": 0,
+        "chunks_same": 0,
+        "chunks_reencoded": 0,
+        "mismatches": [],
+    }
     for pos, (se, oe) in enumerate(zip(s_eps, o_eps, strict=True)):
         touched = blur["episodes"].get(str(pos), {}).get("streams", {})
         for name, h in se["stream_hashes"].items():
