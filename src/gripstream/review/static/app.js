@@ -1641,7 +1641,7 @@ function renderDuplicates() {
 
 // -- policy evaluation (evals.json) ----------------------------------------------------------
 
-const pct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
+const evalPct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
 const shortHash = (h) => (h ? String(h).slice(0, 12) : "-");
 
 function runLabel(r) {
@@ -1658,7 +1658,7 @@ function fillEvalFilter(runs) {
     add("rollout", "Rollouts only");
     add("success", "Rollout: success");
     add("failure", "Rollout: failure");
-    for (const r of runs) add(`run:${r.run}`, `Run ${runLabel(r)} · ${pct(r.success_rate)}`);
+    for (const r of runs) add(`run:${r.run}`, `Run ${runLabel(r)} · ${evalPct(r.success_rate)}`);
   }
   sel.hidden = !runs.length;
   sel.value = [...sel.options].some((o) => o.value === cur) ? cur : "";
@@ -1707,8 +1707,8 @@ function renderEval() {
     a.addEventListener("click", (e) => { e.preventDefault(); $("f-eval").value = `run:${r.run}`; applyFilters(); });
     name.append(a);
     tr.append(name, el("td", "mono", shortHash(r.checkpoint)), el("td", "mono", shortHash(r.train_fingerprint)));
-    tr.append(el("td", "num", `${pct(r.success_rate)} (${r.successes}/${r.episodes})`));
-    tr.append(el("td", "num", r.ci95 ? `${pct(r.ci95[0])} to ${pct(r.ci95[1])}` : "-"));
+    tr.append(el("td", "num", `${evalPct(r.success_rate)} (${r.successes}/${r.episodes})`));
+    tr.append(el("td", "num", r.ci95 ? `${evalPct(r.ci95[0])} to ${evalPct(r.ci95[1])}` : "-"));
     table.append(tr);
   }
 }
