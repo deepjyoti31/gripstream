@@ -243,3 +243,20 @@ The policy in the training check is a small CNN on one camera resized to 96x96 p
 state (state and action padded to 14 dims with masks). All episodes of these datasets pass
 the standard quality profile, so the quality filters are exercised on flags in the unit
 tests. Results: `benchmarks/results/m38_catalog_real.json`.
+
+## Force-torque, tactile and audio (M46)
+
+`benchmarks/m46_sensors_real.py` packs the sensor streams of three public datasets and
+reads them back (results in `benchmarks/results/m46_sensors_real.json`; 4-core container):
+
+| Source | Streams | Stored as | Ratio vs raw | Bit-exact |
+|---|---|---|---|---|
+| Stanford Kuka multimodal, 5 episodes | `ee_forces_continuous`, 50 readings per 20 Hz step, unrolled to 1 kHz `wrench` (2500 x 6 per episode) | zstd | 2.4x | yes, timestamps too |
+| FuSe, 6 episodes | 4 DIGIT `tactile` streams, 240x320 RGB at 5 Hz | FFV1 | 3.7 to 3.9x | yes |
+| FuSe, same episodes | float32 microphone, 1 s windows every step stitched into one 44.1 kHz `audio` track | zstd | 6.5x | yes |
+| LibriSpeech dummy, 20 utterances (188 s) | int16 16 kHz speech | FLAC | 1.7x | yes |
+| same | same | Opus 96 kb/s | 2.3x | no: 26.7 dB median SNR (23.5 worst) |
+
+Loader alignment (200 random frames per dataset, anchor `action`): every sensor sample is the
+one nearest the frame time, worst error 0.4 microseconds against sample periods of 1 ms
+(wrench), 200 ms (tactile) and 23 microseconds (audio); audio windows end on that sample.

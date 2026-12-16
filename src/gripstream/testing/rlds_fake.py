@@ -22,6 +22,25 @@ _TENSOR = _TFDS + "tensor_feature.Tensor"
 # -- dataset -----------------------------------------------------------------------------------
 
 
+FAKE_MIC_WINDOW = 800
+FAKE_MIC_HOP = 400
+
+
+def fake_rlds_sensors(index: int, n: int) -> dict[str, Any]:
+    """Sensor values of episode `index` (n steps) in `write_fake_rlds(..., sensors=True)`:
+    `wrench` (n, 5, 6) float32, `tactile` (n, 12, 16, 3) uint8, `audio` (the whole track,
+    float32) and `windows` (n, FAKE_MIC_WINDOW) cut from it."""
+    rng = np.random.default_rng(500 + index)
+    wrench = rng.normal(0, 3, (n, 5, 6)).astype(np.float32)
+    tactile = rng.integers(0, 256, (n, 12, 16, 3), dtype=np.uint8)
+    total = FAKE_MIC_WINDOW + (n - 1) * FAKE_MIC_HOP
+    audio = rng.uniform(-0.5, 0.5, total).astype(np.float32)
+    windows = np.stack(
+        [audio[k * FAKE_MIC_HOP : k * FAKE_MIC_HOP + FAKE_MIC_WINDOW] for k in range(n)]
+    )
+    return {"wrench": wrench, "tactile": tactile, "audio": audio, "windows": windows}
+
+
 def _tensor(shape: list[int], dtype: str) -> dict[str, Any]:
     return {
         "pythonClassName": _TENSOR,
@@ -40,13 +59,19 @@ def write_fake_rlds(
     image_size: tuple[int, int] = (16, 16),
     shards: int = 2,
     depth: bool = False,
+    sensors: bool = False,
 ) -> Path:
     """An Open X-Embodiment style dataset (`<root>/fake_rlds/1.0.0/`), PNG images, 7-dim
     state and action, a language instruction and reward/terminal flags.
 
     With `depth`, adds `observation/depth` (16-bit PNG Image feature, millimetres, as in
     ManiSkill) and `observation/wrist_depth` (float32 metres tensor `(H, W, 1)`, as in
-    Stanford RoboCook), both from `make_episode(..., depth_cameras=1)`."""
+    Stanford RoboCook), both from `make_episode(..., depth_cameras=1)`.
+
+    With `sensors`, adds `observation/ee_forces_continuous` (float32 `(5, 6)` per step, as in
+    Stanford Kuka multimodal), `observation/digit_left` (PNG tactile image, as in FuSe) and
+    `observation/mic` (float32 sliding windows of `FAKE_MIC_WINDOW` samples moving
+    `FAKE_MIC_HOP` per step, as in FuSe); values from `fake_rlds_sensors(i, n)`."""
     from PIL import Image
 
     out = Path(root) / "fake_rlds" / "1.0.0"
@@ -66,6 +91,22 @@ def write_fake_rlds(
                         },
                     },
                     "state": _tensor([7], "float32"),
+                    **(
+                        {
+                            "ee_forces_continuous": _tensor([5, 6], "float32"),
+                            "digit_left": {
+                                "pythonClassName": _IMAGE,
+                                "image": {
+                                    "shape": {"dimensions": ["12", "16", "3"]},
+                                    "dtype": "uint8",
+                                    "encodingFormat": "png",
+                                },
+                            },
+                            "mic": _tensor([FAKE_MIC_WINDOW], "float32"),
+                        }
+                        if sensors
+                        else {}
+                    ),
                     **(
                         {
                             "depth": {
@@ -152,6 +193,16 @@ def write_fake_rlds(
                 dpngs.append(buf.getvalue())
             extra["steps/observation/depth"] = dpngs
             extra["steps/observation/wrist_depth"] = (d.astype(np.float32) / 1000.0).ravel()
+        if sensors:
+            sen = fake_rlds_sensors(i, n)
+            tpngs = []
+            for fr in sen["tactile"]:
+                buf = io.BytesIO()
+                Image.fromarray(fr).save(buf, format="PNG")
+                tpngs.append(buf.getvalue())
+            extra["steps/observation/digit_left"] = tpngs
+            extra["steps/observation/ee_forces_continuous"] = sen["wrench"].ravel()
+            extra["steps/observation/mic"] = sen["windows"].ravel()
         records.append(
             encode_example(
                 {

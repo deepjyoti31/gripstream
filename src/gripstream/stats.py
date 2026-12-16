@@ -9,7 +9,7 @@ import numpy.typing as npt
 
 from gripstream.schema import Episode, StreamKind
 
-STAT_KINDS = (StreamKind.STATE, StreamKind.ACTION)
+STAT_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.WRENCH)
 
 
 class StatsAccumulator:

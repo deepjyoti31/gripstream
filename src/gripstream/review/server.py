@@ -5,6 +5,7 @@ API (all JSON unless noted):
     GET  /api/datasets/<ds>/episodes            per-episode summary, annotation, quality, labels
     GET  /api/datasets/<ds>/episodes/<pos>      low-dim streams (base64), cameras, details
     GET  /api/datasets/<ds>/episodes/<pos>/video/<camera>.mp4   (supports Range)
+    GET  /api/datasets/<ds>/episodes/<pos>/audio/<stream>.wav   16-bit PCM
     GET  /api/datasets/<ds>/episodes/<pos>/frame/<camera>.jpg?t=&w=   one frame as a thumbnail
     PUT  /api/datasets/<ds>/episodes/<pos>/annotation           save one annotation
     PUT  /api/datasets/<ds>/episodes/<pos>/edits {start, end, cuts, splits}   trims, cut
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -425,11 +427,15 @@ class _Dataset:
         footer = self.gsx._episode_footer(pos)
         lowdim: dict[str, Any] = {}
         cameras: dict[str, Any] = {}
+        audio: dict[str, Any] = {}
         with self.lock:  # GsxDataset shares one decoder; keep reads serial per dataset
             for name, meta in footer["streams"].items():
                 kind = StreamKind(meta["kind"])
+                if kind is StreamKind.AUDIO:
+                    audio[name] = self._audio_summary(pos, name, meta)
+                    continue
                 ts = self.gsx.timestamps(pos, name)
-                if kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+                if kind in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
                     from gripstream.review.media import camera_fps, depth_display_range
 
                     shape = meta["shape"]
@@ -464,6 +470,7 @@ class _Dataset:
             "task": info.get("task"),
             "lowdim": lowdim,
             "cameras": cameras,
+            "audio": audio,
             "annotation": self.annotation_for(pos, user),
             "team": self.team_detail(pos, user),
             "quality": self.quality_for(pos),
@@ -472,6 +479,65 @@ class _Dataset:
             "score": self.score_for(pos, detail=True),
             "edits": self.edit_detail(pos),
         }
+
+    def _audio_summary(self, pos: int, name: str, meta: dict[str, Any]) -> dict[str, Any]:
+        """Start time, rate and a min/max envelope (about 2000 bins) for the waveform panel."""
+
+        ts = self.gsx.timestamps(pos, name)
+        n = len(ts)
+        rate = float(self.gsx._stream(pos, name).sample_rate or 0.0)
+        if not rate and n > 1:
+            rate = (n - 1) / float(ts[-1] - ts[0]) if ts[-1] > ts[0] else 0.0
+        shape = meta["shape"]
+        out: dict[str, Any] = {
+            "sample_rate": rate,
+            "channels": int(shape[0]) if shape else 1,
+            "length": n,
+            "t0": float(ts[0]) if n else 0.0,
+            "t1": float(ts[-1]) if n else 0.0,
+        }
+        if n:
+            data = _audio_float(self.gsx.read(pos, name))
+            mono = data.mean(axis=1) if data.ndim == 2 else data
+            bins = min(2000, n)
+            edges = np.linspace(0, n, bins + 1).astype(np.int64)
+            lo = np.minimum.reduceat(mono, edges[:-1])
+            hi = np.maximum.reduceat(mono, edges[:-1])
+            out["envelope"] = _b64(np.stack([lo, hi], axis=1), "float32")
+            out["bins"] = bins
+        return out
+
+    def audio_wav(self, pos: int, name: str) -> bytes:
+        """One audio stream of one episode as a 16-bit PCM WAV file."""
+
+        footer = self.gsx._episode_footer(pos)["streams"].get(name)
+        if footer is None or footer["kind"] != StreamKind.AUDIO.value:
+            raise KeyError(f"episode {pos} has no audio stream {name!r}")
+        import io
+        import wave
+
+        with self.lock:
+            data = self.gsx.read(pos, name)
+            rate = self.gsx._stream(pos, name).sample_rate
+        if data.ndim == 1:
+            data = data[:, None]
+        if data.dtype != np.int16:
+            data = (np.clip(_audio_float(data), -1.0, 1.0) * 32767.0).round().astype(np.int16)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(int(data.shape[1]))
+            w.setsampwidth(2)
+            w.setframerate(int(round(rate or 16000)))
+            w.writeframes(np.ascontiguousarray(data, dtype="<i2").tobytes())
+        return buf.getvalue()
+
+
+def _audio_float(data: np.ndarray) -> np.ndarray:
+    """Audio samples scaled to about [-1, 1] as float32 (integers by their full range)."""
+
+    if np.issubdtype(data.dtype, np.integer):
+        return (data.astype(np.float32) / float(np.iinfo(data.dtype).max)).astype(np.float32)
+    return np.nan_to_num(data.astype(np.float32))
 
 
 class ReviewApp:
@@ -715,7 +781,11 @@ class ReviewApp:
         """MP4 for one camera of one episode, exported on first request and cached."""
         ds = self.dataset(ds_id)
         meta = ds.gsx._episode_footer(pos)["streams"].get(camera)
-        if meta is None or meta["kind"] not in (StreamKind.CAMERA.value, StreamKind.DEPTH.value):
+        if meta is None or meta["kind"] not in (
+            StreamKind.CAMERA.value,
+            StreamKind.DEPTH.value,
+            StreamKind.TACTILE.value,
+        ):
             raise KeyError(f"episode {pos} has no camera {camera!r}")
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", camera)
         out = self.cache_dir / ds_id / f"{pos:06d}" / f"{safe}.mp4"
@@ -728,6 +798,24 @@ class ReviewApp:
 
                 with ds.lock:
                     export_mp4(ds.gsx, pos, camera, out)
+        return out
+
+    def audio_path(self, ds_id: str, pos: int, stream: str) -> Path:
+        """WAV for one audio stream of one episode, written on first request and cached."""
+
+        ds = self.dataset(ds_id)
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", stream)
+        out = self.cache_dir / ds_id / f"{pos:06d}" / f"{safe}.wav"
+        key = (ds_id, pos, "audio:" + stream)
+        with self._locks_lock:
+            lock = self._video_locks.setdefault(key, threading.Lock())
+        with lock:
+            if not out.exists():
+                wav = ds.audio_wav(pos, stream)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = out.with_suffix(".tmp")
+                tmp.write_bytes(wav)
+                os.replace(tmp, out)
         return out
 
     # -- embeddings ------------------------------------------------------------------------------
@@ -1360,6 +1448,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if len(parts) == 6 and parts[4] == "video" and parts[5].endswith(".mp4"):
                     path = app.video_path(ds.id, pos, parts[5][: -len(".mp4")])
                     return self._file(path, "video/mp4")
+                if len(parts) == 6 and parts[4] == "audio" and parts[5].endswith(".wav"):
+                    path = app.audio_path(ds.id, pos, parts[5][: -len(".wav")])
+                    return self._file(path, "audio/wav")
                 if len(parts) == 6 and parts[4] == "frame" and parts[5].endswith(".jpg"):
                     jpg = app.thumbnail(
                         ds.id,
