@@ -532,7 +532,7 @@ class _Dataset:
         return buf.getvalue()
 
 
-def _audio_float(data: np.ndarray) -> np.ndarray:
+def _audio_float(data: Any) -> Any:
     """Audio samples scaled to about [-1, 1] as float32 (integers by their full range)."""
 
     if np.issubdtype(data.dtype, np.integer):
