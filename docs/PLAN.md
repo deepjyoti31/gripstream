@@ -392,6 +392,9 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     the published reference implementation's on the same data within 5 percent at a similar
     token count, binning round-trips within half a bin, and a VLA-style policy trains on CPU
     from adapter batches of a two-robot mix with its loss going down.
+    Status: done (see `docs/benchmarks.md`): on four real datasets FAST matches the reference's
+    error to within 2.3 percent with 0.76x to 1.0x its tokens, binning stays within half a bin,
+    and a small VLA-style model trains on CPU on an SO-101 plus ALOHA mix (loss 6.66 to 5.02).
 43. **M42 Pack at Open X-Embodiment scale.** `gripstream pack --distributed ray|slurm|local`
     splits a source into episode work units, packs them on many workers (reading straight from
     object storage through M14 and M35) and merges the shards into one dataset with resumable

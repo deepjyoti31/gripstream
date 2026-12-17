@@ -39,6 +39,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
+| [`tokenizer`](#tokenizer) | Fit, check and list action tokenizers for VLA training (binning and FAST). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 
@@ -922,6 +923,70 @@ gripstream distributed merge [OPTIONS] OUT
 | Argument | Description |
 | --- | --- |
 | `OUT` | Output folder of a distributed pack. |
+
+## tokenizer
+
+Fit, check and list action tokenizers for VLA training (binning and FAST).
+
+```
+gripstream tokenizer [OPTIONS] COMMAND [ARGS]...
+```
+
+### tokenizer fit
+
+Fit an action tokenizer on a dataset's action chunks and save it with the dataset.
+
+```
+gripstream tokenizer fit [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--kind` | `fast` | fast (DCT + byte-pair) or bin (uniform bins). |
+| `--horizon` | `50` | Steps per action chunk. |
+| `--stream` | `action` | Action stream. |
+| `--name` |  | Name to save under (default: the stream). |
+| `--scale` | `10.0` | FAST: DCT coefficient scale (higher: finer). |
+| `--vocab-size` | `1024` | FAST: byte-pair vocabulary size. |
+| `--bins` | `256` | bin: bins per dimension. |
+| `--bounds` | `quantile` | quantile (1st and 99th percentile) or minmax. |
+| `--max-chunks` | `100000` | Fit on at most this many chunks. |
+| `--holdout` | `0.1` | Share of episodes kept out of the fit for the report. |
+
+### tokenizer list
+
+Show the action tokenizers saved with a dataset.
+
+```
+gripstream tokenizer list [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+### tokenizer eval
+
+Round-trip error and token count of a saved tokenizer.
+
+```
+gripstream tokenizer eval [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--name` | `action` | Saved tokenizer name. |
+| `--on` |  | Evaluate on this dataset instead (same action layout). |
+| `--stream` | `action` | Action stream. |
+| `--max-chunks` | `5000` | Chunks to evaluate. |
 
 ## rendition
 

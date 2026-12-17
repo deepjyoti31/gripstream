@@ -8,6 +8,12 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- VLA training inputs (M41): `gripstream.vla` with `BinTokenizer` (OpenVLA-style bins) and
+  `FastTokenizer` (DCT plus byte-pair encoding, as in pi0-FAST), fitted per dataset or per M36
+  layout and saved in `action_tokenizers.json` (`gripstream tokenizer fit|list|eval`);
+  `ActionTokenDataset`; `VLAInputs` builds pi0-FAST and OpenVLA token sequences from samples
+  with pre-tokenized M21 instructions; `LeRobotAdapter.vla_dataset`; Open X-Embodiment
+  mixture recipes (`recipe_mixture`, OpenVLA's magic soup weights). New extra `vla`.
 - On-prem server (M48): `gripstream serve --config FILE` serves the review dashboard, team
   review, labels, the catalog page and a recording status page behind OpenID Connect single
   sign-on (authorization code with PKCE; ID tokens checked against the provider's keys with

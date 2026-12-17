@@ -398,3 +398,33 @@ unmasked action dimensions had mean std 1.01 to 1.02 and mean |mean| at most 0.0
 fills 32 of the 34 action dimensions (2 arms), SO-101 15, robomimic 10 (its OSC actions are
 scaled deltas, composed onto the state at their own step) and austin_buds 1 (only the
 gripper: its "end effector delta pose" has no documented units, so it stays masked).
+
+## VLA training inputs (M41)
+
+`benchmarks/m41_vla_real.py` fits both action tokenizers on 80 percent of the episodes of
+four real datasets and checks them on the rest, with 1-second chunks. The reference is the
+published FAST code (`physical-intelligence/fast`, `UniversalActionProcessor.fit`) fitted on
+the same normalised chunks, scale 10 and vocabulary 1024 for both.
+
+| Dataset | D x T | bins: tokens, worst error | FAST tokens | FAST RMSE | reference tokens | reference RMSE (decoded) | reference decode failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SO-101 pick and place (20 eps) | 6 x 30 | 180, 0.500 bin | 23.9 | 0.0179 | 26.2 | 0.0179 | 1 of 2,147 |
+| ALOHA sim transfer cube (20 eps) | 14 x 50 | 700, 0.500 bin | 48.0 | 0.0122 | 48.5 | 0.0122 | 0 |
+| PushT (60 eps) | 2 x 10 | 20, 0.500 bin | 3.8 | 0.0206 | 3.8 | 0.0201 | 11 of 1,546 |
+| OXE austin_buds (30 eps) | 7 x 20 | 140, 0.500 bin | 16.1 | 0.0156 | 21.2 | 0.0156 | 0 |
+
+RMSE is in the [-1, 1] units of the fitted bounds. On the chunks the reference decodes, the
+error is the same to within 2.3 percent (M41 target: 5 percent) with 0.76x to 1.0x its
+tokens. The reference byte-level BPE sometimes decodes to the wrong number of coefficients and
+then returns all zeros, which makes its overall RMSE 1.9x (SO-101) and 3.8x (PushT) ours;
+gripstream's BPE works on one character per coefficient with no byte-level pre-tokenizer, so
+every sequence it encodes decodes exactly.
+
+**Two robots, one policy.** SO-101 and ALOHA sim (20 episodes each) in one M36 end-effector
+layout (34 dims), a FAST tokenizer fitted on the layout (19.7 tokens per 10-step chunk, RMSE
+0.012), `VLAInputs` in the pi0-FAST format with `ByteTokenizer` (sequences of 230 tokens on
+average), and a 4-layer transformer (prefix-LM over 16 image patches at 64x64 and the prompt)
+trained from scratch on CPU: 400 steps of batch 16 (3,200 samples per robot) in 215 s, loss
+6.66 to 5.02 (mean of the first and last 40 steps). Greedy decoding of held-out samples went
+from 0.91 to 0.81 RMSE in normalised units: the model has started to learn, far from a usable
+policy, which needs a pretrained vision-language backbone and a GPU.
