@@ -37,6 +37,7 @@ PACKAGES = [
     "gripstream.server",
     "gripstream.spaces",
     "gripstream.play",
+    "gripstream.evals",
 ]
 
 

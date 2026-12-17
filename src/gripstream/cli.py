@@ -1727,6 +1727,9 @@ app.command("serve")(serve_cmd)
 from gripstream.play.cli import play_cmd  # noqa: E402
 
 app.command("play")(play_cmd)
+from gripstream.evals.cli import eval_app  # noqa: E402
+
+app.add_typer(eval_app, name="eval")
 
 
 if __name__ == "__main__":

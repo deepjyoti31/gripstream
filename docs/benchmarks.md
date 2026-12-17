@@ -428,3 +428,24 @@ trained from scratch on CPU: 400 steps of batch 16 (3,200 samples per robot) in 
 6.66 to 5.02 (mean of the first and last 40 steps). Greedy decoding of held-out samples went
 from 0.91 to 0.81 RMSE in normalised units: the model has started to learn, far from a usable
 policy, which needs a pretrained vision-language backbone and a GPU.
+
+## Policy evaluation tracking (M39)
+
+`benchmarks/m39_pusht_eval.py` trains two diffusion checkpoints with
+`examples/train_diffusion.py` (2500 steps, batch 64, CPU) on two versions of `lerobot/pusht`:
+all 206 episodes, and a 100-episode subset (a different fingerprint). Each checkpoint runs 50
+episodes of `gym_pusht/PushT-v0` (300 steps) through `run_env_eval`, with the env wrapped in a
+counter that records `is_success` itself. Everything is then read back from disk.
+
+| Check | Result |
+| --- | --- |
+| per-episode success in `evals.json` equals the env's (2 x 50 rollouts) | identical |
+| run success rate equals the env's | 0% and 0% (95% CI 0% to 7%), equal |
+| every rollout's manifest link names its checkpoint SHA-256 and training fingerprint | 100 of 100 |
+| the two training versions have different fingerprints | yes |
+| `Catalog.eval_runs()` traces each run to its catalogued training dataset | 2 of 2 |
+| wall time per 50 rollouts (1 CPU thread, recording and packing included) | about 17 min |
+
+Policies trained for 2500 steps on a CPU do not solve PushT (mean best coverage 23% and 20%),
+so the success-rate comparison here is between two zero rates; the unit tests cover runs
+with successes. Results: `benchmarks/results/m39_pusht_eval.json`.

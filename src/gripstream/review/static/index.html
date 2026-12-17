@@ -68,6 +68,9 @@
           <option value="open">No consensus yet</option>
           <option value="final">Has a final rating</option>
         </select>
+        <select id="f-eval" title="Filter policy rollouts by evaluation run or outcome (gripstream eval)" hidden>
+          <option value="">Any rollout</option>
+        </select>
         <select id="f-dup" title="Filter by near-duplicates (gripstream dedupe)" hidden>
           <option value="">Any duplicates</option>
           <option value="dup">In a duplicate group</option>
@@ -172,6 +175,12 @@
         </div>
         <input id="final-note" placeholder="Why (optional), press Enter" autocomplete="off">
       </div>
+    </section>
+    <section class="card" id="eval-card" hidden>
+      <h2>Policy rollout <span id="eval-status" class="status"></span></h2>
+      <dl id="eval-detail" class="kv small"></dl>
+      <div class="field-label">Runs in this dataset</div>
+      <table id="eval-runs" class="grid small eval-runs"></table>
     </section>
     <section class="card" id="score-card">
       <h2>Learned score <span id="score-status" class="status"></span></h2>

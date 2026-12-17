@@ -3,8 +3,8 @@
 Every tool copies the compressed segments of the chosen episodes byte for byte into new
 shards and rewrites only the offsets in the footers, so camera streams are never decoded or
 re-encoded and samples read back bit-identical to the source. Norm stats are recomputed from
-the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json` and `edits.json`
-are carried over and re-keyed to the new episode positions.
+the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json`, `edits.json` and
+`evals.json` are carried over and re-keyed to the new episode positions.
 
 `apply_edits` is the one tool that changes episodes: it writes the edited view of a dataset
 (`gripstream.edits`). Chunks that lie wholly inside a kept range are still copied byte for
@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from gripstream.edits import EditPlan, Piece, remap_edits
+from gripstream.evals.sidecar import remap_evals
 from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
 from gripstream.schema import StreamKind
@@ -410,6 +411,8 @@ def write_episodes(
         }
         if piece is not None and piece.ranges is not None:
             entry["origin"]["edit"] = piece.to_json()
+        if isinstance(info.get("eval"), dict):
+            entry["eval"] = dict(info["eval"])
         entry["hash"] = episode_hash(hashes)
         entry["stream_hashes"] = hashes
         if rhashes:
@@ -466,6 +469,14 @@ def write_episodes(
     if not any(c is not None and c.ranges is not None for c in cuts):
         _carry_quality(sources, refs, episodes, out, manifest["name"])  # flags would be stale
     _carry_embeddings(sources, refs, manifest, out, cuts)
+    remap_evals(
+        (
+            (sources[si].dataset.root, pos, int(e["index"]))
+            for (si, pos), e in zip(refs, episodes, strict=True)
+        ),
+        out,
+        manifest["name"],
+    )
     if carry_edits:
         remap_edits(
             (

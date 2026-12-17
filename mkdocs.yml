@@ -67,6 +67,7 @@ nav:
       - On-prem server: guide/server.md
       - Training examples: guide/training.md
       - Running policies on the robot: guide/deploy.md
+      - Evaluating policies: guide/evals.md
       - Shared action spaces: guide/action-spaces.md
       - VLA training inputs: guide/vla.md
   - Reference:
@@ -96,6 +97,7 @@ nav:
           - Learned score: reference/api/scoring.md
           - LeRobot integration: reference/api/integrations.md
           - Deploy: reference/api/deploy.md
+          - Policy evaluation: reference/api/evals.md
           - Action spaces: reference/api/spaces.md
           - VLA training inputs: reference/api/vla.md
           - Export and testing: reference/api/export.md
