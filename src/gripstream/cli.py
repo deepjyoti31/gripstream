@@ -1370,6 +1370,12 @@ MinScoreOpt = typer.Option(
     "--min-score",
     help="Keep episodes whose learned P(good) in scores.json is at least this (gripstream score).",
 )
+MinInfluenceOpt = typer.Option(
+    None,
+    "--min-influence",
+    help="Keep episodes whose standardised influence in influence.json is at least this; "
+    "negative scores hurt the held-out loss (gripstream influence).",
+)
 DedupeOpt = typer.Option(
     False,
     "--drop-duplicates",
@@ -1387,6 +1393,7 @@ def _filters(
     min_length: int | None,
     drop_duplicates: bool = False,
     min_score: float | None = None,
+    min_influence: float | None = None,
 ) -> dict[str, Any]:
     from gripstream.tools import parse_episode_list
 
@@ -1405,6 +1412,8 @@ def _filters(
         f["drop_duplicates"] = True
     if min_score is not None:
         f["min_score"] = min_score
+    if min_influence is not None:
+        f["min_influence"] = min_influence
     return f
 
 
@@ -1500,6 +1509,7 @@ def subset(
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
     min_score: float | None = MinScoreOpt,
+    min_influence: float | None = MinInfluenceOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -1511,7 +1521,16 @@ def subset(
     try:
         positions = select_episodes(
             path,
-            **_filters(episodes, task, select, quality, min_length, drop_duplicates, min_score),
+            **_filters(
+                episodes,
+                task,
+                select,
+                quality,
+                min_length,
+                drop_duplicates,
+                min_score,
+                min_influence,
+            ),
         )
         if not positions:
             raise ValueError("no episode matches the filters")
@@ -1549,6 +1568,7 @@ def split(
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
     min_score: float | None = MinScoreOpt,
+    min_influence: float | None = MinInfluenceOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -1558,7 +1578,9 @@ def split(
 
     try:
         r = parse_ratios(ratios)
-        filters = _filters(episodes, task, select, quality, min_length, drop_duplicates, min_score)
+        filters = _filters(
+            episodes, task, select, quality, min_length, drop_duplicates, min_score, min_influence
+        )
         total = len(select_episodes(path, **filters))
         with _progress() as prog:
             t = prog.add_task("splitting", total=total)
@@ -1730,6 +1752,10 @@ app.command("play")(play_cmd)
 from gripstream.evals.cli import eval_app  # noqa: E402
 
 app.add_typer(eval_app, name="eval")
+
+from gripstream.influence.cli import influence as _influence_cmd  # noqa: E402
+
+app.command("influence")(_influence_cmd)
 
 
 if __name__ == "__main__":

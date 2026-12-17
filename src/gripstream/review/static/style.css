@@ -295,3 +295,4 @@ a.button-link:hover { border-color: var(--accent); }
 .eval-runs { width: 100%; }
 .eval-runs tr.current td { background: var(--surface-3); }
 .cat-evals { width: 100%; margin-bottom: 18px; }
+.badge.harmful { color: var(--critical); border-color: var(--critical); }

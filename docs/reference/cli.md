@@ -38,6 +38,7 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`blur`](#blur) | Write a copy with faces (and optionally people) blurred in camera streams. Only the |
 | [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
+| [`influence`](#influence) | Score each episode's effect on a policy's held-out loss (lowest = most harmful). |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
 | [`tokenizer`](#tokenizer) | Fit, check and list action tokenizers for VLA training (binning and FAST). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
@@ -566,6 +567,7 @@ gripstream subset [OPTIONS] PATH
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
+| `--min-influence` |  | Keep episodes whose standardised influence in influence.json is at least this; negative scores hurt the held-out loss (gripstream influence). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -594,6 +596,7 @@ gripstream split [OPTIONS] PATH
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
+| `--min-influence` |  | Keep episodes whose standardised influence in influence.json is at least this; negative scores hurt the held-out loss (gripstream influence). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -872,6 +875,44 @@ gripstream play [OPTIONS] DATASET
 | `--queue-depth` | `50` | QoS history depth of the publishers (fast streams keep 2 s of messages). |
 | `--list` |  | Print the topics and message types, publish nothing. |
 | `--stats` |  | Write timing stats as JSON here. |
+
+## influence
+
+Score each episode's effect on a policy's held-out loss (lowest = most harmful).
+
+Trains a small probe policy on the dataset (or takes your model and checkpoints with
+--policy), estimates from gradients at a few checkpoints how a training step on each
+episode changes the loss on held-out episodes, and writes influence.json. Low scores are
+the episodes to look at first; `gripstream subset --min-influence -2` leaves them out.
+
+```
+gripstream influence [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--method` | `combined` | combined (half the held-out gradient similarity minus the episode's own loss, in and out of fold), tracin, cosine or loss. |
+| `--heldout` |  | Held-out episode positions, e.g. 0-19 (default: 2 folds). |
+| `--heldout-data` |  | A separate held-out dataset (a clean validation set). |
+| `--folds` | `2` | Folds when no held-out set is given. |
+| `--steps` | `1500` | Probe training steps. |
+| `--camera` |  | Probe camera (default: the first). |
+| `--image-size` | `32` | Probe image size; 0 trains on the state only. |
+| `--horizon` | `8` | Actions the probe predicts per sample. |
+| `--checkpoints` | `3` | Probe checkpoints the scores are summed over. |
+| `--samples-per-episode` | `64` | Samples per episode for its gradient. |
+| `--adam`, `--sgd` |  | Score Adam update directions instead of plain gradients. |
+| `--confirm` | `0` | Retrain without the N lowest-scored episodes (and without random groups of N) and report the held-out losses. |
+| `--policy` |  | Use your own model: FILE.py:FACTORY or MODULE:FACTORY returning an InfluenceTarget (see gripstream.influence.target). |
+| `--checkpoint` |  | Checkpoints of --policy (repeatable). |
+| `--policy-arg` |  | KEY=VALUE passed to the factory (repeatable). |
+| `--seed` | `0` | Seed for folds, sampling and probe training. |
+| `--top` | `10` | Lowest-scored episodes to list. |
+| `--write`, `--no-write` |  | Write influence.json. |
 
 ## distributed
 

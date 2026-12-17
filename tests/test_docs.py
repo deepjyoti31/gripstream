@@ -38,6 +38,7 @@ PACKAGES = [
     "gripstream.spaces",
     "gripstream.play",
     "gripstream.evals",
+    "gripstream.influence",
 ]
 
 

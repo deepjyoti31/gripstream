@@ -161,8 +161,12 @@ async function openDataset(id, pos, t) {
   if (!d.has_embeddings && S.visual) setVisual(false);
   $("f-dup").hidden = !d.has_duplicates;
   if (!d.has_duplicates) $("f-dup").value = "";
-  $("sort-row").hidden = !d.has_scores;
-  if (!d.has_scores) $("sort").value = "";
+  $("sort-row").hidden = !d.has_scores && !d.has_influence;
+  for (const o of $("sort").options) {
+    if (o.value.startsWith("score")) o.hidden = !d.has_scores;
+    if (o.value.startsWith("influence")) o.hidden = !d.has_influence;
+  }
+  if ($("sort").selectedOptions[0] && $("sort").selectedOptions[0].hidden) $("sort").value = "";
   fillEvalFilter(d.eval_runs || []);
   S.hits = null;
   showHitsBar();
@@ -256,6 +260,8 @@ function sortEpisodes(list) {
     "score-desc": (e) => (p(e) === null ? null : -p(e)),
     // Unrated first: those are the ones worth rating next.
     "score-uncertain": (e) => (p(e) === null ? null : Math.abs(p(e) - 0.5) + (e.annotation.rating ? 1 : 0)),
+    "influence-asc": (e) => (e.influence ? e.influence.score : null),
+    "influence-desc": (e) => (e.influence ? -e.influence.score : null),
   }[how];
   return [...list].sort((a, b) => {
     const ka = key(a), kb = key(b);
@@ -340,6 +346,11 @@ function listItem(e) {
   if (e.edited) {
     const b = el("span", "badge edited", "edited");
     b.title = "Trimmed, cut or split in this dashboard (edits.json)";
+    badges.append(b);
+  }
+  if (e.influence && e.influence.score <= -2) {
+    const b = el("span", "badge harmful", `inf ${e.influence.score.toFixed(1)}`);
+    b.title = `Influence ${e.influence.score.toFixed(2)}: training on this episode raises the held-out loss (gripstream influence)`;
     badges.append(b);
   }
   if (e.eval && e.eval.success != null) {
@@ -457,6 +468,7 @@ async function openEpisode(pos, t) {
   renderDuplicates();
   renderScore();
   renderEval();
+  renderInfluence();
   Team.renderEpisode();
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
@@ -1637,6 +1649,32 @@ function renderDuplicates() {
     li.addEventListener("click", () => openEpisode(other));
     ul.append(li);
   }
+}
+
+// -- influence (influence.json) ---------------------------------------------------------------
+
+function renderInfluence() {
+  const inf = S.ep ? S.ep.influence : null;
+  const card = $("influence-card");
+  card.hidden = !(S.ds && S.ds.has_influence);
+  if (card.hidden) return;
+  const st = $("influence-status");
+  const dl = $("influence-detail");
+  dl.replaceChildren();
+  if (!inf) {
+    st.textContent = "";
+    dl.append(el("dd", "muted", "No score for this episode (held out, or added after scoring)."));
+    return;
+  }
+  st.textContent = inf.score <= -2 ? "hurts" : inf.score >= 2 ? "helps" : "typical";
+  st.className = `status ${inf.score <= -2 ? "fail" : inf.score >= 2 ? "pass" : ""}`;
+  const kv = (k, v) => dl.append(el("dt", null, k), el("dd", null, v));
+  kv("Score", `${inf.score >= 0 ? "+" : ""}${inf.score.toFixed(2)}`);
+  if (inf.rank != null) kv("Rank", `${inf.rank + 1} of ${inf.of} (1 = most harmful)`);
+  if (inf.heldout_term != null) kv("Held-out term", fmtNum(inf.heldout_term));
+  if (inf.loss_term != null) kv("Loss term", fmtNum(-inf.loss_term));
+  if (inf.final_loss != null) kv("Policy loss", fmtNum(inf.final_loss));
+  if (inf.method) kv("Method", inf.method);
 }
 
 // -- policy evaluation (evals.json) ----------------------------------------------------------

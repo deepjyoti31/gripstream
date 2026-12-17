@@ -449,3 +449,42 @@ counter that records `is_success` itself. Everything is then read back from disk
 Policies trained for 2500 steps on a CPU do not solve PushT (mean best coverage 23% and 20%),
 so the success-rate comparison here is between two zero rates; the unit tests cover runs
 with successes. Results: `benchmarks/results/m39_pusht_eval.json`.
+
+## Episode influence (M40)
+
+`benchmarks/m40_influence_real.py` holds out 20 random episodes of `lerobot/pusht` as a
+clean set and plants bad actions in 19 of the other 186 (10%): a third shifted 1 s late, a
+third offset by 0.6 standard deviations, a third with Gaussian noise of 0.5 standard
+deviations. `gripstream influence` (probe policy, 2 cross-fitted folds, 1 CPU thread)
+scores the corrupted pool.
+
+| Check | Result |
+| --- | --- |
+| planted episodes in the lowest-scored 10%, default score | 16 of 19 (84%): shift 4/6, offset 6/6, noise 6/6 |
+| same, another corruption seed | 17 of 19 (89%) |
+| TracIn gradient similarity alone | 5 of 19 |
+| scoring time (186 episodes) | about 10 min |
+
+Retraining without the 19 lowest-scored episodes against without 19 random ones (the done-when
+asks for a lower held-out loss and equal or higher PushT success):
+
+| Held-out loss on the clean episodes | lowest-scored removed | random removed | planted removed (perfect detection) | nothing removed |
+| --- | --- | --- | --- | --- |
+| diffusion example, 2500 steps, 2 seeds | 0.0559 | 0.0523 | 0.0550 | |
+| probe policy, 5 seeds (mean, standard error 0.001 to 0.002) | 0.1320 | 0.1305 | 0.1250 | 0.1323 |
+
+PushT success is 0% for both diffusion arms (CPU-trained policies do not solve PushT); mean
+best coverage is 27% without the lowest-scored episodes and 23% without random ones.
+
+So the retraining part of the target is **not met**. Two findings explain it:
+
+- The diffusion loss cannot tell the arms apart at this training budget: removing exactly the
+  planted episodes does no better than removing random ones either.
+- With the probe policy over 5 seeds, removing only the 16 planted episodes the score found
+  lowers the held-out loss (0.1286 against 0.1323), but the 3 clean episodes that also land in
+  the lowest 10% are hard, useful demonstrations: removing just those raises it (0.1333), and
+  together the two cancel out. A high loss marks an episode as unusual, not as wrong.
+
+The practical reading: use the lowest scores as a review queue in the dashboard (sort by
+influence, look at the episodes, then cut), not as an automatic filter, and check any cut with
+`--confirm`. Results: `benchmarks/results/m40_influence_real.json`.

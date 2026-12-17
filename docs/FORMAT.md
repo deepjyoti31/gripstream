@@ -22,6 +22,8 @@ dataset/
   blur.json          optional: boxes blurred in each frame (gripstream blur, record --blur)
   operators.json     optional: who recorded each episode (record --operator); see below
   evals.json         optional: policy evaluation runs and rollout outcomes (gripstream eval)
+  influence.json     optional: each episode's influence on a policy's held-out loss
+                     (gripstream influence)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -327,6 +329,39 @@ rate over judged rollouts); readers that need exact numbers recompute it the sam
 `env_reported` is what the environment (or the operator) reported while the run was
 recorded, kept so the per-episode outcomes can be checked against it. `subset`, `split` and
 `merge` carry the file over and re-key it; merged inputs keep their run ids unless two clash.
+
+### influence.json (version 1)
+
+`gripstream influence` (`gripstream.influence`) writes it; the dashboard and
+`subset --min-influence` read it:
+
+```
+{"format": "gsx-influence", "version": 1, "created": ISO-8601 UTC, "dataset": str,
+ "method": "combined" | "tracin" | "cosine" | "loss",
+ "model": {"kind": "probe", "config": {...}, "camera", "state_streams", "action_stream",
+           "precondition": "adam" | null} | {"kind": "custom", "checkpoints": [str]},
+ "heldout": {"kind": "folds", "folds": int} | {"kind": "positions", "positions": [int]}
+            | {"kind": "dataset", "path": str} | {"kind": "custom"},
+ "folds": [{"train": int, "heldout": int, "heldout_loss": float,
+            "checkpoint_heldout_loss": [float], "checkpoint_weights": [float]}],
+ "episodes": {
+   "<position>": {"index": int, "score": float, "heldout_term": float | null,
+                  "loss_term": float | null, "oof_loss_term": float | null, "rank": int,
+                  "final_loss": float | null, "fold": int}},
+ "confirmation": [{"group": "lowest" | "random-<k>", "positions": [int],
+                   "heldout_loss_all": float, "heldout_loss_without": float,
+                   "delta": float}],
+ "copied_from": {"path": str, "episodes": int}}   (only in copies made by subset/split)
+```
+
+`score` is a robust z-score (median 0, scaled by 1.4826 times the median absolute
+deviation): negative episodes raise the held-out loss. `heldout_term` is the standardised
+gradient-similarity (TracIn) term and `loss_term` the standardised loss of the episode
+(both summed over checkpoints with the learning-rate weights). With cross-fitted folds,
+`oof_loss_term` is the standardised loss of the episode under the fold model that did not
+train on it, and `loss_term` includes it. With `combined` the score is
+`0.5 * heldout_term - loss_term`, standardised again. `final_loss` is the policy's loss on the
+episode at the last checkpoint. Episodes in a held-out set given by position are not scored.
 
 ### Episode edits
 
