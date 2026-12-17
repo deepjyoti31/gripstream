@@ -8,6 +8,12 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- VLA training inputs (M41): `gripstream.vla` with `BinTokenizer` (OpenVLA-style bins) and
+  `FastTokenizer` (DCT plus byte-pair encoding, as in pi0-FAST), fitted per dataset or per M36
+  layout and saved in `action_tokenizers.json` (`gripstream tokenizer fit|list|eval`);
+  `ActionTokenDataset`; `VLAInputs` builds pi0-FAST and OpenVLA token sequences from samples
+  with pre-tokenized M21 instructions; `LeRobotAdapter.vla_dataset`; Open X-Embodiment
+  mixture recipes (`recipe_mixture`, OpenVLA's magic soup weights). New extra `vla`.
 - On-prem server (M48): `gripstream serve --config FILE` serves the review dashboard, team
   review, labels, the catalog page and a recording status page behind OpenID Connect single
   sign-on (authorization code with PKCE; ID tokens checked against the provider's keys with
@@ -161,6 +167,12 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
   stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
   "numpy"); without PyAV it falls back to a NumPy area filter.
+- Common action spaces across robots (M36): `gripstream.spaces` with shared layouts
+  (`Layout.ee()`: end-effector position, rotation in a chosen format, gripper, joints, base
+  velocity; `Layout.joints()`), per-dataset `SpaceMapping`s (copies, rotation conversions,
+  forward kinematics from URDF or MJCF with built-in SO-101 and ALOHA arms, homogeneous
+  matrices; absolute or delta actions) and `SharedSpaceDataset` (masks, absolute, relative
+  or delta actions, per-robot normalisation) for `MixtureDataset`.
 
 ### Changed
 - `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of

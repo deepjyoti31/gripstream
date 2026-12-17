@@ -42,8 +42,9 @@ hub = ["huggingface_hub>=0.30"]
 s3 = ["fsspec>=2023.6", "s3fs>=2023.6"]
 gcs = ["fsspec>=2023.6", "gcsfs>=2023.6"]
 azure = ["fsspec>=2023.6", "adlfs>=2023.8"]
+vla = ["tokenizers>=0.15"]
 cloud = ["gripstream[s3,gcs,azure]"]
-all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,hub,cloud,label,embed,blur]"]
+all = ["gripstream[hdf5,lerobot,video,compress,torch,zarr,ros,rlds,remote,hub,cloud,label,embed,blur,vla]"]
 
 [project.scripts]
 gripstream = "gripstream.cli:app"
@@ -99,5 +100,5 @@ testpaths = ["tests"]
 "src/gripstream/evals/cli.py" = ["B008"]
 
 [[tool.mypy.overrides]]
-module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "rosgraph_msgs.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*", "gcsfs.*", "s3fs.*", "adlfs.*", "azure.*", "moto.*", "cv2.*", "gymnasium.*", "gym_pusht.*"]
+module = ["h5py.*", "PIL.*", "av.*", "zstandard.*", "msgpack.*", "pyarrow.*", "zarr.*", "rosbags.*", "numcodecs.*", "fsspec.*", "tokenizers.*", "transformers.*", "lerobot.*", "rclpy.*", "rosidl_runtime_py.*", "rosgraph_msgs.*", "std_srvs.*", "std_msgs.*", "google_crc32c.*", "gcsfs.*", "s3fs.*", "adlfs.*", "azure.*", "moto.*", "cv2.*", "gymnasium.*", "gym_pusht.*"]
 ignore_missing_imports = true

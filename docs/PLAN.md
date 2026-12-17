@@ -332,7 +332,14 @@ is met by that script's output. Each format change bumps `FORMAT_VERSION` and is
     when: ALOHA, SO-101, robomimic and a Franka RLDS dataset mix into one shared end-effector
     layout whose converted values match each source's own forward kinematics or recorded
     end-effector pose within 1e-5, and a round trip through the mapping restores the original
-    columns bit-exact.
+    columns bit-exact. (done: ALOHA sim, SO-101, robomimic lift and OXE austin_buds (Franka)
+    mix into `Layout.ee(arms=2, rotation="rot6d", joints=7)`; poses match MuJoCo, LeRobot's
+    SO-101 kinematics and the recorded poses within 3.3e-8; every mapped column round-trips
+    bit-exact through the mapping's float64 vectors, with robomimic quaternions coming back as
+    the same rotation with w >= 0 where their sign was negative. From the float32 vectors in
+    samples, scaled and converted columns can lose their last bit (94% exact on SO-101,
+    90% on robomimic). austin_buds' delta-pose actions are left masked: their units are not
+    documented. See `benchmarks.md`.)
 38. **M37 Trim and split episodes in the dashboard.** In `gripstream review`, cut the start and
     end of an episode, drop a bad section, split an episode in two and mark subtask boundaries
     (written as `labels.json` steps). Edits are stored as a sidecar of time ranges and applied
@@ -385,6 +392,9 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     the published reference implementation's on the same data within 5 percent at a similar
     token count, binning round-trips within half a bin, and a VLA-style policy trains on CPU
     from adapter batches of a two-robot mix with its loss going down.
+    Status: done (see `docs/benchmarks.md`): on four real datasets FAST matches the reference's
+    error to within 2.3 percent with 0.76x to 1.0x its tokens, binning stays within half a bin,
+    and a small VLA-style model trains on CPU on an SO-101 plus ALOHA mix (loss 6.66 to 5.02).
 43. **M42 Pack at Open X-Embodiment scale.** `gripstream pack --distributed ray|slurm|local`
     splits a source into episode work units, packs them on many workers (reading straight from
     object storage through M14 and M35) and merges the shards into one dataset with resumable

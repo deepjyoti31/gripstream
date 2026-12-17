@@ -369,6 +369,66 @@ record --use-sim-time --codec ffv1` (ROS 2 Jazzy, 4-core container, results in
 Messages without a header would come back with the recorder's receive time instead; the TUM
 topics all have headers.
 
+## Shared action spaces (M36)
+
+`benchmarks/m36_action_spaces.py` maps four robots into one end-effector layout,
+`Layout.ee(arms=2, rotation="rot6d", joints=7)` (34 values), and checks the conversions
+against each source's own forward kinematics or recorded pose. The mappings are saved as
+`benchmarks/results/m36_mapping_*.json`; results in
+`benchmarks/results/m36_action_spaces.json`.
+
+| Dataset | Robot and source columns | Reference | Rows | Max position error | Max rotation matrix error |
+| --- | --- | --- | --- | --- | --- |
+| lerobot/aloha_sim_transfer_cube_human, 6 eps | 2x ViperX 300, joints (rad) | MuJoCo on gym-aloha's scene | 2,400 | 3.0e-8 m | 3.3e-8 |
+| lerobot/svla_so101_pickplace, 20 eps | SO-101, joints (degrees) | LeRobot `RobotKinematics` (placo, same URDF) | 4,460 | 7.4e-9 m | 3.3e-8 |
+| robomimic lift ph, 20 eps | Panda, EE position and quaternion | recorded pose | 1,042 | 0 | 3.2e-8 |
+| OXE austin_buds, 1 ep | Franka, EE 4x4 matrix (column-major) | recorded pose | 640 | 0 | 0 |
+
+The errors are float32 rounding of the stored layout values. Round trip through
+`to_source(state_to_shared(x))`: every mapped column (joints, grippers, positions, rotations)
+comes back bit-exact from the mapping's float64 vectors on all four datasets; 401 robomimic
+quaternions with a negative scalar part come back with the other sign (the same rotation). From the
+float32 vectors that samples hold, 94% of SO-101's values (scaled degrees) and 90% of
+robomimic's (converted quaternions) are bit-exact; the rest differ in the last bit.
+
+Mixed in one `MixtureDataset` (relative actions, per-robot mean/std normalisation, 8-step
+chunks, 2 observation steps, cameras renamed to `observation.image` at 96x96), 40 batches of
+32 drew 320 samples per robot; every robot's masked dimensions were exactly 0 and its
+unmasked action dimensions had mean std 1.01 to 1.02 and mean |mean| at most 0.04. ALOHA
+fills 32 of the 34 action dimensions (2 arms), SO-101 15, robomimic 10 (its OSC actions are
+scaled deltas, composed onto the state at their own step) and austin_buds 1 (only the
+gripper: its "end effector delta pose" has no documented units, so it stays masked).
+
+## VLA training inputs (M41)
+
+`benchmarks/m41_vla_real.py` fits both action tokenizers on 80 percent of the episodes of
+four real datasets and checks them on the rest, with 1-second chunks. The reference is the
+published FAST code (`physical-intelligence/fast`, `UniversalActionProcessor.fit`) fitted on
+the same normalised chunks, scale 10 and vocabulary 1024 for both.
+
+| Dataset | D x T | bins: tokens, worst error | FAST tokens | FAST RMSE | reference tokens | reference RMSE (decoded) | reference decode failures |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SO-101 pick and place (20 eps) | 6 x 30 | 180, 0.500 bin | 23.9 | 0.0179 | 26.2 | 0.0179 | 1 of 2,147 |
+| ALOHA sim transfer cube (20 eps) | 14 x 50 | 700, 0.500 bin | 48.0 | 0.0122 | 48.5 | 0.0122 | 0 |
+| PushT (60 eps) | 2 x 10 | 20, 0.500 bin | 3.8 | 0.0206 | 3.8 | 0.0201 | 11 of 1,546 |
+| OXE austin_buds (30 eps) | 7 x 20 | 140, 0.500 bin | 16.1 | 0.0156 | 21.2 | 0.0156 | 0 |
+
+RMSE is in the [-1, 1] units of the fitted bounds. On the chunks the reference decodes, the
+error is the same to within 2.3 percent (M41 target: 5 percent) with 0.76x to 1.0x its
+tokens. The reference byte-level BPE sometimes decodes to the wrong number of coefficients and
+then returns all zeros, which makes its overall RMSE 1.9x (SO-101) and 3.8x (PushT) ours;
+gripstream's BPE works on one character per coefficient with no byte-level pre-tokenizer, so
+every sequence it encodes decodes exactly.
+
+**Two robots, one policy.** SO-101 and ALOHA sim (20 episodes each) in one M36 end-effector
+layout (34 dims), a FAST tokenizer fitted on the layout (19.7 tokens per 10-step chunk, RMSE
+0.012), `VLAInputs` in the pi0-FAST format with `ByteTokenizer` (sequences of 230 tokens on
+average), and a 4-layer transformer (prefix-LM over 16 image patches at 64x64 and the prompt)
+trained from scratch on CPU: 400 steps of batch 16 (3,200 samples per robot) in 215 s, loss
+6.66 to 5.02 (mean of the first and last 40 steps). Greedy decoding of held-out samples went
+from 0.91 to 0.81 RMSE in normalised units: the model has started to learn, far from a usable
+policy, which needs a pretrained vision-language backbone and a GPU.
+
 ## Policy evaluation tracking (M39)
 
 `benchmarks/m39_pusht_eval.py` trains two diffusion checkpoints with

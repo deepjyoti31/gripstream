@@ -30,10 +30,12 @@ PACKAGES = [
     "gripstream.hub",
     "gripstream.objstore",
     "gripstream.record",
+    "gripstream.vla",
     "gripstream.deploy",
     "gripstream.normalize",
     "gripstream.blur",
     "gripstream.server",
+    "gripstream.spaces",
     "gripstream.play",
     "gripstream.evals",
 ]
