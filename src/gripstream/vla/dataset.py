@@ -241,7 +241,8 @@ class VLAInputs(_Wrapper):
         if self.state_bounds is not None:
             s = self.state_bounds.normalize(s)
         edges = np.linspace(-1.0, 1.0, self.state_bins + 1)[:-1]
-        return [int(b) for b in np.digitize(s, edges) - 1]
+        bins = np.clip(np.digitize(s, edges) - 1, 0, self.state_bins - 1)
+        return [int(b) for b in bins]
 
     # -- action ids in the text vocabulary -----------------------------------------------------
 

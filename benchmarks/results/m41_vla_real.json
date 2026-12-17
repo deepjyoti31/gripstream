@@ -1,0 +1,278 @@
+{
+ "tokenizers": {
+  "so101_gsx": {
+   "episodes_fit": 16,
+   "episodes_held_out": 4,
+   "fast": {
+    "chunks": 743,
+    "horizon": 30,
+    "dim": 6,
+    "tokens_mean": 23.916554508748316,
+    "tokens_max": 39,
+    "values_per_token": 7.526167698368036,
+    "mse_normalized": 0.00032115039111890747,
+    "rmse_normalized": 0.017920669382556764,
+    "max_abs_error_normalized_inside": 0.14574013798173224,
+    "mae": 0.457867046324539,
+    "max_abs_error": 6.1732845164328864,
+    "fraction_outside_bounds": 0.02938537460744728,
+    "fit_seconds": 0.6
+   },
+   "bin": {
+    "chunks": 743,
+    "horizon": 30,
+    "dim": 6,
+    "tokens_mean": 180.0,
+    "tokens_max": 180,
+    "values_per_token": 1.0,
+    "mse_normalized": 0.0002406264999821806,
+    "rmse_normalized": 0.015512140406216693,
+    "max_abs_error_normalized_inside": 0.00390625,
+    "mae": 0.13396870619673112,
+    "max_abs_error": 7.063787695020437,
+    "fraction_outside_bounds": 0.02938537460744728,
+    "max_error_in_bins_inside": 0.5
+   },
+   "reference": {
+    "tokens_mean": 26.23687752355316,
+    "rmse_normalized": 0.03391941128558811,
+    "decode_failures": 1,
+    "rmse_normalized_decoded_only": 0.017921800872973254,
+    "fit_seconds": 0.6
+   },
+   "fast_vs_reference": {
+    "rmse_ratio": 0.5283307906399605,
+    "rmse_ratio_decoded_only": 0.9999368651384696,
+    "tokens_ratio": 0.911562532061147
+   }
+  },
+  "aloha_sim_gsx": {
+   "episodes_fit": 16,
+   "episodes_held_out": 4,
+   "fast": {
+    "chunks": 1404,
+    "horizon": 50,
+    "dim": 14,
+    "tokens_mean": 47.98005698005698,
+    "tokens_max": 78,
+    "values_per_token": 14.58939492904222,
+    "mse_normalized": 0.00015001668910829465,
+    "rmse_normalized": 0.012248130024958694,
+    "max_abs_error_normalized_inside": 0.14093281536635605,
+    "mae": 0.0032274912396478388,
+    "max_abs_error": 0.09441898340767618,
+    "fraction_outside_bounds": 0.013341473341473287,
+    "fit_seconds": 2.7
+   },
+   "bin": {
+    "chunks": 1404,
+    "horizon": 50,
+    "dim": 14,
+    "tokens_mean": 700.0,
+    "tokens_max": 700,
+    "values_per_token": 1.0,
+    "mse_normalized": 0.00018357388831354783,
+    "rmse_normalized": 0.013548944177076966,
+    "max_abs_error_normalized_inside": 0.00390625,
+    "mae": 0.0010963753116055165,
+    "max_abs_error": 0.08464328109403141,
+    "fraction_outside_bounds": 0.013341473341473287,
+    "max_error_in_bins_inside": 0.5
+   },
+   "reference": {
+    "tokens_mean": 48.53133903133903,
+    "rmse_normalized": 0.012248130024958694,
+    "decode_failures": 0,
+    "rmse_normalized_decoded_only": 0.012248130024958694,
+    "fit_seconds": 2.3
+   },
+   "fast_vs_reference": {
+    "rmse_ratio": 1.0,
+    "rmse_ratio_decoded_only": 1.0,
+    "tokens_ratio": 0.9886406997563768
+   }
+  },
+  "pusht_gsx": {
+   "episodes_fit": 48,
+   "episodes_held_out": 12,
+   "fast": {
+    "chunks": 1546,
+    "horizon": 10,
+    "dim": 2,
+    "tokens_mean": 3.80012936610608,
+    "tokens_max": 11,
+    "values_per_token": 5.262978723404255,
+    "mse_normalized": 0.00042400963232925047,
+    "rmse_normalized": 0.020591494174276196,
+    "max_abs_error_normalized_inside": 0.09203696967740149,
+    "mae": 3.213559157056171,
+    "max_abs_error": 24.124654532039017,
+    "fraction_outside_bounds": 0.017205692108667514,
+    "fit_seconds": 0.2
+   },
+   "bin": {
+    "chunks": 1546,
+    "horizon": 10,
+    "dim": 2,
+    "tokens_mean": 20.0,
+    "tokens_max": 20,
+    "values_per_token": 1.0,
+    "mse_normalized": 0.0001395272267575728,
+    "rmse_normalized": 0.011812164355340337,
+    "max_abs_error_normalized_inside": 0.00390625,
+    "mae": 0.6091935842496766,
+    "max_abs_error": 40.7890625,
+    "fraction_outside_bounds": 0.017205692108667514,
+    "max_error_in_bins_inside": 0.5
+   },
+   "reference": {
+    "tokens_mean": 3.8078913324708927,
+    "rmse_normalized": 0.0774389331174129,
+    "decode_failures": 11,
+    "rmse_normalized_decoded_only": 0.020132625613443426,
+    "fit_seconds": 0.3
+   },
+   "fast_vs_reference": {
+    "rmse_ratio": 0.26590622243020023,
+    "rmse_ratio_decoded_only": 1.0227922859960383,
+    "tokens_ratio": 0.997961610327841
+   }
+  },
+  "buds_gsx": {
+   "episodes_fit": 24,
+   "episodes_held_out": 6,
+   "fast": {
+    "chunks": 3995,
+    "horizon": 20,
+    "dim": 7,
+    "tokens_mean": 16.127659574468087,
+    "tokens_max": 40,
+    "values_per_token": 8.680738786279683,
+    "mse_normalized": 0.00024419998500070357,
+    "rmse_normalized": 0.015626899404574908,
+    "max_abs_error_normalized_inside": 0.13473718146346148,
+    "mae": 0.008509671441283095,
+    "max_abs_error": 0.13473718146346148,
+    "fraction_outside_bounds": 0.003718934382263561,
+    "fit_seconds": 2.0
+   },
+   "bin": {
+    "chunks": 3995,
+    "horizon": 20,
+    "dim": 7,
+    "tokens_mean": 140.0,
+    "tokens_max": 140,
+    "values_per_token": 1.0,
+    "mse_normalized": 2.092378201387131e-05,
+    "rmse_normalized": 0.004574252071527247,
+    "max_abs_error_normalized_inside": 0.00390625,
+    "mae": 0.0016548866314353744,
+    "max_abs_error": 0.1464285629335791,
+    "fraction_outside_bounds": 0.003718934382263561,
+    "max_error_in_bins_inside": 0.5
+   },
+   "reference": {
+    "tokens_mean": 21.21151439299124,
+    "rmse_normalized": 0.01562689940457492,
+    "decode_failures": 0,
+    "rmse_normalized_decoded_only": 0.01562689940457492,
+    "fit_seconds": 1.4
+   },
+   "fast_vs_reference": {
+    "rmse_ratio": 0.9999999999999993,
+    "rmse_ratio_decoded_only": 0.9999999999999993,
+    "tokens_ratio": 0.7603257021477461
+   }
+  }
+ },
+ "two_robot_training": {
+  "robots": [
+   "so101",
+   "aloha_sim"
+  ],
+  "layout_dim": 34,
+  "horizon": 10,
+  "tokenizer": {
+   "chunks": 2000,
+   "horizon": 10,
+   "dim": 34,
+   "tokens_mean": 19.6945,
+   "tokens_max": 41,
+   "values_per_token": 17.263703064307293,
+   "mse_normalized": 0.00014253344287600843,
+   "rmse_normalized": 0.011938737072069576,
+   "max_abs_error_normalized_inside": 0.10573480468737462,
+   "mae": 0.010220219278061658,
+   "max_abs_error": 1.654659807641072,
+   "fraction_outside_bounds": 0.0
+  },
+  "sequence_lengths": {
+   "mean": 229.625,
+   "max": 264.0,
+   "p99": 257.73
+  },
+  "steps": 400,
+  "batch_size": 16,
+  "samples_per_robot": {
+   "so101": 3200,
+   "aloha": 3200
+  },
+  "seconds": 215.4,
+  "loss_first": 6.65890246629715,
+  "loss_last": 5.0226387739181515,
+  "loss_curve": [
+   7.3843,
+   6.9725,
+   6.6896,
+   6.4696,
+   6.281,
+   6.1999,
+   5.9937,
+   5.83,
+   5.8278,
+   5.8725,
+   5.7704,
+   5.7271,
+   5.7335,
+   5.6836,
+   5.7254,
+   5.8041,
+   5.6461,
+   5.6654,
+   5.6263,
+   5.6906,
+   5.7343,
+   5.6627,
+   5.629,
+   5.4517,
+   5.5018,
+   5.495,
+   5.6123,
+   5.4578,
+   5.299,
+   5.4346,
+   5.3553,
+   5.3621,
+   5.4368,
+   5.2566,
+   5.2055,
+   5.309,
+   5.0462,
+   5.1545,
+   5.1834,
+   5.3258,
+   5.1726,
+   5.0889,
+   5.1191,
+   5.0068,
+   5.1965,
+   5.1512,
+   4.8875,
+   4.9871,
+   5.0285,
+   4.9137
+  ],
+  "generated_rmse_before": 0.9056038354416205,
+  "generated_rmse_after": 0.8070580876415406
+ }
+}
