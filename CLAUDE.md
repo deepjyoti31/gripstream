@@ -38,5 +38,7 @@ the shard format spec is `docs/FORMAT.md`.
   `examples/`: diffusion and ACT-style training scripts
 - `deploy/`: `Preprocessor` (training transforms for live observations, action chunks),
   `ActionQueue`; `normalize.py`: normalisation modes shared with the loaders
+- `spaces/`: shared action/state layouts across robots (`Layout`, `SpaceMapping`,
+  `SharedSpaceDataset`), rotation formats, URDF/MJCF forward kinematics (`robots.json`)
 - `labels/`: `gripstream label` (VLM captions, steps, success guess -> `labels.json`)
 - `video.py`: PyAV encode/decode; `stats.py`: norm stats; `testing/`: synthetic data

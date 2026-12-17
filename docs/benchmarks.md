@@ -368,3 +368,33 @@ record --use-sim-time --codec ffv1` (ROS 2 Jazzy, 4-core container, results in
 
 Messages without a header would come back with the recorder's receive time instead; the TUM
 topics all have headers.
+
+## Shared action spaces (M36)
+
+`benchmarks/m36_action_spaces.py` maps four robots into one end-effector layout,
+`Layout.ee(arms=2, rotation="rot6d", joints=7)` (34 values), and checks the conversions
+against each source's own forward kinematics or recorded pose. The mappings are saved as
+`benchmarks/results/m36_mapping_*.json`; results in
+`benchmarks/results/m36_action_spaces.json`.
+
+| Dataset | Robot and source columns | Reference | Rows | Max position error | Max rotation matrix error |
+| --- | --- | --- | --- | --- | --- |
+| lerobot/aloha_sim_transfer_cube_human, 6 eps | 2x ViperX 300, joints (rad) | MuJoCo on gym-aloha's scene | 2,400 | 3.0e-8 m | 3.3e-8 |
+| lerobot/svla_so101_pickplace, 20 eps | SO-101, joints (degrees) | LeRobot `RobotKinematics` (placo, same URDF) | 4,460 | 7.4e-9 m | 3.3e-8 |
+| robomimic lift ph, 20 eps | Panda, EE position and quaternion | recorded pose | 1,042 | 0 | 3.2e-8 |
+| OXE austin_buds, 1 ep | Franka, EE 4x4 matrix (column-major) | recorded pose | 640 | 0 | 0 |
+
+The errors are float32 rounding of the stored layout values. Round trip through
+`to_source(state_to_shared(x))`: every mapped column (joints, grippers, positions, rotations)
+comes back bit-exact from the mapping's float64 vectors on all four datasets; 401 robomimic
+quaternions with a negative scalar part come back with the other sign (the same rotation). From the
+float32 vectors that samples hold, 94% of SO-101's values (scaled degrees) and 90% of
+robomimic's (converted quaternions) are bit-exact; the rest differ in the last bit.
+
+Mixed in one `MixtureDataset` (relative actions, per-robot mean/std normalisation, 8-step
+chunks, 2 observation steps, cameras renamed to `observation.image` at 96x96), 40 batches of
+32 drew 320 samples per robot; every robot's masked dimensions were exactly 0 and its
+unmasked action dimensions had mean std 1.01 to 1.02 and mean |mean| at most 0.04. ALOHA
+fills 32 of the 34 action dimensions (2 arms), SO-101 15, robomimic 10 (its OSC actions are
+scaled deltas, composed onto the state at their own step) and austin_buds 1 (only the
+gripper: its "end effector delta pose" has no documented units, so it stays masked).
