@@ -536,7 +536,7 @@ def chunks_from_dataset(
     action mode and normalisation, or a `MixtureDataset`). Build it without cameras: every
     drawn sample is loaded."""
     n = len(ds)
-    idx = np.arange(n)
+    idx: npt.NDArray[np.int64] = np.arange(n, dtype=np.int64)
     if n > max_chunks:
         idx = np.sort(np.random.default_rng(seed).choice(n, max_chunks, replace=False))
     return np.stack([np.asarray(ds[int(i)][key], dtype=np.float64) for i in idx])
