@@ -130,6 +130,12 @@ def _metadata_map(episode: Episode, key: str) -> dict[str, Any]:
     return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
+def _eval_link(episode: Episode) -> dict[str, Any]:
+    """The manifest `"eval"` entry of a policy rollout (`gripstream.evals`), if it is one."""
+    link = episode.metadata.get("eval")
+    return {"eval": dict(link)} if isinstance(link, dict) else {}
+
+
 _U32 = struct.Struct("<I")
 
 
@@ -640,6 +646,7 @@ class DatasetWriter:
                 "hash": episode_hash(hashes),
                 "stream_hashes": hashes,
                 **({"rendition_hashes": rendition_hashes} if rendition_hashes else {}),
+                **_eval_link(episode),
             }
         )
         self._op["episodes"] = int(self._op["episodes"]) + 1

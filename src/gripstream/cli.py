@@ -561,6 +561,107 @@ def distributed_merge(
     )
 
 
+tokenizer_app = typer.Typer(
+    help="Fit, check and list action tokenizers for VLA training (binning and FAST).",
+    no_args_is_help=True,
+)
+app.add_typer(tokenizer_app, name="tokenizer")
+
+
+@tokenizer_app.command("fit")
+def tokenizer_fit(
+    dataset: Path = typer.Argument(..., help="Packed dataset folder."),
+    kind: str = typer.Option("fast", help="fast (DCT + byte-pair) or bin (uniform bins)."),
+    horizon: int = typer.Option(50, help="Steps per action chunk."),
+    stream: str = typer.Option("action", help="Action stream."),
+    name: str | None = typer.Option(None, help="Name to save under (default: the stream)."),
+    scale: float = typer.Option(10.0, help="FAST: DCT coefficient scale (higher: finer)."),
+    vocab_size: int = typer.Option(1024, help="FAST: byte-pair vocabulary size."),
+    bins: int = typer.Option(256, help="bin: bins per dimension."),
+    bounds: str = typer.Option("quantile", help="quantile (1st and 99th percentile) or minmax."),
+    max_chunks: int = typer.Option(100_000, help="Fit on at most this many chunks."),
+    holdout: float = typer.Option(
+        0.1, help="Share of episodes kept out of the fit for the report."
+    ),
+) -> None:
+    """Fit an action tokenizer on a dataset's action chunks and save it with the dataset."""
+    import numpy as np
+
+    from gripstream.format import GsxDataset
+    from gripstream.vla import BinTokenizer, FastTokenizer, action_chunks, evaluate, save_tokenizer
+
+    ds = GsxDataset(dataset)
+    n = ds.num_episodes
+    n_test = int(round(n * holdout)) if n > 1 else 0
+    eps = list(range(n))
+    rng = np.random.default_rng(0)
+    test = sorted(rng.choice(n, n_test, replace=False).tolist()) if n_test else []
+    train = [e for e in eps if e not in set(test)]
+    fit_chunks = action_chunks(ds, horizon, stream, episodes=train, max_chunks=max_chunks)
+    tok: Any
+    if kind == "fast":
+        tok = FastTokenizer.fit(fit_chunks, scale=scale, vocab_size=vocab_size, bounds=bounds)
+    elif kind == "bin":
+        tok = BinTokenizer.fit(fit_chunks, n_bins=bins, bounds=bounds, horizon=horizon)
+    else:
+        raise typer.BadParameter("--kind takes fast or bin")
+    check = action_chunks(ds, horizon, stream, episodes=test or train, max_chunks=5000)
+    report = evaluate(tok, check)
+    info = {"stream": stream, "chunks": int(len(fit_chunks)), "episodes": len(train)}
+    path = save_tokenizer(tok, dataset, name or stream, {**info, "holdout": report})
+    console.print(
+        f"[green]saved[/green] {kind} tokenizer {name or stream!r} to {path}: "
+        f"{report['tokens_mean']:.1f} tokens per {horizon}-step chunk "
+        f"({report['values_per_token']:.1f} values per token), RMSE "
+        f"{report['rmse_normalized']:.4f} of the [-1, 1] range on "
+        f"{'held-out' if test else 'training'} episodes"
+    )
+
+
+@tokenizer_app.command("list")
+def tokenizer_list(dataset: Path = typer.Argument(..., help="Packed dataset folder.")) -> None:
+    """Show the action tokenizers saved with a dataset."""
+    from gripstream.vla import list_tokenizers
+
+    found = list_tokenizers(dataset)
+    if not found:
+        console.print("no action tokenizers saved (gripstream tokenizer fit)")
+        return
+    table = Table()
+    for col in ("name", "kind", "horizon", "dim", "tokens/chunk", "RMSE (norm.)"):
+        table.add_column(col)
+    for n, d in found.items():
+        rep = d.get("fitted_on", {}).get("holdout", {})
+        table.add_row(
+            n,
+            d["kind"],
+            str(d.get("horizon")),
+            str(d["dim"]),
+            f"{rep['tokens_mean']:.1f}" if rep else "?",
+            f"{rep['rmse_normalized']:.4f}" if rep else "?",
+        )
+    console.print(table)
+
+
+@tokenizer_app.command("eval")
+def tokenizer_eval(
+    dataset: Path = typer.Argument(..., help="Packed dataset folder."),
+    name: str = typer.Option("action", help="Saved tokenizer name."),
+    other: Path | None = typer.Option(
+        None, "--on", help="Evaluate on this dataset instead (same action layout)."
+    ),
+    stream: str = typer.Option("action", help="Action stream."),
+    max_chunks: int = typer.Option(5000, help="Chunks to evaluate."),
+) -> None:
+    """Round-trip error and token count of a saved tokenizer."""
+    from gripstream.vla import action_chunks, evaluate, load_tokenizer
+
+    tok = load_tokenizer(dataset, name)
+    horizon = tok.horizon or 1
+    rep = evaluate(tok, action_chunks(other or dataset, horizon, stream, max_chunks=max_chunks))
+    print(json.dumps(rep, indent=1))
+
+
 def _default_budget() -> int:
     """See `gripstream.jetson.default_memory_budget` (60% of RAM, less on Jetson boards)."""
     from gripstream.jetson import default_memory_budget
@@ -1269,6 +1370,12 @@ MinScoreOpt = typer.Option(
     "--min-score",
     help="Keep episodes whose learned P(good) in scores.json is at least this (gripstream score).",
 )
+MinInfluenceOpt = typer.Option(
+    None,
+    "--min-influence",
+    help="Keep episodes whose standardised influence in influence.json is at least this; "
+    "negative scores hurt the held-out loss (gripstream influence).",
+)
 DedupeOpt = typer.Option(
     False,
     "--drop-duplicates",
@@ -1286,6 +1393,7 @@ def _filters(
     min_length: int | None,
     drop_duplicates: bool = False,
     min_score: float | None = None,
+    min_influence: float | None = None,
 ) -> dict[str, Any]:
     from gripstream.tools import parse_episode_list
 
@@ -1304,6 +1412,8 @@ def _filters(
         f["drop_duplicates"] = True
     if min_score is not None:
         f["min_score"] = min_score
+    if min_influence is not None:
+        f["min_influence"] = min_influence
     return f
 
 
@@ -1399,6 +1509,7 @@ def subset(
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
     min_score: float | None = MinScoreOpt,
+    min_influence: float | None = MinInfluenceOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -1410,7 +1521,16 @@ def subset(
     try:
         positions = select_episodes(
             path,
-            **_filters(episodes, task, select, quality, min_length, drop_duplicates, min_score),
+            **_filters(
+                episodes,
+                task,
+                select,
+                quality,
+                min_length,
+                drop_duplicates,
+                min_score,
+                min_influence,
+            ),
         )
         if not positions:
             raise ValueError("no episode matches the filters")
@@ -1448,6 +1568,7 @@ def split(
     min_length: int | None = MinLenOpt,
     drop_duplicates: bool = DedupeOpt,
     min_score: float | None = MinScoreOpt,
+    min_influence: float | None = MinInfluenceOpt,
     streams: str | None = StreamsOpt,
     overwrite: bool = OverwriteOpt,
 ) -> None:
@@ -1457,7 +1578,9 @@ def split(
 
     try:
         r = parse_ratios(ratios)
-        filters = _filters(episodes, task, select, quality, min_length, drop_duplicates, min_score)
+        filters = _filters(
+            episodes, task, select, quality, min_length, drop_duplicates, min_score, min_influence
+        )
         total = len(select_episodes(path, **filters))
         with _progress() as prog:
             t = prog.add_task("splitting", total=total)
@@ -1630,6 +1753,13 @@ app.command("serve")(serve_cmd)
 from gripstream.play.cli import play_cmd  # noqa: E402
 
 app.command("play")(play_cmd)
+from gripstream.evals.cli import eval_app  # noqa: E402
+
+app.add_typer(eval_app, name="eval")
+
+from gripstream.influence.cli import influence as _influence_cmd  # noqa: E402
+
+app.command("influence")(_influence_cmd)
 
 
 if __name__ == "__main__":

@@ -238,6 +238,50 @@ class LeRobotAdapter:
             ds, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers, seed=seed, **kwargs
         )
 
+    def vla_dataset(
+        self,
+        config: Any,
+        text_tokenizer: Any,
+        style: str = "pi0fast",
+        action_tokenizer: Any = "action",
+        language: Any = None,
+        max_length: int = 256,
+        vla_kwargs: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """`dataset(config, language)` plus the token sequence of a pi0-FAST- or OpenVLA-style
+        model (`gripstream.vla.VLAInputs`): `input_ids`, `attention_mask`, `ar_mask`,
+        `loss_mask` and `labels` next to the images, state and action the policy reads.
+
+        action_tokenizer: a fitted `ActionTokenizer`, or the name it was saved under with this
+            dataset (`gripstream tokenizer fit`). Its chunk length must match the config's
+            action chunk.
+        The state is written as 256 bins after mapping its 1st and 99th percentiles (from
+        norm_stats.json) to -1 and 1, as openpi's quantile normalisation.
+        """
+        from gripstream.vla import Bounds, VLAInputs, load_tokenizer
+
+        tok = (
+            load_tokenizer(self.root, action_tokenizer)
+            if isinstance(action_tokenizer, str)
+            else action_tokenizer
+        )
+        ds = self.dataset(config, language=language, **kwargs)
+        state = "observation.state"
+        bounds = Bounds.from_stats(self.norm_stats[state]) if state in self.norm_stats else None
+        vkw: dict[str, Any] = {"state_key": self._key(state), "state_bounds": bounds}
+        vkw.update(vla_kwargs or {})
+        return VLAInputs(
+            ds,
+            tok,
+            text_tokenizer,
+            style=style,
+            max_length=max_length,
+            action_key=self._key("action"),
+            language_key="task",
+            **vkw,
+        )
+
 
 class _Renamed:
     """Wraps a GsxTorchDataset and renames keys of every item (and their `_is_pad` masks)."""

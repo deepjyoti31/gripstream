@@ -22,6 +22,9 @@ dataset/
   masks/             optional: object masks per frame (gripstream masks track); see below
   blur.json          optional: boxes blurred in each frame (gripstream blur, record --blur)
   operators.json     optional: who recorded each episode (record --operator); see below
+  evals.json         optional: policy evaluation runs and rollout outcomes (gripstream eval)
+  influence.json     optional: each episode's influence on a policy's held-out loss
+                     (gripstream influence)
   shards/
     shard-00000.gsx
     shard-00001.gsx
@@ -102,6 +105,20 @@ so the dataset tools (which copy segments) keep them, and checking them needs no
 `subset` and `split` append their step to the parent's lineage with the parent's
 `source_fingerprint`; `merge` starts a new lineage whose step lists its `inputs` (path,
 fingerprint, episode count and each input's own lineage).
+
+Policy rollouts recorded by `gripstream eval` (or tagged with `gripstream eval tag`) carry an
+optional link on their manifest episode, which readers ignore if absent and the dataset tools
+copy along:
+
+```
+episodes[i]:   "eval": {"run": str (run id in evals.json), "checkpoint": sha256 of the policy
+                        file, "train_fingerprint": fingerprint of the training dataset or null,
+                        "preprocessor": sha256 of the preprocessor file or null,
+                        "seed": int or null}
+```
+
+The link is not part of the fingerprint (which covers samples only), so tagging rollouts
+after the fact leaves the fingerprint unchanged. The shard format is unchanged.
 
 Datasets written by the dataset tools (`subset`, `split`, `merge`) add optional fields that
 readers ignore if absent: each manifest episode gets `"origin": {"dataset", "position",
@@ -310,6 +327,73 @@ form (the same as `pycocotools`). A frame with no entry has an empty mask; `<fra
 stored frame number of the camera stream. Boxes are not stored: `gripstream.masks.rle.bbox`
 gives the box of a mask. Object ids are per camera and per episode; the class is the label.
 The version is the sidecar's own and is independent of `FORMAT_VERSION`.
+
+### evals.json (version 1)
+
+`gripstream eval` (`gripstream.evals`) writes the runs and every rollout's outcome; the
+catalog and the review dashboard read it:
+
+```
+{"format": "gsx-evals", "version": 1, "updated": ISO-8601 UTC, "dataset": str,
+ "runs": {
+   "<run id>": {"name": str, "created": ISO-8601 UTC,
+                "checkpoint": {"path": str, "sha256": hex, "bytes": int},
+                "train_dataset": {"fingerprint": hex | null, "name": str | null,
+                                  "path": str | null},
+                "preprocessor": {"path", "sha256", "dataset_fingerprint",
+                                 "dataset_name"} | null,
+                "policy": str | null,
+                "env": {"kind": "sim" | "real", "id": str | null, "kwargs": {}},
+                "settings": {"episodes", "seed", "max_steps", "fps", ...},
+                "env_reported": {"episodes": int, "successes": int} | null,
+                "summary": {"episodes", "judged", "successes", "success_rate",
+                            "ci95": [lo, hi], "metrics": {name: mean}}}},
+ "episodes": {
+   "<position>": {"index": int, "run": str, "seed": int | null,
+                  "success": true | false | null,
+                  "metrics": {"return", "max_reward", "final_reward", "steps",
+                              "success_step", "max_<info key>", ...}}}}
+```
+
+Run ids are the first 10 hex digits of the checkpoint hash and a random suffix. `summary` is
+recomputed from `episodes` on every write (`ci95` is the 95% Wilson interval of the success
+rate over judged rollouts); readers that need exact numbers recompute it the same way.
+`env_reported` is what the environment (or the operator) reported while the run was
+recorded, kept so the per-episode outcomes can be checked against it. `subset`, `split` and
+`merge` carry the file over and re-key it; merged inputs keep their run ids unless two clash.
+
+### influence.json (version 1)
+
+`gripstream influence` (`gripstream.influence`) writes it; the dashboard and
+`subset --min-influence` read it:
+
+```
+{"format": "gsx-influence", "version": 1, "created": ISO-8601 UTC, "dataset": str,
+ "method": "combined" | "tracin" | "cosine" | "loss",
+ "model": {"kind": "probe", "config": {...}, "camera", "state_streams", "action_stream",
+           "precondition": "adam" | null} | {"kind": "custom", "checkpoints": [str]},
+ "heldout": {"kind": "folds", "folds": int} | {"kind": "positions", "positions": [int]}
+            | {"kind": "dataset", "path": str} | {"kind": "custom"},
+ "folds": [{"train": int, "heldout": int, "heldout_loss": float,
+            "checkpoint_heldout_loss": [float], "checkpoint_weights": [float]}],
+ "episodes": {
+   "<position>": {"index": int, "score": float, "heldout_term": float | null,
+                  "loss_term": float | null, "oof_loss_term": float | null, "rank": int,
+                  "final_loss": float | null, "fold": int}},
+ "confirmation": [{"group": "lowest" | "random-<k>", "positions": [int],
+                   "heldout_loss_all": float, "heldout_loss_without": float,
+                   "delta": float}],
+ "copied_from": {"path": str, "episodes": int}}   (only in copies made by subset/split)
+```
+
+`score` is a robust z-score (median 0, scaled by 1.4826 times the median absolute
+deviation): negative episodes raise the held-out loss. `heldout_term` is the standardised
+gradient-similarity (TracIn) term and `loss_term` the standardised loss of the episode
+(both summed over checkpoints with the learning-rate weights). With cross-fitted folds,
+`oof_loss_term` is the standardised loss of the episode under the fold model that did not
+train on it, and `loss_term` includes it. With `combined` the score is
+`0.5 * heldout_term - loss_term`, standardised again. `final_loss` is the policy's loss on the
+episode at the last checkpoint. Episodes in a held-out set given by position are not scored.
 
 ### Episode edits
 

@@ -2155,6 +2155,7 @@ all = [
     { name = "rosbags" },
     { name = "s3fs" },
     { name = "sentencepiece" },
+    { name = "tokenizers" },
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "torchvision" },
@@ -2263,6 +2264,9 @@ video = [
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
+vla = [
+    { name = "tokenizers" },
+]
 zarr = [
     { name = "zarr", version = "2.18.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "zarr", version = "3.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -2334,6 +2338,8 @@ requires-dist = [
     { name = "s3fs", marker = "extra == 's3'", specifier = ">=2023.6" },
     { name = "sentencepiece", marker = "extra == 'all'", specifier = ">=0.2" },
     { name = "sentencepiece", marker = "extra == 'embed'", specifier = ">=0.2" },
+    { name = "tokenizers", marker = "extra == 'all'", specifier = ">=0.15" },
+    { name = "tokenizers", marker = "extra == 'vla'", specifier = ">=0.15" },
     { name = "torch", marker = "extra == 'all'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'embed'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'label'", specifier = ">=2.1" },
@@ -2351,7 +2357,7 @@ requires-dist = [
     { name = "zstandard", marker = "extra == 'all'", specifier = ">=0.22" },
     { name = "zstandard", marker = "extra == 'compress'", specifier = ">=0.22" },
 ]
-provides-extras = ["all", "azure", "blur", "cloud", "compress", "embed", "gcs", "hdf5", "hub", "jax", "label", "lerobot", "masks", "remote", "rlds", "ros", "s3", "torch", "video", "zarr"]
+provides-extras = ["all", "azure", "blur", "cloud", "compress", "embed", "gcs", "hdf5", "hub", "jax", "label", "lerobot", "masks", "remote", "rlds", "ros", "s3", "torch", "video", "vla", "zarr"]
 
 [package.metadata.requires-dev]
 dev = [

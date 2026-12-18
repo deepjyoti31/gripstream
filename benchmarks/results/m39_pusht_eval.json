@@ -1,0 +1,50 @@
+{
+ "episodes": 50,
+ "seed": 100000,
+ "runs": [
+  {
+   "run": "40795d7114-5947af",
+   "out": "/home/user/data/pusht_evals/ckpt_v1",
+   "checkpoint": "/home/user/work/m39/ckpt_v1.pt",
+   "checkpoint_sha256": "40795d711455f8fa4d369f82d8fa4223da5853e80fd2e8cef6a4dd072a329bdc",
+   "train_data": "/home/user/data/pusht_gsx",
+   "train_fingerprint": "0fbdccdca2cccab574c4b47aef52d834c48bbebd15e2155c1f78b3a7e8d2be60",
+   "seconds": 1012.0,
+   "success_rate": 0.0,
+   "ci95": [
+    0.0,
+    0.07135003417431873
+   ],
+   "env_success_rate": 0.0,
+   "mean_max_coverage": 0.2330559732043939
+  },
+  {
+   "run": "8970584dca-a08dad",
+   "out": "/home/user/data/pusht_evals/ckpt_v2",
+   "checkpoint": "/home/user/work/m39/ckpt_v2.pt",
+   "checkpoint_sha256": "8970584dca0d447e7d0f937f73b7ad14394bc5465f1b364e9394963b3783b42f",
+   "train_data": "/home/user/data/pusht_v2_gsx",
+   "train_fingerprint": "2d779c4c8eda1be79e8988af845a83e161203ca605f12c43e2fff24ec547d96c",
+   "seconds": 1035.6,
+   "success_rate": 0.0,
+   "ci95": [
+    0.0,
+    0.07135003417431873
+   ],
+   "env_success_rate": 0.0,
+   "mean_max_coverage": 0.2000138369491156
+  }
+ ],
+ "checks": {
+  "40795d7114-5947af: per-episode success equals the env's": true,
+  "40795d7114-5947af: success rate equals the env's": true,
+  "40795d7114-5947af: every rollout names its checkpoint and training fingerprint": true,
+  "8970584dca-a08dad: per-episode success equals the env's": true,
+  "8970584dca-a08dad: success rate equals the env's": true,
+  "8970584dca-a08dad: every rollout names its checkpoint and training fingerprint": true,
+  "training dataset versions have different fingerprints": true,
+  "40795d7114-5947af: catalog traces it to its training dataset": true,
+  "8970584dca-a08dad: catalog traces it to its training dataset": true
+ },
+ "ok": true
+}

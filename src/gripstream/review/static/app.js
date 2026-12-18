@@ -161,8 +161,13 @@ async function openDataset(id, pos, t) {
   if (!d.has_embeddings && S.visual) setVisual(false);
   $("f-dup").hidden = !d.has_duplicates;
   if (!d.has_duplicates) $("f-dup").value = "";
-  $("sort-row").hidden = !d.has_scores;
-  if (!d.has_scores) $("sort").value = "";
+  $("sort-row").hidden = !d.has_scores && !d.has_influence;
+  for (const o of $("sort").options) {
+    if (o.value.startsWith("score")) o.hidden = !d.has_scores;
+    if (o.value.startsWith("influence")) o.hidden = !d.has_influence;
+  }
+  if ($("sort").selectedOptions[0] && $("sort").selectedOptions[0].hidden) $("sort").value = "";
+  fillEvalFilter(d.eval_runs || []);
   S.hits = null;
   showHitsBar();
   S.episodes = await api(`/api/datasets/${encodeURIComponent(id)}/episodes`);
@@ -209,6 +214,11 @@ function matches(e) {
   if (tag && !a.tags.includes(tag)) return false;
   const sv = $("f-success").value;
   if (sv === "unlabelled" ? e.labels : sv && (!e.labels || e.labels.success !== (sv === "yes"))) return false;
+  const ev = $("f-eval").value;
+  if (ev === "rollout" && !e.eval) return false;
+  if (ev === "success" && !(e.eval && e.eval.success === true)) return false;
+  if (ev === "failure" && !(e.eval && e.eval.success === false)) return false;
+  if (ev.startsWith("run:") && !(e.eval && e.eval.run === ev.slice(4))) return false;
   const dv = $("f-dup").value;
   const copy = !!(e.duplicates && e.duplicates.duplicate_of != null);
   if (dv === "dup" && !e.duplicates) return false;
@@ -250,6 +260,8 @@ function sortEpisodes(list) {
     "score-desc": (e) => (p(e) === null ? null : -p(e)),
     // Unrated first: those are the ones worth rating next.
     "score-uncertain": (e) => (p(e) === null ? null : Math.abs(p(e) - 0.5) + (e.annotation.rating ? 1 : 0)),
+    "influence-asc": (e) => (e.influence ? e.influence.score : null),
+    "influence-desc": (e) => (e.influence ? -e.influence.score : null),
   }[how];
   return [...list].sort((a, b) => {
     const ka = key(a), kb = key(b);
@@ -334,6 +346,16 @@ function listItem(e) {
   if (e.edited) {
     const b = el("span", "badge edited", "edited");
     b.title = "Trimmed, cut or split in this dashboard (edits.json)";
+    badges.append(b);
+  }
+  if (e.influence && e.influence.score <= -2) {
+    const b = el("span", "badge harmful", `inf ${e.influence.score.toFixed(1)}`);
+    b.title = `Influence ${e.influence.score.toFixed(2)}: training on this episode raises the held-out loss (gripstream influence)`;
+    badges.append(b);
+  }
+  if (e.eval && e.eval.success != null) {
+    const b = el("span", `badge ${e.eval.success ? "success" : "failure"}`, e.eval.success ? "✓ rollout" : "✗ rollout");
+    b.title = `Policy rollout of run ${e.eval.run_name || e.eval.run}: ${e.eval.success ? "success" : "failure"} (gripstream eval)`;
     badges.append(b);
   }
   if (e.score) {
@@ -445,6 +467,8 @@ async function openEpisode(pos, t) {
   renderSteps();
   renderDuplicates();
   renderScore();
+  renderEval();
+  renderInfluence();
   Team.renderEpisode();
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
@@ -1630,6 +1654,106 @@ function renderDuplicates() {
   }
 }
 
+// -- influence (influence.json) ---------------------------------------------------------------
+
+function renderInfluence() {
+  const inf = S.ep ? S.ep.influence : null;
+  const card = $("influence-card");
+  card.hidden = !(S.ds && S.ds.has_influence);
+  if (card.hidden) return;
+  const st = $("influence-status");
+  const dl = $("influence-detail");
+  dl.replaceChildren();
+  if (!inf) {
+    st.textContent = "";
+    dl.append(el("dd", "muted", "No score for this episode (held out, or added after scoring)."));
+    return;
+  }
+  st.textContent = inf.score <= -2 ? "hurts" : inf.score >= 2 ? "helps" : "typical";
+  st.className = `status ${inf.score <= -2 ? "fail" : inf.score >= 2 ? "pass" : ""}`;
+  const kv = (k, v) => dl.append(el("dt", null, k), el("dd", null, v));
+  kv("Score", `${inf.score >= 0 ? "+" : ""}${inf.score.toFixed(2)}`);
+  if (inf.rank != null) kv("Rank", `${inf.rank + 1} of ${inf.of} (1 = most harmful)`);
+  if (inf.heldout_term != null) kv("Held-out term", fmtNum(inf.heldout_term));
+  if (inf.loss_term != null) kv("Loss term", fmtNum(-inf.loss_term));
+  if (inf.final_loss != null) kv("Policy loss", fmtNum(inf.final_loss));
+  if (inf.method) kv("Method", inf.method);
+}
+
+// -- policy evaluation (evals.json) ----------------------------------------------------------
+
+const evalPct = (v) => (v == null ? "-" : `${Math.round(v * 100)}%`);
+const shortHash = (h) => (h ? String(h).slice(0, 12) : "-");
+
+function runLabel(r) {
+  return r.name ? `${r.name} (${r.run})` : r.run;
+}
+
+function fillEvalFilter(runs) {
+  const sel = $("f-eval");
+  const cur = sel.value;
+  sel.replaceChildren();
+  const add = (value, label) => { const o = el("option", null, label); o.value = value; sel.append(o); };
+  add("", "Any rollout");
+  if (runs.length) {
+    add("rollout", "Rollouts only");
+    add("success", "Rollout: success");
+    add("failure", "Rollout: failure");
+    for (const r of runs) add(`run:${r.run}`, `Run ${runLabel(r)} · ${evalPct(r.success_rate)}`);
+  }
+  sel.hidden = !runs.length;
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : "";
+}
+
+function renderEval() {
+  const card = $("eval-card");
+  const runs = (S.ds && S.ds.eval_runs) || [];
+  const ev = S.ep ? S.ep.eval : null;
+  card.hidden = !runs.length && !ev;
+  if (card.hidden) return;
+  const st = $("eval-status");
+  st.textContent = !ev ? "" : ev.success == null ? "unjudged" : ev.success ? "success" : "failure";
+  st.className = `status ${!ev || ev.success == null ? "" : ev.success ? "pass" : "fail"}`;
+  const dl = $("eval-detail");
+  dl.replaceChildren();
+  const run = ev ? runs.find((r) => r.run === ev.run) : null;
+  const kv = (k, v, title) => {
+    const dt = el("dt", null, k), dd = el("dd", null, v);
+    if (title) dd.title = title;
+    dl.append(dt, dd);
+  };
+  if (!ev) {
+    dl.append(el("dd", "muted", "Not a policy rollout."));
+  } else {
+    kv("Run", runLabel({ run: ev.run, name: ev.run_name }));
+    if (run) {
+      kv("Checkpoint", shortHash(run.checkpoint), `${run.checkpoint_path || ""}\nsha256 ${run.checkpoint || ""}`);
+      kv("Trained on", `${shortHash(run.train_fingerprint)}${run.train_name ? ` (${run.train_name})` : ""}`, `dataset fingerprint ${run.train_fingerprint || "unknown"}`);
+      if (run.env) kv("Environment", run.env);
+    }
+    if (ev.seed != null) kv("Seed", String(ev.seed));
+    for (const [k, v] of Object.entries(ev.metrics || {})) kv(k.replace(/_/g, " "), fmtNum(v));
+  }
+  const table = $("eval-runs");
+  table.replaceChildren();
+  const head = el("tr");
+  for (const h of ["Run", "Checkpoint", "Trained on", "Success", "95% CI"]) head.append(el("th", null, h));
+  table.append(head);
+  for (const r of runs) {
+    const tr = el("tr", ev && r.run === ev.run ? "current" : "");
+    const name = el("td");
+    const a = el("a", null, runLabel(r));
+    a.href = "#";
+    a.title = "Show only this run's rollouts";
+    a.addEventListener("click", (e) => { e.preventDefault(); $("f-eval").value = `run:${r.run}`; applyFilters(); });
+    name.append(a);
+    tr.append(name, el("td", "mono", shortHash(r.checkpoint)), el("td", "mono", shortHash(r.train_fingerprint)));
+    tr.append(el("td", "num", `${evalPct(r.success_rate)} (${r.successes}/${r.episodes})`));
+    tr.append(el("td", "num", r.ci95 ? `${evalPct(r.ci95[0])} to ${evalPct(r.ci95[1])}` : "-"));
+    table.append(tr);
+  }
+}
+
 // -- learned score ---------------------------------------------------------------------------
 
 function renderScore(message, isError) {
@@ -1701,7 +1825,7 @@ function typing(target) {
 
 function bindUI() {
   $("dataset").addEventListener("change", (e) => openDataset(e.target.value, null, null));
-  for (const id of ["f-rating", "f-quality", "f-tag", "f-success", "f-dup"]) $(id).addEventListener("change", applyFilters);
+  for (const id of ["f-rating", "f-quality", "f-tag", "f-success", "f-dup", "f-eval"]) $(id).addEventListener("change", applyFilters);
   $("search-mode").addEventListener("click", () => { setVisual(!S.visual); $("search").focus(); });
   $("search").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && S.visual) { e.preventDefault(); runVisualSearch(); }

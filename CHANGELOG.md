@@ -15,6 +15,12 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   and edits them with a brush (paint, erase, new objects). `GsxFrameDataset(masks=True)` and
   `GsxTorchDataset` return a `<camera>_mask` label image per frame (`mask_labels` names the
   classes), resized with nearest neighbour to `image_size`.
+- VLA training inputs (M41): `gripstream.vla` with `BinTokenizer` (OpenVLA-style bins) and
+  `FastTokenizer` (DCT plus byte-pair encoding, as in pi0-FAST), fitted per dataset or per M36
+  layout and saved in `action_tokenizers.json` (`gripstream tokenizer fit|list|eval`);
+  `ActionTokenDataset`; `VLAInputs` builds pi0-FAST and OpenVLA token sequences from samples
+  with pre-tokenized M21 instructions; `LeRobotAdapter.vla_dataset`; Open X-Embodiment
+  mixture recipes (`recipe_mixture`, OpenVLA's magic soup weights). New extra `vla`.
 - On-prem server (M48): `gripstream serve --config FILE` serves the review dashboard, team
   review, labels, the catalog page and a recording status page behind OpenID Connect single
   sign-on (authorization code with PKCE; ID tokens checked against the provider's keys with
@@ -62,6 +68,33 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   does the timing. `gripstream.play.Player` is the Python API for hardware-in-the-loop
   tests. Real check: `benchmarks/m47_play_record.py` (TUM RGB-D, recording a play gives the
   same fingerprint).
+
+- Policy evaluation tracking (M39): `gripstream eval run` runs a checkpoint in any
+  Gymnasium simulator through a policy factory and records every rollout as a packed
+  dataset; `EvalSession` does the same on a real robot through the live recorder, and
+  `gripstream eval tag` attaches results to episodes recorded some other way. Each rollout's
+  manifest episode links to the checkpoint's SHA-256, the training dataset fingerprint (from
+  `--train-data`, `--train-fingerprint` or the preprocessor file) and the preprocessor's
+  SHA-256; `evals.json` holds the runs (env, seeds, settings), per-rollout success and
+  metrics, and success rates with 95% Wilson intervals. `gripstream eval show` and
+  `gripstream catalog evals` compare runs side by side; catalog search takes `--eval-run`,
+  `--checkpoint` and `--eval-success/--eval-failure`; the catalog page lists every run and
+  links it to its catalogued training dataset; the review dashboard shows a rollout card,
+  success badges and a run filter. `subset`, `split` and `merge` carry `evals.json` and the
+  links. `examples/eval_pusht.py --record DIR` and `make_policy` plug the PushT policies in.
+- Episode influence (M40): `gripstream influence` scores how much each episode helps or hurts
+  a held-out loss. A small probe policy trains on two cross-fitted folds; the score combines
+  TracIn gradient similarity with the held-out set (summed over checkpoints) with the
+  episode's own loss in and out of fold, as robust z-scores. `--confirm N` retrains without
+  the lowest-scored and random groups; `--policy FILE.py:FACTORY --checkpoint ...` scores
+  with your own policy. Scores go to `influence.json`; the dashboard shows an influence card,
+  a badge on harmful episodes and influence sorting; `subset`/`split --min-influence` drop
+  low scorers. On PushT with 19 planted bad episodes (shifted, offset or noisy actions), 16
+  and 17 of 19 land in the lowest-scored 10% for two corruption seeds; retraining without
+  the lowest 10% did not beat removing random episodes, because clean hard demonstrations
+  score low too, so the scores are a review queue rather than an automatic filter.
+- `examples/train_diffusion.py --resume-every N` writes a resume file next to `--save` and a
+  restarted run continues from it.
 
 ### Changed
 - The loader counts frames of the anchor stream when another stream runs faster than it, so
@@ -152,6 +185,12 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   `quantiles`, `identity`), camera normalisation, and `norm_stats=` to replace the dataset's
   stats (`gripstream.normalize`). Camera resizing takes `backend=` ("pyav", "opencv",
   "numpy"); without PyAV it falls back to a NumPy area filter.
+- Common action spaces across robots (M36): `gripstream.spaces` with shared layouts
+  (`Layout.ee()`: end-effector position, rotation in a chosen format, gripper, joints, base
+  velocity; `Layout.joints()`), per-dataset `SpaceMapping`s (copies, rotation conversions,
+  forward kinematics from URDF or MJCF with built-in SO-101 and ALOHA arms, homogeneous
+  matrices; absolute or delta actions) and `SharedSpaceDataset` (masks, absolute, relative
+  or delta actions, per-robot normalisation) for `MixtureDataset`.
 
 ### Changed
 - `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of

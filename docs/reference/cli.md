@@ -38,10 +38,13 @@ Generated from the command definitions by `scripts/gen_cli_docs.py`; do not edit
 | [`blur`](#blur) | Write a copy with faces (and optionally people) blurred in camera streams. Only the |
 | [`serve`](#serve) | Run the on-prem server: catalog, team review, labels and recording status with single |
 | [`play`](#play) | Publish episodes to ROS 2 with their original topics and message types. |
+| [`influence`](#influence) | Score each episode's effect on a policy's held-out loss (lowest = most harmful). |
 | [`distributed`](#distributed) | Run, follow and finish distributed packs (gripstream pack --distributed). |
+| [`tokenizer`](#tokenizer) | Fit, check and list action tokenizers for VLA training (binning and FAST). |
 | [`rendition`](#rendition) | Add, drop or list stored training-resolution copies of cameras and depth. |
 | [`catalog`](#catalog) | Index many packed datasets into one SQLite catalog and search across them. |
 | [`masks`](#masks) | Object boxes and masks per frame (OWLv2 + SAM 2). |
+| [`eval`](#eval) | Record policy rollouts with the checkpoint, training data and settings behind them. |
 
 ## version
 
@@ -565,6 +568,7 @@ gripstream subset [OPTIONS] PATH
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
+| `--min-influence` |  | Keep episodes whose standardised influence in influence.json is at least this; negative scores hurt the held-out loss (gripstream influence). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -593,6 +597,7 @@ gripstream split [OPTIONS] PATH
 | `--min-length` |  | Drop episodes shorter than N samples. |
 | `--drop-duplicates` |  | Keep only the first episode of each duplicates.json group (gripstream dedupe). |
 | `--min-score` |  | Keep episodes whose learned P(good) in scores.json is at least this (gripstream score). |
+| `--min-influence` |  | Keep episodes whose standardised influence in influence.json is at least this; negative scores hurt the held-out loss (gripstream influence). |
 | `--streams` |  | Keep only these streams (comma separated). |
 | `--overwrite` |  | Replace a non-empty output folder. |
 
@@ -872,6 +877,44 @@ gripstream play [OPTIONS] DATASET
 | `--list` |  | Print the topics and message types, publish nothing. |
 | `--stats` |  | Write timing stats as JSON here. |
 
+## influence
+
+Score each episode's effect on a policy's held-out loss (lowest = most harmful).
+
+Trains a small probe policy on the dataset (or takes your model and checkpoints with
+--policy), estimates from gradients at a few checkpoints how a training step on each
+episode changes the loss on held-out episodes, and writes influence.json. Low scores are
+the episodes to look at first; `gripstream subset --min-influence -2` leaves them out.
+
+```
+gripstream influence [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--method` | `combined` | combined (half the held-out gradient similarity minus the episode's own loss, in and out of fold), tracin, cosine or loss. |
+| `--heldout` |  | Held-out episode positions, e.g. 0-19 (default: 2 folds). |
+| `--heldout-data` |  | A separate held-out dataset (a clean validation set). |
+| `--folds` | `2` | Folds when no held-out set is given. |
+| `--steps` | `1500` | Probe training steps. |
+| `--camera` |  | Probe camera (default: the first). |
+| `--image-size` | `32` | Probe image size; 0 trains on the state only. |
+| `--horizon` | `8` | Actions the probe predicts per sample. |
+| `--checkpoints` | `3` | Probe checkpoints the scores are summed over. |
+| `--samples-per-episode` | `64` | Samples per episode for its gradient. |
+| `--adam`, `--sgd` |  | Score Adam update directions instead of plain gradients. |
+| `--confirm` | `0` | Retrain without the N lowest-scored episodes (and without random groups of N) and report the held-out losses. |
+| `--policy` |  | Use your own model: FILE.py:FACTORY or MODULE:FACTORY returning an InfluenceTarget (see gripstream.influence.target). |
+| `--checkpoint` |  | Checkpoints of --policy (repeatable). |
+| `--policy-arg` |  | KEY=VALUE passed to the factory (repeatable). |
+| `--seed` | `0` | Seed for folds, sampling and probe training. |
+| `--top` | `10` | Lowest-scored episodes to list. |
+| `--write`, `--no-write` |  | Write influence.json. |
+
 ## distributed
 
 Run, follow and finish distributed packs (gripstream pack --distributed).
@@ -923,6 +966,70 @@ gripstream distributed merge [OPTIONS] OUT
 | Argument | Description |
 | --- | --- |
 | `OUT` | Output folder of a distributed pack. |
+
+## tokenizer
+
+Fit, check and list action tokenizers for VLA training (binning and FAST).
+
+```
+gripstream tokenizer [OPTIONS] COMMAND [ARGS]...
+```
+
+### tokenizer fit
+
+Fit an action tokenizer on a dataset's action chunks and save it with the dataset.
+
+```
+gripstream tokenizer fit [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--kind` | `fast` | fast (DCT + byte-pair) or bin (uniform bins). |
+| `--horizon` | `50` | Steps per action chunk. |
+| `--stream` | `action` | Action stream. |
+| `--name` |  | Name to save under (default: the stream). |
+| `--scale` | `10.0` | FAST: DCT coefficient scale (higher: finer). |
+| `--vocab-size` | `1024` | FAST: byte-pair vocabulary size. |
+| `--bins` | `256` | bin: bins per dimension. |
+| `--bounds` | `quantile` | quantile (1st and 99th percentile) or minmax. |
+| `--max-chunks` | `100000` | Fit on at most this many chunks. |
+| `--holdout` | `0.1` | Share of episodes kept out of the fit for the report. |
+
+### tokenizer list
+
+Show the action tokenizers saved with a dataset.
+
+```
+gripstream tokenizer list [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+### tokenizer eval
+
+Round-trip error and token count of a saved tokenizer.
+
+```
+gripstream tokenizer eval [OPTIONS] DATASET
+```
+
+| Argument | Description |
+| --- | --- |
+| `DATASET` | Packed dataset folder. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--name` | `action` | Saved tokenizer name. |
+| `--on` |  | Evaluate on this dataset instead (same action layout). |
+| `--stream` | `action` | Action stream. |
+| `--max-chunks` | `5000` | Chunks to evaluate. |
 
 ## rendition
 
@@ -1076,6 +1183,9 @@ gripstream catalog search [OPTIONS] [TEXT]
 | `--quality` |  | pass or warn: worst quality status to keep. |
 | `--min-score` |  | Learned P(good) at least this. |
 | `--drop-duplicates`, `--no-drop-duplicates` |  | Keep one episode per duplicate group. |
+| `--eval-run` |  | Rollouts of this evaluation run (id prefix). |
+| `--checkpoint` |  | Rollouts of this checkpoint (sha256 prefix). |
+| `--eval-success`, `--eval-failure` |  | Rollouts that succeeded or failed. |
 | `--visual`, `--no-visual` |  | Rank by what the cameras show (embeddings) instead of matching words. |
 | `--top-k` | `50` | Visual search: episodes to return. |
 | `--device` |  | Visual search: torch device for the model. |
@@ -1098,6 +1208,19 @@ gripstream catalog lineage [OPTIONS]
 | --- | --- | --- |
 | `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
 | `--dot`, `--no-dot` |  | Print Graphviz DOT instead of a list. |
+
+### catalog evals
+
+Every evaluation run in the catalog side by side (checkpoint, training data, success).
+
+```
+gripstream catalog evals [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--catalog`, `-c` |  | Catalog file (default: GRIPSTREAM_CATALOG or ./catalog.sqlite). |
+| `--json` |  | Print JSON. |
 
 ## masks
 
@@ -1148,3 +1271,88 @@ gripstream masks list [OPTIONS] PATH
 | Option | Default | Description |
 | --- | --- | --- |
 | `--json` |  | Print the index as JSON. |
+
+## eval
+
+Record policy rollouts with the checkpoint, training data and settings behind them.
+
+```
+gripstream eval [OPTIONS] COMMAND [ARGS]...
+```
+
+### eval run
+
+Run a checkpoint in a gym-style simulator and record every rollout with its outcome.
+
+The rollouts are a packed dataset like any other (open them in `gripstream review`); each
+one links to the checkpoint hash, the training dataset fingerprint and the preprocessor,
+and `evals.json` holds the run's success rate and per-episode metrics.
+
+```
+gripstream eval run [OPTIONS]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o` |  | Rollout dataset (appended if it exists). |
+| `--checkpoint` |  | Policy file (hashed). |
+| `--policy` |  | FILE.py:FACTORY or MODULE:FACTORY. FACTORY(checkpoint, preprocessor, **args) returns policy(observation) -> action, with an optional reset(). |
+| `--env` |  | Gymnasium environment id, e.g. gym_pusht/PushT-v0. |
+| `--env-kwargs` | `{}` | JSON keyword arguments for gymnasium.make. |
+| `--env-import` |  | Module to import first so it registers the env (gym_pusht). |
+| `--preprocessor` |  | Preprocessor file (default: <checkpoint>.preprocessor.json if present). |
+| `--train-data` |  | Training dataset folder (fingerprinted). |
+| `--train-fingerprint` |  | Training dataset fingerprint. |
+| `--episodes` | `50` | Rollouts to run. |
+| `--seed` | `1000` | Episode k resets the env with seed + k. |
+| `--max-steps` |  | Step limit (default: the env's). |
+| `--info-metric` |  | Also keep the maximum of this env info value (repeatable). |
+| `--success-key` | `is_success` | Env info key that marks success. |
+| `--policy-arg` |  | KEY=VALUE passed to the factory (repeatable). |
+| `--name` | `` | A name for the run. |
+| `--task` |  | Task text stored on each rollout. |
+
+### eval tag
+
+Attach evaluation results to recorded episodes (e.g. real-robot rollouts).
+
+Use this when rollouts were recorded with `gripstream record` rather than through
+`EvalSession`: it writes each episode's link to the checkpoint and training data into the
+manifest and the outcomes into `evals.json`.
+
+```
+gripstream eval tag [OPTIONS] PATH
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATH` | Packed dataset holding the rollouts. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--checkpoint` |  | Policy file (hashed). |
+| `--episodes` |  | Positions, e.g. 0-9 (default: all). |
+| `--success` |  | Outcomes in episode order: 1,0,1,... (y/n and true/false work too). |
+| `--success-from` |  | ratings: success is a good rating in annotations.json, failure a bad one. |
+| `--train-data` |  | Training dataset folder (fingerprinted). |
+| `--train-fingerprint` |  | Training dataset fingerprint. |
+| `--preprocessor` |  | Preprocessor file the policy used. |
+| `--env` | `real` | Where the rollouts ran, e.g. 'so101 bench 2'. |
+| `--name` | `` | A name for the run. |
+
+### eval show
+
+Compare evaluation runs side by side: checkpoint, training data, success rate, metrics.
+
+```
+gripstream eval show [OPTIONS] PATHS...
+```
+
+| Argument | Description |
+| --- | --- |
+| `PATHS` | Rollout datasets. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON rows. |
+| `--episodes` |  | Also list every rollout. |

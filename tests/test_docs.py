@@ -31,11 +31,15 @@ PACKAGES = [
     "gripstream.objstore",
     "gripstream.record",
     "gripstream.masks",
+    "gripstream.vla",
     "gripstream.deploy",
     "gripstream.normalize",
     "gripstream.blur",
     "gripstream.server",
+    "gripstream.spaces",
     "gripstream.play",
+    "gripstream.evals",
+    "gripstream.influence",
 ]
 
 

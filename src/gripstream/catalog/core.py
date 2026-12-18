@@ -48,6 +48,7 @@ SIDECARS = (
     "duplicates.json",
     "scores.json",
     "edits.json",
+    "evals.json",
 )
 _STATUS_RANK = {"pass": 0, "warn": 1, "fail": 2}
 
@@ -81,6 +82,19 @@ CREATE TABLE IF NOT EXISTS frames (
   pos INTEGER, camera TEXT, t REAL, vec BLOB
 );
 CREATE INDEX IF NOT EXISTS frames_ds ON frames(dataset_id);
+CREATE TABLE IF NOT EXISTS eval_runs (
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  run TEXT NOT NULL, name TEXT, checkpoint TEXT, checkpoint_path TEXT,
+  train_fingerprint TEXT, train_name TEXT, preprocessor TEXT, env TEXT, policy TEXT,
+  episodes INTEGER, judged INTEGER, successes INTEGER, success_rate REAL, ci_lo REAL,
+  ci_hi REAL, metrics TEXT, settings TEXT, created TEXT,
+  PRIMARY KEY (dataset_id, run)
+);
+CREATE TABLE IF NOT EXISTS eval_episodes (
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  pos INTEGER NOT NULL, run TEXT, success INTEGER, seed INTEGER,
+  PRIMARY KEY (dataset_id, pos)
+);
 """
 
 
@@ -142,6 +156,9 @@ class Query:
     drop_duplicates: leave out every member of a duplicate group but its first
     success:     the model's success guess (labels.json)
     edited:      only episodes with (True) or without (False) dashboard edits
+    eval_run:    policy rollouts of this evaluation run (evals.json run id, or a prefix)
+    checkpoint:  policy rollouts of this checkpoint (sha256, or a prefix)
+    eval_success: rollouts that succeeded (True) or failed (False)
     """
 
     text: str | None = None
@@ -158,6 +175,9 @@ class Query:
     drop_duplicates: bool = False
     success: bool | None = None
     edited: bool | None = None
+    eval_run: str | None = None
+    checkpoint: str | None = None
+    eval_success: bool | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {k: v for k, v in asdict(self).items() if v not in (None, False, "")}
@@ -436,7 +456,7 @@ class Catalog:
                 f"UPDATE datasets SET {sets}, index_count=index_count+1 WHERE id=?",
                 [*values.values(), ds_id],
             )
-            for table in ("episodes", "cameras", "frames"):
+            for table in ("episodes", "cameras", "frames", "eval_runs", "eval_episodes"):
                 self.conn.execute(f"DELETE FROM {table} WHERE dataset_id=?", (ds_id,))
         for name, s in (m.get("streams") or {}).items():
             if s.get("kind") in ("camera", "depth"):
@@ -450,6 +470,7 @@ class Catalog:
             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             list(_episode_rows(ds_id, read)),
         )
+        self._write_evals(ds_id, f.get("evals.json") or {})
         if emb is not None and emb.num_frames:
             vecs = np.asarray(emb.vectors, dtype=np.float16)
             self.conn.executemany(
@@ -467,7 +488,90 @@ class Catalog:
             )
         return ds_id
 
+    def _write_evals(self, ds_id: int, data: dict[str, Any]) -> None:
+        from gripstream.evals.sidecar import EpisodeResult, EvalRun, summarize
+
+        if data.get("format") != "gsx-evals":
+            return
+        results = {
+            int(p): EpisodeResult.from_json(e)
+            for p, e in (data.get("episodes") or {}).items()
+            if str(p).isdigit() and isinstance(e, dict)
+        }
+        for rid, raw in (data.get("runs") or {}).items():
+            if not isinstance(raw, dict):
+                continue
+            run = EvalRun.from_json(str(rid), raw)
+            s = summarize(r for r in results.values() if r.run == run.id)
+            ci = s.get("ci95") or [None, None]
+            self.conn.execute(
+                "INSERT INTO eval_runs VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    ds_id,
+                    run.id,
+                    run.name,
+                    run.checkpoint_sha,
+                    run.checkpoint.get("path"),
+                    run.train_fingerprint,
+                    run.train_dataset.get("name"),
+                    (run.preprocessor or {}).get("sha256"),
+                    run.env.get("id"),
+                    run.policy,
+                    s["episodes"],
+                    s["judged"],
+                    s["successes"],
+                    s["success_rate"],
+                    ci[0],
+                    ci[1],
+                    json.dumps(s["metrics"]),
+                    json.dumps(run.settings),
+                    run.created,
+                ),
+            )
+        self.conn.executemany(
+            "INSERT INTO eval_episodes VALUES (?, ?, ?, ?, ?)",
+            [
+                (ds_id, p, r.run, None if r.success is None else int(r.success), r.seed)
+                for p, r in results.items()
+            ],
+        )
+
     # -- reading the catalog ---------------------------------------------------------------------
+
+    def eval_runs(self) -> list[dict[str, Any]]:
+        """Every evaluation run in the catalog, best success rate first.
+
+        `train_dataset` is the catalogued dataset whose fingerprint equals the run's training
+        fingerprint (None when the training data is not catalogued), so a rollout traces back
+        to the exact samples its checkpoint was trained on.
+        """
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT r.*, d.location, d.name AS dataset_name FROM eval_runs r "
+                "JOIN datasets d ON d.id = r.dataset_id"
+            ).fetchall()
+            fps: dict[str, list[dict[str, Any]]] = {}
+            for r in self.conn.execute(
+                "SELECT location, name, fingerprint FROM datasets WHERE fingerprint IS NOT NULL"
+            ):
+                fps.setdefault(r["fingerprint"], []).append(
+                    {"location": r["location"], "name": r["name"]}
+                )
+        out = []
+        for r in rows:
+            d = dict(r)
+            d.pop("dataset_id", None)
+            d["metrics"] = json.loads(d["metrics"] or "{}")
+            d["settings"] = json.loads(d["settings"] or "{}")
+            lo, hi = d.pop("ci_lo"), d.pop("ci_hi")
+            d["ci95"] = [lo, hi] if lo is not None else None
+            d["dataset"] = d.pop("location")
+            matches = fps.get(d["train_fingerprint"] or "") or []
+            d["train_dataset"] = matches[0] if matches else None
+            out.append(d)
+        out.sort(key=lambda d: (d["success_rate"] is None, -(d["success_rate"] or 0.0), d["run"]))
+        return out
 
     def datasets(self) -> list[dict[str, Any]]:
         with self.lock:
@@ -585,6 +689,21 @@ class Catalog:
         if q.edited is not None:
             sql.append("e.edited = ?")
             args.append(int(bool(q.edited)))
+        if q.eval_run or q.checkpoint or q.eval_success is not None:
+            sub = [
+                "SELECT 1 FROM eval_episodes ee JOIN eval_runs er ON er.dataset_id = ee.dataset_id "
+                "AND er.run = ee.run WHERE ee.dataset_id = e.dataset_id AND ee.pos = e.pos"
+            ]
+            if q.eval_run:
+                sub.append("substr(ee.run, 1, ?) = ?")
+                args += [len(q.eval_run), q.eval_run]
+            if q.checkpoint:
+                sub.append("substr(COALESCE(er.checkpoint, ''), 1, ?) = ?")
+                args += [len(q.checkpoint), q.checkpoint]
+            if q.eval_success is not None:
+                sub.append("ee.success = ?")
+                args.append(int(bool(q.eval_success)))
+            sql.append(f"EXISTS ({' AND '.join(sub)})")
         if q.text:
             for w in q.text.strip().lower().split():
                 sql.append("instr(e.text, ?) > 0")
