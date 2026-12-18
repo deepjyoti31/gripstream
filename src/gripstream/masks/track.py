@@ -98,8 +98,9 @@ class Tracker:
         device: str = "cpu",
         window: int = 64,
         det_threshold: float = 0.1,
-        det_frames: int = 5,
+        det_frames: int = 10,
         max_box_frac: float = 0.5,
+        mask_threshold: float = 0.0,
         threads: int | None = None,
     ) -> None:
         self.sam_name = sam
@@ -109,6 +110,7 @@ class Tracker:
         self.det_threshold = float(det_threshold)
         self.det_frames = max(1, int(det_frames))
         self.max_box_frac = float(max_box_frac)
+        self.mask_threshold = float(mask_threshold)
         self.threads = threads
         self._sam: Any = None
         self._owl: Any = None
@@ -120,6 +122,7 @@ class Tracker:
             "window": self.window,
             "det_threshold": self.det_threshold,
             "max_box_frac": self.max_box_frac,
+            "mask_threshold": self.mask_threshold,
         }
 
     # -- models -------------------------------------------------------------------------------
@@ -281,7 +284,10 @@ class Tracker:
                 for res in model.propagate_in_video_iterator(sess, start_frame_idx=0):
                     m = (
                         proc.post_process_masks(
-                            [res.pred_masks], original_sizes=[[h, w]], binarize=True
+                            [res.pred_masks],
+                            original_sizes=[[h, w]],
+                            binarize=True,
+                            mask_threshold=self.mask_threshold,
                         )[0][:, 0]
                         .cpu()
                         .numpy()

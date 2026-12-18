@@ -1,5 +1,5 @@
 {
-  "dataset": "/home/user/data/pusht_sim_gsx",
+  "dataset": "/home/user/data/pusht_sim_v2_gsx",
   "camera": "observation.image",
   "episode": 0,
   "put_objects": [
@@ -25,7 +25,7 @@
   "stored_equal_browser": 5,
   "untouched_frames_kept": "97/97",
   "loader_frames_equal": "100/100",
-  "edited_pixels": 6413,
+  "edited_pixels": 6461,
   "failures": [],
   "ok": true
 }

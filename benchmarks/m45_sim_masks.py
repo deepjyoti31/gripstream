@@ -1,8 +1,8 @@
 """M45 check: track objects from a text prompt through simulated episodes, score against
 ground-truth segmentation.
 
-    python benchmarks/m45_pusht_render.py ../data/pusht_sim.npz 8 256 100   # gym-pusht Python
-    uv run python benchmarks/m45_sim_masks.py --sim ../data/pusht_sim.npz \
+    python benchmarks/m45_pusht_render.py ../data/pusht_sim_v2.npz 8 256 100   # gym-pusht Python
+    uv run python benchmarks/m45_sim_masks.py --sim ../data/pusht_sim_v2.npz \
         --out ../data/pusht_sim_gsx
 
 Packs the rendered episodes (camera `observation.image`, H.264 as `gripstream pack` stores
