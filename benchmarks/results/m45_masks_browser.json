@@ -1,0 +1,31 @@
+{
+  "dataset": "/home/user/data/pusht_sim_v2_gsx",
+  "camera": "observation.image",
+  "episode": 0,
+  "put_objects": [
+    {
+      "id": 1,
+      "label": "T block",
+      "frames": [
+        "20",
+        "50",
+        "80"
+      ]
+    },
+    {
+      "id": null,
+      "label": "cup",
+      "frames": [
+        "20",
+        "27"
+      ]
+    }
+  ],
+  "edited_masks": 5,
+  "stored_equal_browser": 5,
+  "untouched_frames_kept": "97/97",
+  "loader_frames_equal": "100/100",
+  "edited_pixels": 6461,
+  "failures": [],
+  "ok": true
+}

@@ -434,7 +434,10 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     RLE `masks` sidecar, editable in the dashboard and returned by the loaders per frame. Done
     when: on a simulated dataset rendered with ground-truth segmentation, tracked masks reach
     a mean IoU of at least 0.8 for the prompted objects across whole episodes, and masks
-    edited in a real browser come back from the loader unchanged.
+    edited in a real browser come back from the loader unchanged. (done: PushT sim, 8 episodes
+    of 100 frames tracked from text prompts: mean IoU 0.96 for the T block and 0.90 for the
+    agent; browser edits on the tracked masks come back unchanged, 100 of 100 loader frames;
+    `benchmarks/results/m45_sim_masks.json`, `m45_masks_browser.json`)
 47. **M46 New sensors.** Stream kinds `wrench` (6-axis force-torque), `tactile` (image-like
     tactile sensors, lossless) and `audio` (FLAC, or Opus where chosen), with readers for ROS
     (`WrenchStamped`, audio messages), HDF5, Zarr and RLDS, loader alignment by timestamp, and

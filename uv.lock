@@ -2229,6 +2229,14 @@ lerobot = [
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+masks = [
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "transformers", version = "5.20.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "transformers", version = "5.27.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
 remote = [
     { name = "aiohttp" },
     { name = "fsspec" },
@@ -2317,6 +2325,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'hdf5'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'label'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'lerobot'", specifier = ">=10" },
+    { name = "pillow", marker = "extra == 'masks'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'rlds'", specifier = ">=10" },
     { name = "pillow", marker = "extra == 'ros'", specifier = ">=10" },
     { name = "pyarrow", marker = "extra == 'all'", specifier = ">=15" },
@@ -2334,19 +2343,21 @@ requires-dist = [
     { name = "torch", marker = "extra == 'all'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'embed'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'label'", specifier = ">=2.1" },
+    { name = "torch", marker = "extra == 'masks'", specifier = ">=2.1" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.1" },
     { name = "torchvision", marker = "extra == 'all'", specifier = ">=0.16" },
     { name = "torchvision", marker = "extra == 'label'", specifier = ">=0.16" },
     { name = "transformers", marker = "extra == 'all'", specifier = ">=4.57" },
     { name = "transformers", marker = "extra == 'embed'", specifier = ">=4.57" },
     { name = "transformers", marker = "extra == 'label'", specifier = ">=4.57" },
+    { name = "transformers", marker = "extra == 'masks'", specifier = ">=4.57" },
     { name = "typer", specifier = ">=0.12" },
     { name = "zarr", marker = "extra == 'all'", specifier = ">=2.16" },
     { name = "zarr", marker = "extra == 'zarr'", specifier = ">=2.16" },
     { name = "zstandard", marker = "extra == 'all'", specifier = ">=0.22" },
     { name = "zstandard", marker = "extra == 'compress'", specifier = ">=0.22" },
 ]
-provides-extras = ["all", "azure", "blur", "cloud", "compress", "embed", "gcs", "hdf5", "hub", "jax", "label", "lerobot", "remote", "rlds", "ros", "s3", "torch", "video", "vla", "zarr"]
+provides-extras = ["all", "azure", "blur", "cloud", "compress", "embed", "gcs", "hdf5", "hub", "jax", "label", "lerobot", "masks", "remote", "rlds", "ros", "s3", "torch", "video", "vla", "zarr"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -1738,6 +1738,10 @@ from gripstream.record.cli import record_cmd  # noqa: E402
 
 app.command("record")(record_cmd)
 
+from gripstream.masks.cli import masks_app  # noqa: E402
+
+app.add_typer(masks_app, name="masks")
+
 from gripstream.blur.cli import blur_cmd  # noqa: E402
 
 app.command("blur")(blur_cmd)

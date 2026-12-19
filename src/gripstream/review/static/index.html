@@ -164,6 +164,24 @@
       </div>
       <div id="edit-state" class="small muted"></div>
     </section>
+    <section class="card" id="masks-card" hidden>
+      <h2>Masks <span id="masks-status" class="status"></span></h2>
+      <div class="row small">
+        <label><input type="checkbox" id="masks-show" checked> Show</label>
+        <select id="masks-camera" title="Camera whose masks are listed and edited"></select>
+        <button id="masks-edit" class="ghost small-btn" title="Paint masks on the paused frame">Edit masks</button>
+      </div>
+      <ul id="masks-objects" class="flags mask-objs"></ul>
+      <div id="masks-tools" class="small" hidden>
+        <div class="row">
+          <label>Brush <input type="range" id="masks-brush" min="1" max="40" value="8"></label>
+          <label><input type="checkbox" id="masks-erase"> Erase</label>
+        </div>
+        <input id="masks-add" placeholder="New object label, press Enter" autocomplete="off">
+        <div class="row"><button id="masks-save" class="small-btn" disabled>Save masks</button></div>
+      </div>
+      <div id="masks-state" class="small muted"></div>
+    </section>
     <section class="card" id="team-card" hidden>
       <h2>Team <span id="team-status" class="status"></span></h2>
       <div id="team-votes" class="small muted"></div>
@@ -340,5 +358,6 @@
 
 <script src="/static/team.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/masks.js"></script>
 </body>
 </html>

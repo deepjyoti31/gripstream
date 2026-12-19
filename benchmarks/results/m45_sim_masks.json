@@ -1,0 +1,62 @@
+{
+ "episodes": 8,
+ "frames": 800,
+ "size": [
+  256,
+  256
+ ],
+ "seed": "text",
+ "models": {
+  "sam": "facebook/sam2.1-hiera-tiny",
+  "detector": "google/owlv2-base-patch16-ensemble",
+  "window": 64,
+  "det_threshold": 0.1,
+  "max_box_frac": 0.5,
+  "mask_threshold": 0.0
+ },
+ "seconds": 4488.1,
+ "seconds_per_frame": 5.61,
+ "mean_iou": {
+  "T block": 0.9638,
+  "agent": 0.8953
+ },
+ "min_episode_iou": {
+  "T block": 0.9544,
+  "agent": 0.8884
+ },
+ "per_episode": [
+  {
+   "T block": 0.966763461288702,
+   "agent": 0.8960009954110078
+  },
+  {
+   "T block": 0.9543856046381624,
+   "agent": 0.888355948865013
+  },
+  {
+   "T block": 0.9669177870129233,
+   "agent": 0.8991749376232867
+  },
+  {
+   "T block": 0.9633225248031665,
+   "agent": 0.8937592498601478
+  },
+  {
+   "T block": 0.9651423598139524,
+   "agent": 0.899942306374927
+  },
+  {
+   "T block": 0.9704726086379396,
+   "agent": 0.9017918645206018
+  },
+  {
+   "T block": 0.9580948736451029,
+   "agent": 0.8884116332643762
+  },
+  {
+   "T block": 0.9655712740160644,
+   "agent": 0.8950668640035313
+  }
+ ],
+ "pass": true
+}

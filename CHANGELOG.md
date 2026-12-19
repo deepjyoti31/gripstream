@@ -8,6 +8,13 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Object masks (M45): `gripstream masks track` finds objects by text (OWLv2), click or box
+  and tracks them through each episode with SAM 2 (`masks` extra), storing COCO RLE masks
+  (byte-identical to `pycocotools`) in a `masks/` sidecar with one file per episode.
+  `gripstream masks list` summarises them. The review dashboard draws masks over the video
+  and edits them with a brush (paint, erase, new objects). `GsxFrameDataset(masks=True)` and
+  `GsxTorchDataset` return a `<camera>_mask` label image per frame (`mask_labels` names the
+  classes), resized with nearest neighbour to `image_size`.
 - VLA training inputs (M41): `gripstream.vla` with `BinTokenizer` (OpenVLA-style bins) and
   `FastTokenizer` (DCT plus byte-pair encoding, as in pi0-FAST), fitted per dataset or per M36
   layout and saved in `action_tokenizers.json` (`gripstream tokenizer fit|list|eval`);

@@ -472,6 +472,7 @@ async function openEpisode(pos, t) {
   Team.renderEpisode();
   renderSimilar(token);
   seek(t != null && isFinite(t) ? t : t0);
+  if (typeof masksLoad === "function") masksLoad();
 }
 
 function buildAudio(streams) {
@@ -538,6 +539,7 @@ function buildCameras(cams) {
     video.addEventListener("waiting", () => S.waiting.add(v));
     video.addEventListener("playing", () => S.waiting.delete(v));
     video.addEventListener("canplay", () => { S.waiting.delete(v); if (!S.playing) syncVideos(true); });
+    video.addEventListener("loadedmetadata", () => { if (typeof placeOverlays === "function") placeOverlays(); });
     video.addEventListener("error", () => {
       S.waiting.delete(v);
       wrap.append(el("div", "err", `Cannot play ${short} in this browser (${c.codec}).`));
@@ -867,6 +869,7 @@ function drawCursor() {
   }
   drawTimeline();
   highlightStep();
+  if (typeof masksDraw === "function") masksDraw();
   const frame = S.videos[0] ? sampleAt(S.videos[0].ts, S.t) : null;
   $("clock").textContent = `${fmtTime(S.t - S.t0)} / ${fmtTime(S.t1 - S.t0)}` + (frame !== null ? `  ·  frame ${frame}` : "");
 }

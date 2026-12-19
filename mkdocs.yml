@@ -64,6 +64,7 @@ nav:
       - Visual search and duplicates: guide/search.md
       - Learned quality score: guide/scoring.md
       - Team review: guide/team-review.md
+      - Object masks: guide/masks.md
       - On-prem server: guide/server.md
       - Training examples: guide/training.md
       - Running policies on the robot: guide/deploy.md
@@ -92,6 +93,7 @@ nav:
           - Machines and Jetson boards: reference/api/jetson.md
           - Quality: reference/api/quality.md
           - Review: reference/api/review.md
+          - Object masks: reference/api/masks.md
           - On-prem server: reference/api/server.md
           - Auto-labelling: reference/api/labels.md
           - Embeddings and duplicates: reference/api/embed.md
