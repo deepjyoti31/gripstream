@@ -563,12 +563,12 @@ class DatasetWriter:
             if runs is not None:  # evenly spaced audio: a few numbers instead of every stamp
                 ts_off, ts_len = put(encode_array(runs, self.opts.zstd_level))
             else:
-                data = encode_array(ts64, self.opts.zstd_level)
-                if data in ts_written:  # streams on one clock share their segment
-                    hasher.update(data)
-                    ts_off, ts_len = ts_written[data]
+                ts_data = encode_array(ts64, self.opts.zstd_level)
+                if ts_data in ts_written:  # streams on one clock share their segment
+                    hasher.update(ts_data)
+                    ts_off, ts_len = ts_written[ts_data]
                 else:
-                    ts_off, ts_len = ts_written[data] = put(data)
+                    ts_off, ts_len = ts_written[ts_data] = put(ts_data)
             meta: dict[str, Any] = {
                 "kind": s.kind.value,
                 "dtype": str(s.data.dtype),
