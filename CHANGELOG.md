@@ -8,6 +8,13 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Raw YUV camera output (M52): `GsxFrameDataset(image_format="yuv420")` hands 4:2:0
+  camera streams out as raw I420 planes (`GsxDataset.read(..., yuv=True)`), and
+  `DeviceLoader` converts them to RGB on the device (`yuv_frames_to_rgb`, `convert_yuv`);
+  `make_dataloader(device=...)` uses it by default for non-CPU devices
+  (`image_format=` overrides). On 6 real ALOHA episodes (AV1 default pack, 4 cameras
+  480x640): one core reads 420 against 231 samples/s, 4 interleaving workers deliver 706
+  against 388, and batches carry 2.0x fewer bytes (`benchmarks/core_speed.py --check m52`).
 - Object masks (M45): `gripstream masks track` finds objects by text (OWLv2), click or box
   and tracks them through each episode with SAM 2 (`masks` extra), storing COCO RLE masks
   (byte-identical to `pycocotools`) in a `masks/` sidecar with one file per episode.

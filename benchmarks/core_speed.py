@@ -253,6 +253,67 @@ def check_m51(args: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
+def raw_loader_rate(ds: Any, shuffle: str, batches: int, batch: int = 8) -> tuple[float, int]:
+    """(samples/s, bytes per batch) of a plain 4-worker loader that collates the dataset's
+    items as they are (I420 planes stay planes: what a GPU training process receives)."""
+    from gripstream.loader.torch import _make_dataloader
+
+    dl = _make_dataloader(ds, batch, shuffle, 4, 2, False, True, 0, 8, 1, 0, "spawn")
+    it = iter(dl)
+    for _ in range(3):
+        next(it)
+    t = time.perf_counter()
+    n, nbytes = 0, 0
+    for _ in range(batches):
+        b = next(it, None)
+        if b is None:
+            break
+        n += len(b["frame_index"])
+        nbytes = batch_bytes(b)
+    rate = n / (time.perf_counter() - t)
+    del it, dl
+    return rate, nbytes
+
+
+def check_m52(args: argparse.Namespace) -> dict[str, Any]:
+    import torch
+
+    from gripstream.loader.device import convert_yuv
+
+    root, info = packed(args, "av1_default", PackOptions())
+    res: dict[str, Any] = {"pack": info}
+    one: dict[str, float] = {}
+    for fmt in ("rgb", "yuv420"):
+        ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8", image_format=fmt)
+        rate = per_core(ds, "sequential", args.samples)
+        one[fmt] = round(rate, 1)
+        print(f"1 core sequential {fmt:6s} {rate:7.1f} samples/s", flush=True)
+    res["per_core_samples_per_s"] = one
+    res["per_core_speedup"] = round(one["yuv420"] / one["rgb"], 2)
+    rates: dict[str, float] = {}
+    sizes: dict[str, int] = {}
+    for fmt in ("rgb", "yuv420"):
+        ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8", image_format=fmt)
+        rate, nbytes = raw_loader_rate(ds, "interleave", args.batches)
+        rates[fmt], sizes[fmt] = round(rate, 1), nbytes
+        print(f"4 workers interleave {fmt:6s} {rate:7.1f} samples/s {nbytes} B/batch", flush=True)
+    res["loader_samples_per_s"] = rates
+    res["bytes_per_batch"] = sizes
+    res["bytes_ratio"] = round(sizes["rgb"] / sizes["yuv420"], 2)
+    # the conversion a GPU would run, timed here on one CPU core for scale
+    ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8", image_format="yuv420")
+    items = [ds[i] for i in range(8)]
+    batch = {k: torch.stack([it[k] for it in items]) for k in ds.yuv_streams}
+    torch.set_num_threads(1)
+    convert_yuv(dict(batch), ds.yuv_streams)
+    t = time.perf_counter()
+    for _ in range(5):
+        convert_yuv(dict(batch), ds.yuv_streams)
+    res["cpu_convert_ms_per_sample"] = round((time.perf_counter() - t) / 5 / 8 * 1000, 2)
+    print(f"torch CPU conversion {res['cpu_convert_ms_per_sample']} ms per sample", flush=True)
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="lerobot/aloha_static_coffee")
@@ -260,10 +321,11 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
     ap.add_argument("--batches", type=int, default=60)
-    ap.add_argument("--check", choices=["m49", "m50", "m51"], default="m49")
+    ap.add_argument("--check", choices=["m49", "m50", "m51", "m52"], default="m49")
     args = ap.parse_args()
     res = {"source": args.source, "episodes": args.episodes, "check": args.check}
-    res |= {"m49": check_m49, "m50": check_m50, "m51": check_m51}[args.check](args)
+    checks = {"m49": check_m49, "m50": check_m50, "m51": check_m51, "m52": check_m52}
+    res |= checks[args.check](args)
     out = HERE / "results" / f"core_speed_{args.check}.json"
     out.write_text(json.dumps(res, indent=2) + "\n")
     print(f"wrote {out}")

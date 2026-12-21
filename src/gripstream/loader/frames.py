@@ -98,6 +98,14 @@ class GsxFrameDataset:
         and for frames or episodes without masks. With the camera in `delta_timestamps` it
         gains the same time axis. Local datasets only.
 
+    image_format: "rgb" (default) or "yuv420": camera streams stored as 4:2:0 video, at their
+        stored size or a stored rendition's (no resize in the workers, no camera
+        `normalize`), come out as the decoder's raw I420 planes, a flat uint8 array of
+        `H*W*3/2` bytes (`(T, H*W*3/2)` with `delta_timestamps`): half the bytes of RGB and
+        no colour conversion in the workers. `yuv_streams` lists them; `make_dataloader`
+        with a device converts them to RGB there (`yuv_frames_to_rgb`), so the model sees
+        the same images (to within rounding, PSNR above 45 dB). Other cameras stay RGB.
+
     Depth streams come out as float32 metres with invalid pixels set to 0, `(1, H, W)` for the
     "chw" layout or `(H, W, 1)` for "hwc". Point cloud streams (kind `points`) come out as
     stored, `(N, C)` float32, with NaN replaced by 0.
@@ -126,6 +134,7 @@ class GsxFrameDataset:
         edits: Any = True,
         masks: Any = False,
         audio_window: float | None = None,
+        image_format: str = "rgb",
         **remote: Any,
     ) -> None:
         self.ds = GsxDataset(root, cache_bytes=cache_bytes, **remote)
@@ -269,6 +278,27 @@ class GsxFrameDataset:
             cam = self.kinds[name] is StreamKind.CAMERA
             axis = (-3 if image_layout == "chw" else -1) if cam else None
             self._norm[name] = Normalizer(mode, stats, axis)
+        self.yuv_streams: dict[str, tuple[int, int, int, int]] = {}
+        self.set_image_format(image_format)
+
+    def set_image_format(self, image_format: str) -> None:
+        """Switch camera output between "rgb" and "yuv420" (see the class docs); loaders call
+        this before their workers start."""
+        if image_format not in ("rgb", "yuv420"):
+            raise ValueError("image_format must be 'rgb' or 'yuv420'")
+        self.image_format = image_format
+        self.yuv_streams = {}
+        if image_format == "rgb" or self.image_dtype == "float" or self.video_decode == "device":
+            return
+        for s in self.streams:
+            if self.kinds[s] is not StreamKind.CAMERA or s in self._resize or s in self._norm:
+                continue
+            src = self._src.get(s, s)
+            coded = self.ds.stream_yuv_shape(src)
+            if coded is None:
+                continue
+            h, w = self.ds._stream(0, src).shape[:2]
+            self.yuv_streams[s] = (int(coded[0]), int(coded[1]), int(h), int(w))
 
     def _norm_modes(self, normalize: Any) -> dict[str, str]:
         stats = {*self.ds.norm_stats, *self.stats_override}
@@ -374,6 +404,8 @@ class GsxFrameDataset:
         """Turn raw stream samples into model inputs: size, image layout and dtype,
         normalisation."""
         kind = self.kinds[name]
+        if name in self.yuv_streams:
+            return arr  # raw I420 planes, converted to RGB on the device
         if name in self._resize:
             arr = resize_frames(arr, self.image_size, self.resize_mode, kind)
         if kind is StreamKind.CAMERA:
@@ -457,7 +489,8 @@ class GsxFrameDataset:
                     item[name] = np.stack([np.full_like(idx, ep), idx], axis=-1)
                 else:
                     src = self._src.get(name, name)
-                    item[name] = self.convert(name, self.ds.read_indices(ep, src, idx))
+                    yuv = name in self.yuv_streams
+                    item[name] = self.convert(name, self.ds.read_indices(ep, src, idx, yuv=yuv))
                 item[f"{name}_is_pad"] = pad
                 if name in self.mask_cameras:
                     item[f"{name}_mask"] = np.stack([self._mask(ep, name, int(x)) for x in idx])
@@ -483,7 +516,8 @@ class GsxFrameDataset:
                     item[f"{name}_is_pad"] = pad
                 else:
                     src = self._src.get(name, name)
-                    item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1)[0])
+                    yuv = name in self.yuv_streams
+                    item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1, yuv=yuv)[0])
                 if name in self.mask_cameras:
                     item[f"{name}_mask"] = self._mask(ep, name, j)
         for pc_name, spec in self.point_clouds.items():

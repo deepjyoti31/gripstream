@@ -91,6 +91,36 @@ class _StreamIndex:
             h, w = h + h % 2, w + w % 2
         return h, w
 
+    @property
+    def yuv_capable(self) -> bool:
+        """A camera stream coded as 4:2:0 video, which `read(..., yuv=True)` can hand out as
+        raw I420 planes."""
+        return self.framed and self.kind is StreamKind.CAMERA and self.codec in YUV_CODECS
+
+
+# Camera codecs stored as 8-bit 4:2:0, readable as raw planes (`GsxDataset.read(yuv=True)`).
+YUV_CODECS = ("h264", "h265", "av1")
+
+
+def yuv_frame_size(coded_size: tuple[int, int]) -> int:
+    """Bytes of one I420 frame of `coded_size` (even height and width): Y, then U, then V."""
+    h, w = coded_size
+    return h * w * 3 // 2
+
+
+def _yuv_into(frame: Any, dst: npt.NDArray[np.uint8], h: int, w: int) -> None:
+    """Copy a decoded 4:2:0 frame's planes into `dst` (flat, `yuv_frame_size` bytes)."""
+    if frame.format.name != "yuv420p":
+        from gripstream.video import BITEXACT_SWS
+
+        frame = frame.reformat(format="yuv420p", interpolation=BITEXACT_SWS)
+    pos = 0
+    sizes = ((h, w), (h // 2, w // 2), (h // 2, w // 2))
+    for plane, (ph, pw) in zip(frame.planes, sizes, strict=True):
+        src = np.frombuffer(plane, np.uint8).reshape(-1, plane.line_size)[:ph, :pw]
+        dst[pos : pos + ph * pw].reshape(ph, pw)[:] = src
+        pos += ph * pw
+
 
 @dataclass(frozen=True)
 class CameraChunks:
@@ -338,14 +368,15 @@ class GsxDataset:
         return list(frames)
 
     def _intra_frames(
-        self, ep: int, idx: _StreamIndex, name: str, ci: int, lo: int, hi: int
+        self, ep: int, idx: _StreamIndex, name: str, ci: int, lo: int, hi: int, yuv: bool = False
     ) -> list[npt.NDArray[Any]]:
         """Frames lo..hi-1 (chunk-relative) of an all-keyframe chunk as numpy arrays.
 
         Reads the chunk's packet table, then only the bytes of the packets asked for, so a
         random read of one depth frame costs one frame of I/O and decode.
         """
-        keys = [(ep, name, ci, "f", k) for k in range(lo, hi)]
+        tag = "fy" if yuv else "f"
+        keys = [(ep, name, ci, tag, k) for k in range(lo, hi)]
         got = [self._cache.get(key) for key in keys]
         missing = [k for k, g in zip(range(lo, hi), got, strict=True) if g is None]
         if missing:
@@ -383,18 +414,22 @@ class GsxDataset:
             ]
             frames = self._decoder.decode_keyframes(idx.codec, extradata, idx.coded_size, packets)
             for k, fr in zip(missing, frames, strict=True):
-                arr = self._frame_array(idx, fr, values)
-                self._cache.put((ep, name, ci, "f", k), arr)
+                arr = self._frame_array(idx, fr, values, yuv)
+                self._cache.put((ep, name, ci, tag, k), arr)
                 got[k - lo] = arr
         return [g for g in got if g is not None]
 
     @staticmethod
     def _frame_array(
-        idx: _StreamIndex, frame: Any, values: npt.NDArray[Any] | None = None
+        idx: _StreamIndex, frame: Any, values: npt.NDArray[Any] | None = None, yuv: bool = False
     ) -> npt.NDArray[Any]:
-        """One decoded frame as stored samples: RGB uint8 for cameras, the source dtype for
-        depth (through the chunk's value table if it has one)."""
+        """One decoded frame as stored samples: RGB uint8 for cameras (flat I420 planes with
+        `yuv`), the source dtype for depth (through the chunk's value table if it has one)."""
         h, w = idx.shape[0], idx.shape[1]
+        if yuv:
+            y = np.empty(yuv_frame_size(idx.coded_size), np.uint8)
+            _yuv_into(frame, y, *idx.coded_size)
+            return y
         if idx.pix_fmt is not None:
             from gripstream.sensors import tactile_frame
 
@@ -410,29 +445,47 @@ class GsxDataset:
         return out
 
     def _read_camera(
-        self, ep: int, idx: _StreamIndex, name: str, start: int, stop: int
+        self, ep: int, idx: _StreamIndex, name: str, start: int, stop: int, yuv: bool = False
     ) -> npt.NDArray[Any]:
-        out = np.empty((stop - start, *idx.shape), dtype=np.dtype(idx.dtype))
+        if yuv:
+            ch, cw = idx.coded_size
+            out = np.empty((stop - start, yuv_frame_size(idx.coded_size)), np.uint8)
+
+            def put(i: int, frame: Any) -> None:
+                _yuv_into(frame, out[i], ch, cw)
+        else:
+            out = np.empty((stop - start, *idx.shape), dtype=np.dtype(idx.dtype))
+
+            def put(i: int, frame: Any) -> None:
+                out[i] = self._frame_array(idx, frame)
+
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
             cend = cstart + count
             if cend <= start or cstart >= stop:
                 continue
             lo, hi = max(start, cstart), min(stop, cend)
             if idx.intra:
-                arrays = self._intra_frames(ep, idx, name, ci, lo - cstart, hi - cstart)
+                arrays = self._intra_frames(ep, idx, name, ci, lo - cstart, hi - cstart, yuv)
                 out[lo - start : hi - start] = np.stack(arrays)
                 continue
             if self.video_access == "cursor":
                 for k in range(lo, hi):
-                    frame = self._cursor_frame(ep, idx, name, ci, k - cstart)
-                    out[k - start] = self._frame_array(idx, frame)
+                    put(k - start, self._cursor_frame(ep, idx, name, ci, k - cstart))
                 continue
             frames = self._video(ep, name, ci, hi - cstart)
             for k in range(lo, hi):
-                out[k - start] = self._frame_array(idx, frames[k - cstart])
+                put(k - start, frames[k - cstart])
         return out
 
     # -- public reads ------------------------------------------------------------------------
+
+    def stream_yuv_shape(self, name: str) -> tuple[int, int] | None:
+        """Coded (height, width) of a camera stream (or rendition) that `read(..., yuv=True)`
+        returns as I420 planes, or None if it is not stored as 4:2:0 video."""
+        if self.num_episodes == 0:
+            return None
+        idx = self._stream(0, name)
+        return idx.coded_size if idx.yuv_capable else None
 
     def camera_chunks(self, ep: int, name: str) -> CameraChunks:
         """Chunk layout of a camera stream (or of a rendition, `"<name>@224x224"`), for
@@ -473,15 +526,25 @@ class GsxDataset:
         self._cache.put(key, ts)
         return ts
 
-    def read(self, ep: int, name: str, start: int = 0, stop: int | None = None) -> npt.NDArray[Any]:
-        """Samples [start, stop) of one stream; decodes only the chunks that overlap."""
+    def read(
+        self, ep: int, name: str, start: int = 0, stop: int | None = None, *, yuv: bool = False
+    ) -> npt.NDArray[Any]:
+        """Samples [start, stop) of one stream; decodes only the chunks that overlap.
+
+        yuv: for a 4:2:0 camera stream (`stream_yuv_shape`), return each frame as its raw
+        I420 planes instead of RGB: a flat uint8 array of the coded size's Y plane, then U,
+        then V (half the bytes of RGB and no colour conversion; convert later with
+        `gripstream.loader.device.yuv_frames_to_rgb`). Ignored for other streams.
+        """
         idx = self._stream(ep, name)
+        yuv = yuv and idx.yuv_capable
         stop = idx.length if stop is None else min(stop, idx.length)
         start = max(0, start)
         if stop <= start:
-            return np.zeros((0, *idx.shape), dtype=idx.dtype)
+            shape = (yuv_frame_size(idx.coded_size),) if yuv else idx.shape
+            return np.zeros((0, *shape), dtype=np.uint8 if yuv else idx.dtype)
         if idx.framed:
-            return self._read_camera(ep, idx, name, start, stop)
+            return self._read_camera(ep, idx, name, start, stop, yuv)
         parts = []
         for ci, (_, _, cstart, count) in enumerate(idx.chunks):
             cend = cstart + count
@@ -491,15 +554,17 @@ class GsxDataset:
             parts.append(arr[max(start - cstart, 0) : min(stop, cend) - cstart])
         return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
-    def read_indices(self, ep: int, name: str, indices: npt.NDArray[np.int64]) -> npt.NDArray[Any]:
-        """Gather arbitrary sample indices (already clipped to range) from one stream."""
+    def read_indices(
+        self, ep: int, name: str, indices: npt.NDArray[np.int64], *, yuv: bool = False
+    ) -> npt.NDArray[Any]:
+        """Gather arbitrary sample indices (already clipped to range) from one stream (`yuv`:
+        as in `read`)."""
         if indices.size == 0:
-            idx = self._stream(ep, name)
-            return np.zeros((0, *idx.shape), dtype=idx.dtype)
+            return self.read(ep, name, 0, 0, yuv=yuv)
         idx = self._stream(ep, name)
         if idx.framed:
             uniq, inverse = np.unique(indices, return_inverse=True)
-            frames = [self.read(ep, name, int(i), int(i) + 1)[0] for i in uniq]
+            frames = [self.read(ep, name, int(i), int(i) + 1, yuv=yuv)[0] for i in uniq]
             return np.stack(frames)[inverse.reshape(-1)]
         lo, hi = int(np.min(indices)), int(np.max(indices)) + 1
         block = self.read(ep, name, lo, hi)
