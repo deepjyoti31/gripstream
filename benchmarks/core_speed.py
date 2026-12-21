@@ -314,6 +314,66 @@ def check_m52(args: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
+def check_m53(args: argparse.Namespace) -> dict[str, Any]:
+    """Low-dim and timestamp bytes of packed datasets (format v5 or older) under the old
+    byte-shuffle coding against the v6 coding the writer now picks, re-encoding every stored
+    segment the way the writer would (bit-exact decode checked), plus decode time."""
+    import zstandard
+
+    from gripstream.format import GsxDataset
+    from gripstream.format.codecs import decode_array, encode_array
+
+    def legacy(a: Any) -> bytes:
+        b = np.ascontiguousarray(a).reshape(-1).view(np.uint8)
+        k = a.dtype.itemsize
+        data = b.reshape(-1, k).T.tobytes() if k > 1 and b.size else b.tobytes()
+        return bytes(zstandard.ZstdCompressor(level=9).compress(data))
+
+    res: dict[str, Any] = {}
+    for root in args.datasets:
+        ds = GsxDataset(root)
+        old = new = 0
+        t_old = t_new = 0.0
+        per_stream: dict[str, list[int]] = {}
+        for ep in range(ds.num_episodes):
+            seen: set[bytes] = set()
+            for name, m in ds.manifest["streams"].items():
+                idx = ds._stream(ep, name)
+                ts = ds.timestamps(ep, name)
+                o, n = len(legacy(ts)), 0
+                enc = encode_array(ts)
+                if enc not in seen:
+                    seen.add(enc)
+                    n = len(enc)
+                old, new = old + o, new + n
+                if m["kind"] in ("camera", "depth") or idx.framed:
+                    continue
+                for _, _, start, count in idx.chunks:
+                    a = ds.read(ep, name, start, start + count)
+                    lo, en = legacy(a), encode_array(a)
+                    t = time.perf_counter()
+                    decode_array(lo, str(a.dtype), a.shape)
+                    t_old += time.perf_counter() - t
+                    t = time.perf_counter()
+                    back = decode_array(en, str(a.dtype), a.shape)
+                    t_new += time.perf_counter() - t
+                    assert back.tobytes() == a.tobytes(), (root, ep, name)
+                    old, new = old + len(lo), new + len(en)
+                    acc = per_stream.setdefault(name, [0, 0])
+                    acc[0] += len(lo)
+                    acc[1] += len(en)
+        name = Path(root).name
+        res[name] = {
+            "episodes": ds.num_episodes,
+            "lowdim_and_timestamp_bytes": {"v5": old, "v6": new},
+            "ratio": round(old / new, 2),
+            "per_stream_ratio": {k: round(v[0] / v[1], 2) for k, v in per_stream.items()},
+            "decode_ms": {"v5": round(t_old * 1000, 1), "v6": round(t_new * 1000, 1)},
+        }
+        print(name, res[name], flush=True)
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="lerobot/aloha_static_coffee")
@@ -321,10 +381,17 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
     ap.add_argument("--batches", type=int, default=60)
-    ap.add_argument("--check", choices=["m49", "m50", "m51", "m52"], default="m49")
+    ap.add_argument("--check", choices=["m49", "m50", "m51", "m52", "m53"], default="m49")
+    ap.add_argument("--datasets", nargs="*", default=[], help="packed roots for --check m53")
     args = ap.parse_args()
     res = {"source": args.source, "episodes": args.episodes, "check": args.check}
-    checks = {"m49": check_m49, "m50": check_m50, "m51": check_m51, "m52": check_m52}
+    checks = {
+        "m49": check_m49,
+        "m50": check_m50,
+        "m51": check_m51,
+        "m52": check_m52,
+        "m53": check_m53,
+    }
     res |= checks[args.check](args)
     out = HERE / "results" / f"core_speed_{args.check}.json"
     out.write_text(json.dumps(res, indent=2) + "\n")

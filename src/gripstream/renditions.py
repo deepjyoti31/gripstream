@@ -395,10 +395,13 @@ def _rewrite(
             for local, ep in enumerate(footer["episodes"]):
                 pos = pos_of[(si, local)]
                 streams = {}
+                ts_new: dict[tuple[int, int], list[int]] = {}  # shared segments stay shared
                 for name, m in ep["streams"].items():
                     m = dict(m)
-                    ts_off, ts_len = m["timestamps"]
-                    m["timestamps"] = list(writer.append(ds._pread(si, ts_off, ts_len)))
+                    ts_key = (int(m["timestamps"][0]), int(m["timestamps"][1]))
+                    if ts_key not in ts_new:
+                        ts_new[ts_key] = list(writer.append(ds._pread(si, *ts_key)))
+                    m["timestamps"] = ts_new[ts_key]
                     chunks = []
                     for off, ln, start, count in m.get("chunks", []):
                         new_off, new_len = writer.append(ds._pread(si, off, ln))

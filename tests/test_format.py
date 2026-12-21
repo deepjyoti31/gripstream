@@ -208,3 +208,45 @@ def test_default_pack_is_av1_short_gop(tmp_path: Path) -> None:
     assert (again.codec, again.profile, again.crf) == ("h264", "compact", 23)
     legacy = options_from_manifest({"pack": {}})  # datasets from before the pack record
     assert legacy.codec == "h264"
+
+
+def test_delta_coded_arrays_round_trip_bit_exact() -> None:
+    from gripstream.format.codecs import DELTA_MAGIC
+
+    rng = np.random.default_rng(3)
+    smooth = np.cumsum(rng.normal(size=(800, 7)), axis=0).astype(np.float32)
+    cases = [
+        smooth,
+        np.arange(600, dtype=np.float64) / 30.0,
+        rng.random(300) > 0.7,
+        rng.integers(-5, 5, size=(40, 2, 3)).astype(np.int16),
+        np.array([np.nan, -0.0, np.inf, 1e-45], dtype=np.float32),
+        rng.normal(size=(9,)),
+        np.zeros((0, 4), np.float32),
+    ]
+    for a in cases:
+        data = encode_array(a)
+        b = decode_array(data, str(a.dtype), a.shape)
+        assert b.shape == a.shape and b.dtype == a.dtype
+        assert b.tobytes() == a.tobytes()
+        if a.ndim == 1:
+            assert decode_array(data, str(a.dtype), (-1,)).tobytes() == a.tobytes()
+    assert encode_array(smooth)[:4] == DELTA_MAGIC  # smooth signals pick the delta layout
+
+
+def test_plain_shuffle_segments_still_read() -> None:
+    import zstandard
+
+    a = np.linspace(0, 1, 50, dtype=np.float32).reshape(25, 2)
+    legacy = zstandard.ZstdCompressor().compress(a.view(np.uint8).reshape(-1, 4).T.tobytes())
+    assert np.array_equal(decode_array(legacy, "float32", (25, 2)), a)
+
+
+def test_identical_timestamps_share_a_segment(tmp_path: Path) -> None:
+    eps = [make_episode(0, num_frames=20)]
+    pack(eps, tmp_path / "ds", PackOptions(codec="ffv1"))
+    ds = GsxDataset(tmp_path / "ds")
+    spans = {tuple(ds._stream(0, n).timestamps) for n in ds.stream_names}
+    assert len(spans) < len(ds.stream_names)
+    for n in ds.stream_names:
+        assert np.array_equal(ds.timestamps(0, n), eps[0].streams[n].timestamps)

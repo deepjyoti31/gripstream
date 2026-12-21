@@ -8,6 +8,15 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Delta-coded low-dim segments (M53, shard format v6): every zstd array segment (low-dim
+  chunks, timestamps, points, depth value tables) is stored as the smallest of byte-shuffle,
+  column delta + byte-shuffle and column delta + bit-shuffle (`GSD1` header, see
+  `docs/FORMAT.md`), still bit-exact, and streams of one episode with identical timestamps
+  share one timestamp segment. Low-dim plus timestamp bytes shrink 1.91x on pusht and 1.61x
+  on ALOHA (state and action about 2x; `benchmarks/core_speed.py --check m53`); random
+  low-dim reads run at the same speed with the default cache (about 81,000 samples/s on
+  one core) and about 20 percent slower when every read must decode a chunk. Readers still
+  read v0 to v5 shards.
 - Raw YUV camera output (M52): `GsxFrameDataset(image_format="yuv420")` hands 4:2:0
   camera streams out as raw I420 planes (`GsxDataset.read(..., yuv=True)`), and
   `DeviceLoader` converts them to RGB on the device (`yuv_frames_to_rgb`, `convert_yuv`);
