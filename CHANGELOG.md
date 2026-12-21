@@ -8,6 +8,13 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Shared-memory batch ring (M54): `make_dataloader` moves uint8 (and raw YUV) batches from
+  workers through a ring of preallocated shared-memory slots (`BatchRing`, `RingLoader`,
+  `shm_ring=`) instead of fresh shared memory per tensor; a slot is reused once every
+  tensor viewing it is freed, and a worker that finds no free slot collates the ordinary way.
+  The worker-to-trainer ceiling for 4x3x480x640 uint8 samples rises from 1,400 to 2,870
+  samples/s (2.05x), and real ALOHA interleave loading from 349 to 451 samples/s (RGB) and
+  688 to 809 (raw YUV, the GPU path) (`benchmarks/core_speed.py --check m54`).
 - Delta-coded low-dim segments (M53, shard format v6): every zstd array segment (low-dim
   chunks, timestamps, points, depth value tables) is stored as the smallest of byte-shuffle,
   column delta + byte-shuffle and column delta + bit-shuffle (`GSD1` header, see
