@@ -521,7 +521,9 @@ M51 results.
     ring of preallocated shared-memory buffers and send only the slot number, so the main
     process gets batches without pickling or per-tensor file-descriptor passing. Done when:
     the loader's ceiling on a synthetic decode-free dataset at 4x480x640 uint8 frames rises
-    at least 1.5x, and real ALOHA loading is no slower.
+    at least 1.5x, and real ALOHA loading is no slower. Result: 1,400 to 2,870 samples/s
+    (2.05x) on the synthetic set; real ALOHA interleave 349 to 451 (RGB) and 688 to 809
+    (raw YUV).
 
 ## Risks
 

@@ -21,6 +21,7 @@ from gripstream.loader.sampling import (
 
 if TYPE_CHECKING:
     from gripstream.loader.device import DeviceLoader
+    from gripstream.loader.ring import RingLoader
 
 
 def to_torch(item: dict[str, Any]) -> dict[str, Any]:
@@ -104,7 +105,9 @@ def make_dataloader(
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
     open_segments: int | None = ...,
-) -> DataLoader[Batch]: ...
+    image_format: str | None = ...,
+    shm_ring: bool | None = ...,
+) -> DataLoader[Batch] | RingLoader: ...
 
 
 @overload
@@ -127,6 +130,8 @@ def make_dataloader(
     device_prefetch: int = ...,
     image_dtype: str | None = ...,
     open_segments: int | None = ...,
+    image_format: str | None = ...,
+    shm_ring: bool | None = ...,
 ) -> DeviceLoader: ...
 
 
@@ -149,7 +154,8 @@ def make_dataloader(
     image_dtype: str | None = None,
     open_segments: int | None = None,
     image_format: str | None = None,
-) -> DataLoader[Batch] | DeviceLoader:
+    shm_ring: bool | None = None,
+) -> DataLoader[Batch] | DeviceLoader | RingLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
     shuffle: "interleave" (default: every worker reads `open_segments` video chunks side by
@@ -190,6 +196,11 @@ def make_dataloader(
         and converts them to RGB on `device`, or in the workers' collate step without one.
         "rgb" decodes to RGB in the workers. None (default): "yuv420" when `device` is not
         the CPU, else whatever the dataset was made with. Sets the dataset's format.
+    shm_ring: move batches from the workers through a ring of preallocated shared-memory
+        slots (`gripstream.loader.ring`) instead of fresh shared memory per tensor. None
+        (default) uses it whenever workers send uint8 or other batches as collated (not
+        scaled or converted in the workers) and the slots fit in 2 GiB. Ring tensors stay
+        valid while you hold them; `pin_memory` is skipped for them.
     """
     set_format = getattr(dataset, "set_image_format", None)
     if set_format is not None:
@@ -212,7 +223,15 @@ def make_dataloader(
         layout = getattr(dataset, "image_layout", "chw")
         collate_fn = YuvCollate(default_collate, yuv, layout, keys)
     num_replicas, rank = resolve_replicas(num_replicas, rank)
-    loader = _make_dataloader(
+    ring = None
+    if collate_fn is None and shm_ring is not False and num_workers > 0:
+        from gripstream.loader.ring import BatchRing, RingCollate
+
+        ring = BatchRing.for_dataset(dataset, batch_size, num_workers, prefetch_factor, mp_context)
+        if ring is not None:
+            collate_fn = RingCollate(ring)
+            pin_memory = False
+    loader: Any = _make_dataloader(
         dataset,
         batch_size,
         shuffle,
@@ -228,9 +247,14 @@ def make_dataloader(
         collate_fn,
         open_segments,
     )
+    if ring is not None:
+        from gripstream.loader.ring import RingLoader
+
+        loader = RingLoader(loader, ring)
     if device is None:
-        return loader
+        return loader  # type: ignore[no-any-return]
     from gripstream.loader.device import DeviceLoader
+    from gripstream.loader.ring import RingLoader
 
     return DeviceLoader(
         loader,

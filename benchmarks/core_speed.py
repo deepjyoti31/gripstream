@@ -374,6 +374,78 @@ def check_m53(args: argparse.Namespace) -> dict[str, Any]:
     return res
 
 
+class SyntheticFrames:
+    """Decode-free samples shaped like ALOHA's (4 cameras 3x480x640 uint8 and a state), to
+    measure what the worker-to-trainer path alone can carry."""
+
+    def __init__(self, n: int = 100_000) -> None:
+        self.n = n
+        self.img = np.random.default_rng(0).integers(0, 255, (3, 480, 640), dtype=np.uint8)
+
+    def __len__(self) -> int:
+        return self.n
+
+    def __getitem__(self, i: int) -> dict[str, Any]:
+        import torch
+
+        item = {f"cam{c}": torch.from_numpy(self.img) for c in range(4)}
+        return item | {"state": torch.zeros(14), "frame_index": torch.tensor(i)}
+
+
+def ring_rate(ds: Any, ring: bool, batches: int, shuffle: str | None, batch: int = 8) -> float:
+    if getattr(ds, "yuv_streams", None):
+        # raw I420 batches, as a GPU training process receives them (no conversion here)
+        from gripstream.loader.ring import BatchRing, RingCollate, RingLoader
+        from gripstream.loader.torch import _make_dataloader
+
+        r = BatchRing.for_dataset(ds, batch, 4, 2) if ring else None
+        coll = RingCollate(r) if r is not None else None
+        dl: Any = _make_dataloader(ds, batch, shuffle, 4, 2, False, True, 0, 8, 1, 0, "spawn", coll)
+        if r is not None:
+            dl = RingLoader(dl, r)
+    else:
+        dl = make_dataloader(
+            ds, batch_size=batch, num_workers=4, shuffle=shuffle, seed=0, shm_ring=ring
+        )
+    it = iter(dl)
+    for _ in range(3):
+        next(it)
+    t = time.perf_counter()
+    n = 0
+    for _ in range(batches):
+        b = next(it, None)
+        if b is None:
+            break
+        n += len(b["frame_index"])
+        del b
+    rate = n / (time.perf_counter() - t)
+    del it, dl
+    return rate
+
+
+def check_m54(args: argparse.Namespace) -> dict[str, Any]:
+    res: dict[str, Any] = {}
+    syn: dict[str, float] = {}
+    for ring in (False, True, False, True):
+        rate = ring_rate(SyntheticFrames(), ring, 4 * args.batches, None)
+        key = "ring" if ring else "torch"
+        syn[key] = max(syn.get(key, 0.0), round(rate, 1))
+        print(f"synthetic 4x3x480x640 uint8, {key:5s} {rate:7.1f} samples/s", flush=True)
+    res["synthetic_samples_per_s"] = syn
+    res["synthetic_speedup"] = round(syn["ring"] / syn["torch"], 2)
+    root, info = packed(args, "av1_default", PackOptions())
+    real: dict[str, float] = {}
+    for fmt in ("rgb", "yuv420"):
+        for ring in (False, True):
+            ds = GsxTorchDataset(root, chunk_len=CHUNK, image_dtype="uint8", image_format=fmt)
+            rate = ring_rate(ds, ring, args.batches, "interleave")
+            key = f"{fmt}/{'ring' if ring else 'torch'}" + ("_raw" if fmt == "yuv420" else "")
+            real[key] = round(rate, 1)
+            print(f"ALOHA interleave {key:12s} {rate:7.1f} samples/s", flush=True)
+    res["aloha_samples_per_s"] = real
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", default="lerobot/aloha_static_coffee")
@@ -381,7 +453,7 @@ def main() -> None:
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--samples", type=int, default=600, help="per-core samples per measurement")
     ap.add_argument("--batches", type=int, default=60)
-    ap.add_argument("--check", choices=["m49", "m50", "m51", "m52", "m53"], default="m49")
+    ap.add_argument("--check", choices=["m49", "m50", "m51", "m52", "m53", "m54"], default="m49")
     ap.add_argument("--datasets", nargs="*", default=[], help="packed roots for --check m53")
     args = ap.parse_args()
     res = {"source": args.source, "episodes": args.episodes, "check": args.check}
@@ -391,6 +463,7 @@ def main() -> None:
         "m51": check_m51,
         "m52": check_m52,
         "m53": check_m53,
+        "m54": check_m54,
     }
     res |= checks[args.check](args)
     out = HERE / "results" / f"core_speed_{args.check}.json"

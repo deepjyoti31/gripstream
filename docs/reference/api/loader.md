@@ -74,6 +74,12 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.torch.DistributedSequentialSampler
 
+## Shared-memory batch ring
+
+::: gripstream.loader.ring.BatchRing
+
+::: gripstream.loader.ring.RingLoader
+
 ## GPU decoding
 
 ::: gripstream.loader.device.DeviceLoader

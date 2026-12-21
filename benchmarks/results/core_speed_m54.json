@@ -1,0 +1,16 @@
+{
+  "source": "/home/user/data/aloha_full",
+  "episodes": 6,
+  "check": "m54",
+  "synthetic_samples_per_s": {
+    "torch": 1402.1,
+    "ring": 2873.4
+  },
+  "synthetic_speedup": 2.05,
+  "aloha_samples_per_s": {
+    "rgb/torch": 349.0,
+    "rgb/ring": 450.6,
+    "yuv420/torch_raw": 688.0,
+    "yuv420/ring_raw": 808.7
+  }
+}
