@@ -24,7 +24,7 @@ In the MVP:
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
 Later: see the v0.2 (M9 to M18), v0.3 (M19 to M28), v0.4 (M29 to M38) and v0.5 (M39 to
-M48) roadmaps and the core speed and compression milestones (M49 to M51) below.
+M48) roadmaps and the core speed and compression milestones (M49 to M54) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -467,12 +467,12 @@ bumps `FORMAT_VERSION` and is recorded in `FORMAT.md`.
     succeed from the page's buttons, 7 forbidden ones get 403 or 404, 16 of 16 writes and all
     3 sign-ins are in the audit log; the same run is a CI job)
 
-## Core speed and compression (M49 to M51)
+## Core speed and compression (M49 to M54)
 
 Agreed 2026-12-16 after measuring the loader and codecs on real ALOHA frames (4 cameras,
 480x640, 4 cores; research doc linked from the PRs). Done in order, one PR each, each with a
-real-data benchmark in `benchmarks/`. M52 to M54 (YUV output with colour conversion on the
-device, delta-coded low-dim streams, a shared-memory batch ring) wait for these results.
+real-data benchmark in `benchmarks/`. M52 to M54 were approved on 2026-12-21 after the M49 to
+M51 results.
 
 50. **M49 uint8 images by default.** The loaders return camera frames as uint8 (HWC for NumPy
     and JAX, CHW for torch) and scale them to float on the device: `GsxTorchDataset` and
@@ -501,6 +501,24 @@ device, delta-coded low-dim streams, a shared-memory batch ring) wait for these 
     gave only 1.6 to 1.9x). On 6 ALOHA episodes: 2.38x smaller, PSNR 38.91 vs 38.85 dB,
     packing 1.12x slower, global shuffle 2.6x faster (missed: 4x). Interleave, the default
     shuffle, runs 205 vs 228 samples/s. Recording and Jetson users keep `--codec h264`.
+53. **M52 YUV output, colour conversion on the device.** `image_format="yuv420"` has workers
+    hand 4:2:0 camera streams out as the decoder's raw I420 planes (`GsxDataset.read(...,
+    yuv=True)`), half the bytes of RGB with no colour conversion or layout copy in the
+    workers; `DeviceLoader` converts them to RGB on the device before scaling, and
+    `make_dataloader` picks it by default when `device` is not the CPU. Done when: on real
+    ALOHA data (AV1 default pack, 4 workers, interleave) workers deliver at least 1.5x the
+    samples per second, batches carry 2x fewer bytes, and converted frames match the RGB
+    path at PSNR above 45 dB.
+54. **M53 Delta-coded low-dim streams.** Low-dim chunks store the first row and then
+    per-column differences (exact for integers; for floats, the XOR of consecutive bit
+    patterns), column-major, before zstd; a format version bump, old shards keep reading.
+    Done when: low-dim bytes on real LeRobot datasets (pusht, ALOHA) shrink at least 1.5x
+    against the current coding, still bit-exact, with no slower reads.
+55. **M54 Shared-memory batch ring.** Workers write each collated batch into a slot of a
+    ring of preallocated shared-memory buffers and send only the slot number, so the main
+    process gets batches without pickling or per-tensor file-descriptor passing. Done when:
+    the loader's ceiling on a synthetic decode-free dataset at 4x480x640 uint8 frames rises
+    at least 1.5x, and real ALOHA loading is no slower.
 
 ## Risks
 

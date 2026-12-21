@@ -1,0 +1,26 @@
+{
+  "source": "/home/user/data/aloha_full",
+  "episodes": 6,
+  "check": "m52",
+  "pack": {
+    "pack_s": 106.7,
+    "bytes": 15517374,
+    "episodes": 6,
+    "frames": 6600
+  },
+  "per_core_samples_per_s": {
+    "rgb": 231.4,
+    "yuv420": 419.7
+  },
+  "per_core_speedup": 1.81,
+  "loader_samples_per_s": {
+    "rgb": 388.2,
+    "yuv420": 705.7
+  },
+  "bytes_per_batch": {
+    "rgb": 29499560,
+    "yuv420": 14753960
+  },
+  "bytes_ratio": 2.0,
+  "cpu_convert_ms_per_sample": 16.47
+}

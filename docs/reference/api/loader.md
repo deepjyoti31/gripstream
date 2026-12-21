@@ -81,3 +81,7 @@ Samples as numpy arrays, batched with or without PyTorch.
 ::: gripstream.loader.device.DeviceFrameDecoder
 
 ::: gripstream.loader.device.yuv420_to_rgb
+
+::: gripstream.loader.device.yuv_frames_to_rgb
+
+::: gripstream.loader.device.convert_yuv

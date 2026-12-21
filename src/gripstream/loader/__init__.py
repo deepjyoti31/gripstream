@@ -71,6 +71,8 @@ __all__ = [
     "scale_images",
     "set_epoch",
     "yuv420_to_rgb",
+    "yuv_frames_to_rgb",
+    "convert_yuv",
 ]
 
 _LAZY = {
@@ -93,6 +95,8 @@ _LAZY = {
     "DeviceFrameDecoder": "device",
     "DeviceLoader": "device",
     "yuv420_to_rgb": "device",
+    "yuv_frames_to_rgb": "device",
+    "convert_yuv": "device",
 }
 
 

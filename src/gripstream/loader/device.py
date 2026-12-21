@@ -77,6 +77,66 @@ def yuv420_to_rgb(
     return rgb.clamp_(0, 255).to(torch.uint8)
 
 
+def yuv_frames_to_rgb(
+    x: torch.Tensor, spec: tuple[int, int, int, int], layout: str = "chw"
+) -> torch.Tensor:
+    """Raw I420 frames (from `GsxFrameDataset(image_format="yuv420")`) to RGB uint8 on
+    whatever device `x` is on.
+
+    x: (..., H*W*3/2) uint8, each frame its coded size's Y plane, then U, then V.
+    spec: (coded height, coded width, height, width), as in the dataset's `yuv_streams`.
+    Returns (..., 3, height, width) for the "chw" layout, (..., height, width, 3) for "hwc".
+    """
+    ch, cw, h, w = spec
+    lead = x.shape[:-1]
+    flat = x.reshape(-1, x.shape[-1])
+    n_y, n_c = ch * cw, (ch // 2) * (cw // 2)
+    y = flat[:, :n_y].reshape(-1, ch, cw)
+    u = flat[:, n_y : n_y + n_c].reshape(-1, ch // 2, cw // 2)
+    v = flat[:, n_y + n_c : n_y + 2 * n_c].reshape(-1, ch // 2, cw // 2)
+    rgb = yuv420_to_rgb(y, u, v)[:, :, :h, :w]
+    if layout == "hwc":
+        rgb = rgb.permute(0, 2, 3, 1)
+    return rgb.reshape(*lead, *rgb.shape[1:]).contiguous()
+
+
+def convert_yuv(
+    batch: Batch, yuv_streams: dict[str, tuple[int, int, int, int]], layout: str = "chw"
+) -> Batch:
+    """Turn every I420 camera key of a batch into RGB uint8 (`yuv_frames_to_rgb`)."""
+    for k, spec in yuv_streams.items():
+        v = batch.get(k)
+        if isinstance(v, np.ndarray):
+            v = torch.from_numpy(v)
+        if isinstance(v, torch.Tensor):
+            batch[k] = yuv_frames_to_rgb(v, spec, layout)
+    return batch
+
+
+class YuvCollate:
+    """Collate function that converts I420 camera keys to RGB after collating (for loaders
+    without a device), then scales `scale_keys` to float32 in [0, 1]."""
+
+    def __init__(
+        self,
+        collate_fn: Any,
+        yuv_streams: dict[str, tuple[int, int, int, int]],
+        layout: str = "chw",
+        scale_keys: tuple[str, ...] = (),
+    ) -> None:
+        self.collate_fn = collate_fn
+        self.yuv_streams = dict(yuv_streams)
+        self.layout = layout
+        self.scale_keys = tuple(scale_keys)
+
+    def __call__(self, items: Any) -> Any:
+        batch = self.collate_fn(items)
+        if not isinstance(batch, dict):
+            return batch
+        batch = convert_yuv(batch, self.yuv_streams, self.layout)
+        return scale_images(batch, self.scale_keys) if self.scale_keys else batch
+
+
 def _axis_weights(n_in: int, n_out: int, device: torch.device) -> torch.Tensor:
     """(n_out, n_in) resampling matrix for one image axis: the exact area average of the
     covered source pixels when shrinking (as swscale's AREA filter), linear interpolation
@@ -429,6 +489,9 @@ class DeviceLoader:
     scale_keys: uint8 camera keys turned into float32 in [0, 1] once on the device (see
         `make_dataloader`'s `image_dtype`).
 
+    Camera keys the dataset hands out as raw I420 planes (`yuv_streams`, from
+    `image_format="yuv420"`) are converted to RGB on the device first.
+
     Iterate it like the loader; `len`, `set_epoch`, `sampler` and `batch_sampler` are
     forwarded. Tensors arrive ready on the current CUDA stream.
     """
@@ -446,6 +509,11 @@ class DeviceLoader:
         self.loader = loader
         self.scale_keys = tuple(scale_keys)
         self.dataset = dataset if dataset is not None else getattr(loader, "dataset", None)
+        # I420 camera keys (`image_format="yuv420"`) become RGB here, before scaling
+        self.yuv_streams: dict[str, tuple[int, int, int, int]] = dict(
+            getattr(self.dataset, "yuv_streams", None) or {}
+        )
+        self.image_layout = getattr(self.dataset, "image_layout", "chw")
         device = torch.device(device)
         if device.type == "cuda" and device.index is None:
             device = torch.device("cuda", torch.cuda.current_device())
@@ -487,6 +555,8 @@ class DeviceLoader:
                 out[k] = torch.from_numpy(np.ascontiguousarray(v)).to(self.device)
             else:
                 out[k] = v
+        if self.yuv_streams:
+            out = convert_yuv(out, self.yuv_streams, self.image_layout)
         return scale_images(out, self.scale_keys) if self.scale_keys else out
 
     def __iter__(self) -> Iterator[Batch]:

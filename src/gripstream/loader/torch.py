@@ -148,6 +148,7 @@ def make_dataloader(
     device_prefetch: int = 2,
     image_dtype: str | None = None,
     open_segments: int | None = None,
+    image_format: str | None = None,
 ) -> DataLoader[Batch] | DeviceLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
@@ -184,13 +185,32 @@ def make_dataloader(
         no conversion work in the workers) and whole batches are scaled on the device: the
         fast path. Without it, batches are scaled in the workers, which costs what scaling
         every sample did; for speed pass `device`, or take "uint8" and scale in the model.
+    image_format: "yuv420" has the workers send 4:2:0 camera streams as raw I420 planes
+        (half the bytes of RGB, no colour conversion in the workers; see `GsxFrameDataset`)
+        and converts them to RGB on `device`, or in the workers' collate step without one.
+        "rgb" decodes to RGB in the workers. None (default): "yuv420" when `device` is not
+        the CPU, else whatever the dataset was made with. Sets the dataset's format.
     """
+    set_format = getattr(dataset, "set_image_format", None)
+    if set_format is not None:
+        if image_format is None and device is not None and torch.device(device).type != "cpu":
+            image_format = "yuv420"
+        if image_format is not None:
+            set_format(image_format)
+    elif image_format not in (None, "rgb"):
+        raise ValueError(f"image_format={image_format!r} needs a GsxFrameDataset")
+    yuv = dict(getattr(dataset, "yuv_streams", None) or {})
     if image_dtype is None:
         image_dtype = getattr(dataset, "batch_image_dtype", "float")
     if image_dtype not in ("float", "uint8"):
         raise ValueError("image_dtype must be None, 'float' or 'uint8'")
     keys = image_keys(dataset) if image_dtype == "float" else ()
-    collate_fn = ScaledCollate(default_collate, keys) if keys and device is None else None
+    collate_fn: Any = ScaledCollate(default_collate, keys) if keys and device is None else None
+    if yuv and device is None:
+        from gripstream.loader.device import YuvCollate
+
+        layout = getattr(dataset, "image_layout", "chw")
+        collate_fn = YuvCollate(default_collate, yuv, layout, keys)
     num_replicas, rank = resolve_replicas(num_replicas, rank)
     loader = _make_dataloader(
         dataset,
