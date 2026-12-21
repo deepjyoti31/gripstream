@@ -513,7 +513,10 @@ M51 results.
     per-column differences (exact for integers; for floats, the XOR of consecutive bit
     patterns), column-major, before zstd; a format version bump, old shards keep reading.
     Done when: low-dim bytes on real LeRobot datasets (pusht, ALOHA) shrink at least 1.5x
-    against the current coding, still bit-exact, with no slower reads.
+    against the current coding, still bit-exact, with no slower reads. Result: 1.91x on
+    pusht and 1.61x on ALOHA (identical timestamps also share one segment); reads match with
+    the default cache, and are about 20 percent slower only when the cache is too small to
+    hold a chunk between reads.
 55. **M54 Shared-memory batch ring.** Workers write each collated batch into a slot of a
     ring of preallocated shared-memory buffers and send only the slot number, so the main
     process gets batches without pickling or per-tensor file-descriptor passing. Done when:

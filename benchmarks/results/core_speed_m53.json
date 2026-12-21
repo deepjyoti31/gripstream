@@ -1,0 +1,42 @@
+{
+  "source": "lerobot/aloha_static_coffee",
+  "episodes": 6,
+  "check": "m53",
+  "pusht_gsx": {
+    "episodes": 206,
+    "lowdim_and_timestamp_bytes": {
+      "v5": 516989,
+      "v6": 270316
+    },
+    "ratio": 1.91,
+    "per_stream_ratio": {
+      "observation.state": 1.09,
+      "action": 1.33,
+      "next.reward": 1.0,
+      "next.done": 1.0,
+      "next.success": 1.0
+    },
+    "decode_ms": {
+      "v5": 34.1,
+      "v6": 43.2
+    }
+  },
+  "av1_default": {
+    "episodes": 6,
+    "lowdim_and_timestamp_bytes": {
+      "v5": 637426,
+      "v6": 396136
+    },
+    "ratio": 1.61,
+    "per_stream_ratio": {
+      "observation.state": 2.02,
+      "observation.effort": 1.09,
+      "action": 2.09,
+      "next.done": 1.0
+    },
+    "decode_ms": {
+      "v5": 4.9,
+      "v6": 6.6
+    }
+  }
+}

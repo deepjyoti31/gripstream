@@ -199,14 +199,28 @@ Camera and depth streams (v3) may add renditions, each with its own chunks in th
 | --- | --- | --- |
 | camera | AV1 (default for new packs since M51; SVT-AV1 encode, dav1d decode), H.264, H.265, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
-| points | byte-shuffle + zstd | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
-| state, action, other, wrench | byte-shuffle + zstd | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
+| points | zstd array (below) | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
+| state, action, other, wrench | zstd array (below) | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
 | tactile | FFV1 intra (`gray`, `gray16le`, `bgr0`) or byte-shuffle + zstd | lossless and bit-exact; FFV1 for uint8 with 1 or 3 channels and uint16 with 1 channel, one chunk per GOP; zstd for anything else |
 | audio | FLAC (int16, default), Opus (`audio_codec="opus"`, lossy), or byte-shuffle + zstd | (T, channels); a chunk holds about 1 s; FLAC and zstd are bit-exact |
 
 zstd chunks of every kind also stop at 1 MiB of raw data (`MAX_LOWDIM_CHUNK_BYTES`), so a
 random read of one large sample (a point cloud, a depth image) never decompresses much more.
-| timestamps | float64, byte-shuffle + zstd | one segment per stream, seconds from episode start |
+| timestamps | float64, zstd array (below) | one segment per stream, seconds from episode start; streams of one episode with identical timestamps point at one shared segment (v6) |
+
+A "zstd array" segment (every byte-shuffle + zstd entry above, depth value tables included)
+is one of two layouts, chosen per segment by size; readers tell them apart by the first four
+bytes:
+
+- byte-shuffle + zstd (every version): one zstd frame of the values with the k-th byte of
+  every value grouped together. Starts with zstd's magic `28 B5 2F FD`.
+- delta (v6): a 13-byte header `b"GSD1" | u8 mode | u32 columns | u32 values`, then one zstd
+  frame. Axis 0 is time and the other axes are flattened into `columns`; each column is
+  stored column-major as its first value then the differences of consecutive bit patterns,
+  as unsigned integers of the value's width with wrap-around (so floats come back
+  bit-exact; decode is a wrapping cumulative sum). Mode 1 then byte-shuffles the values as
+  above, mode 2 bit-shuffles them (all bit 0s of every value packed together, then all bit
+  1s, ...; packed MSB first per byte as `numpy.packbits`, padded to whole bytes per bit).
 
 Camera chunk layout (`"container": "packets"`), all integers u32 little-endian:
 
@@ -588,6 +602,10 @@ fingerprint do not include renditions; `rendition_hashes` cover each rendition's
 same way.
 
 ## Version history
+
+- v6: low-dim, points, tactile and audio zstd segments and timestamps may use the delta
+  layout (`GSD1` header, see [Segment codecs](#segment-codecs)); streams of one episode with
+  identical timestamps share one timestamp segment. Readers still read v0 to v5 shards.
 
 - v5: `wrench`, `tactile` and `audio` stream kinds (see `gripstream.sensors`): FFV1 tactile
   chunks with `pix_fmt` `gray`, `gray16le` or `bgr0`; FLAC and Opus audio chunks; audio

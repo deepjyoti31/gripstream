@@ -345,6 +345,7 @@ def write_episodes(
         hashes: dict[str, str] = {}
         rhashes: dict[str, str] = {}
         piece = cuts[k]
+        ts_new: dict[tuple[int, int], list[int]] = {}  # shared timestamp segments stay shared
         for out_name in spec:
             if piece is not None and piece.ranges is not None:
                 src_name = inverse[si][out_name]
@@ -355,10 +356,12 @@ def write_episodes(
                 continue
             m = dict(footer["streams"][inverse[si][out_name]])
             hasher = StreamHasher()
-            ts_off, ts_len = m["timestamps"]
-            data = ds._pread(src_shard, ts_off, ts_len)
+            ts_key = (int(m["timestamps"][0]), int(m["timestamps"][1]))
+            data = ds._pread(src_shard, *ts_key)
             hasher.update(data)
-            m["timestamps"] = list(shard.append(data))
+            if ts_key not in ts_new:
+                ts_new[ts_key] = list(shard.append(data))
+            m["timestamps"] = ts_new[ts_key]
             chunks = []
             src_name = inverse[si][out_name]
             for ci, (off, ln, start, count) in enumerate(m.get("chunks", [])):
