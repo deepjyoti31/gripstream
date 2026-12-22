@@ -1,0 +1,21 @@
+{
+ "steps": 1500,
+ "batch_size": 32,
+ "seed": 0,
+ "window": 100,
+ "final_smoothed": {
+  "gripstream": 0.06718986978754402,
+  "LeRobot": 0.0682629630714655
+ },
+ "tail_mean": {
+  "gripstream": 0.069381098592033,
+  "LeRobot": 0.07085643000900746
+ },
+ "max_rel_gap_after_warmup": 0.1380473956933659,
+ "mean_rel_gap_after_warmup": 0.04923615660185541,
+ "per_step_noise_std": 0.019016500133453188,
+ "wall_s": {
+  "gripstream": 2269.755,
+  "LeRobot": 2170.688
+ }
+}

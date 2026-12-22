@@ -554,3 +554,35 @@ pusht 70.0% of an epoch, and 58 to 80% of a batch of 64. Each pusht frame is use
 and each ALOHA frame once or twice, as the weights ask. All 7,680 states of 120 batches equal
 the stored ones normalised with their own dataset's stats. Results:
 `benchmarks/results/m57_mixture_interleave.json`.
+
+## History windows (M58)
+
+`benchmarks/m58_history_windows.py` compares with the version before M58 under the default
+interleave shuffle. Camera frames decoded per frame used, over a whole epoch:
+
+| | pusht, 206 episodes | before | SO-101, 16 episodes, 2 cameras | before |
+| --- | --- | --- | --- | --- |
+| one frame per sample | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2-frame history (`t-1`, `t`) | 1.16 | 1.77 | 1.14 | 1.83 |
+| episodes trimmed to start mid-chunk | 1.04 | 1.64 | 1.07 | 1.74 |
+| both | 1.21 | 1.72 | 1.22 | 1.76 |
+
+With the 2-frame history, one core loads 267 samples/s on SO-101 against 202 before (1.32x; the
+target was 1.35x). A batch of 16 spans 10.3 episodes on average over an epoch of the 50-episode
+dataset with 4 workers (10.5 before), and 7.4 in its last tenth (9.1 before), where workers run
+out of new segments sooner because segments are longer.
+
+Loss against LeRobot's shuffled loader, with `benchmarks/m16_loss_parity.py` (diffusion example
+on pusht, 2-frame history, 1500 steps, batch 32, one seed; H.264 CRF 23 with 1 s chunks):
+
+| Loader | Mean gap of the 100-step mean | Largest | Steps 751 to 1500 | Last 100 steps |
+| --- | --- | --- | --- | --- |
+| M58, runs of 5 chunks | 4.9% | 13.8% | +0.3% | 0.0672 |
+| before M58, single chunks | 3.7% | 9.7% | -0.3% | 0.0709 |
+| M50 (4 s chunks) | 4.8% | 13.3% | +0.7% | 0.0706 |
+| global shuffle (M16) | 1.5% | 5.7% | +0.4% | 0.0707 |
+
+LeRobot ends at 0.0683. As in M50 the interleaved runs learn faster between steps 300 and 800,
+which is most of the gap. A 100-step mean varies by about 2.7% from batch noise alone, so one
+seed cannot tell runs of 5 chunks from single ones. Results:
+`benchmarks/results/m58_history_windows.json` and `m58_loss_parity.json`.

@@ -589,6 +589,12 @@ are independent of the rest.
     decode at most 1.2 frames per frame delivered over an epoch, history loading is at least
     1.35x faster than today, a batch still spans at least min(K, batch) / 2 episodes on average
     (M50's bar), and the pusht loss stays as close to LeRobot's shuffled loader as in M50.
+    (done except the speed, `benchmarks/m58_history_windows.py`: history decodes 1.14 frames per
+    frame on SO-101 and 1.16 on pusht, mid-chunk trims 1.07 and 1.04, both together 1.22 and
+    1.21. History loads 1.32x faster on one core, just short of 1.35x: decoding is no longer
+    most of the cost, and keeping converted frames for the next sample would take up to 180 MB
+    more per worker. Batches of 16 span 10.3 episodes. The mean loss gap to LeRobot is 4.9
+    percent against 4.8 in M50, and 0.3 against 0.7 percent over the second half, one seed)
 60. **M59 Quality floor for camera streams.** `pack --min-psnr` encodes a few probe chunks of
     each camera and picks the highest CRF whose worst frame stays above the floor. The choice is
     recorded per stream in the manifest and reused by append, resume and distributed packing;
