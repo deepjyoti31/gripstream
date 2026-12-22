@@ -48,9 +48,10 @@ def _transpose8(x: npt.NDArray[np.uint64]) -> npt.NDArray[np.uint64]:
 
 
 def _bitshuffle(b: npt.NDArray[np.uint8], k: int) -> bytes:
-    """Group the j-th bit of every value together (all sign bits, then the next, ...): the
-    bytes `np.packbits(np.unpackbits(b.reshape(-1, k), axis=1).T, axis=1)` gives, computed
-    as 8x8 bit transposes."""
+    """Group the j-th bit of every value together (bit 7 of every value's first stored byte,
+    then bit 6, ..., then the next byte's): the bytes
+    `np.packbits(np.unpackbits(b.reshape(-1, k), axis=1).T, axis=1)` gives, computed as 8x8
+    bit transposes."""
     n = b.size // k
     m = -(-n // 8)
     u = np.zeros((m * 8, k), np.uint8)

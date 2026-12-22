@@ -234,6 +234,20 @@ def test_delta_coded_arrays_round_trip_bit_exact() -> None:
     assert encode_array(smooth)[:4] == DELTA_MAGIC  # smooth signals pick the delta layout
 
 
+def test_bitshuffle_layout_follows_the_spec() -> None:
+    """Mode 2 segments lay bits out as docs/FORMAT.md says: numpy's packbits formula."""
+    from gripstream.format.codecs import _bitshuffle, _unbitshuffle
+
+    rng = np.random.default_rng(5)
+    for n in (1, 7, 8, 9, 65):
+        for k in (1, 2, 4, 8):
+            b = rng.integers(0, 256, n * k, dtype=np.uint8)
+            spec = np.packbits(np.unpackbits(b.reshape(n, k), axis=1).T, axis=1).tobytes()
+            assert _bitshuffle(b, k) == spec
+            back = _unbitshuffle(np.frombuffer(spec, np.uint8), k, n)
+            assert back.tobytes() == b.tobytes()
+
+
 def test_plain_shuffle_segments_still_read() -> None:
     import zstandard
 
