@@ -110,7 +110,8 @@ gripstream pack [OPTIONS] SOURCE
 | `--fps` |  | Override the sample rate when the source has no timestamps. |
 | `--profile` |  | balanced (1 s GOP, default for av1), random_access (0.5 s) or compact (4 s, default for other codecs). |
 | `--codec` |  | Camera codec: av1 (default), h264, h265 or ffv1 (lossless). |
-| `--crf` |  | Video quality, lower is better (default: av1 48, h264 23, h265 28). |
+| `--crf` |  | Video quality, lower is better (default: av1 48 or lower to hold --min-psnr, h264 23, h265 28). |
+| `--min-psnr` |  | Quality floor for camera frames in dB: every chunk is checked and encoded again at a lower CRF if a frame is below it (default: 35 for av1 unless --crf is given; 0: no floor). |
 | `--max-episodes` |  | Only pack the first N episodes. |
 | `--check` |  | Also run quality checks and write quality.json. |
 | `--check-profile` | `standard` | Quality profile used with --check. |

@@ -328,11 +328,13 @@ def encode_chunk(
     fps: float,
     *,
     crf: int = 23,
+    min_psnr: float = 0.0,
     plan: Any = None,
     zstd_level: int = 9,
 ) -> bytes:
     """One rendition chunk from the full-resolution frames of one chunk, stored the way the
-    full stream is (`codec`): video packets, FFV1 depth, or byte-shuffle zstd."""
+    full stream is (`codec`): video packets, FFV1 depth, or byte-shuffle zstd. `min_psnr`: see
+    `gripstream.format.floor`; it counts against the resized frames."""
     from gripstream.format.codecs import encode_array
 
     small = resize_frames(frames, size, mode, kind)
@@ -346,12 +348,12 @@ def encode_chunk(
             plan = _DepthPlan("table")
         data, _, _ = _depth_chunk(small, plan, fps)
         return data
-    from gripstream.video import encode_packets
+    from gripstream.format.floor import encode_above
+    from gripstream.format.writer import _even
 
     t, h, w, _ = small.shape
-    if codec != "ffv1" and (h % 2 or w % 2):
-        small = np.pad(small, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
-    return encode_packets(np.ascontiguousarray(small), fps, codec, crf, t, 1)
+    coded = np.ascontiguousarray(_even(small, codec))
+    return encode_above(coded, fps, codec, crf, t, min_psnr, (h, w)).data
 
 
 def rendition_meta(meta: dict[str, Any], size: Any, mode: str) -> dict[str, Any]:
@@ -459,6 +461,37 @@ def _copy_renditions(
     return out
 
 
+def _rendition_crfs(
+    root: Path, names: Sequence[str], size: str, mode: str, run: Callable[..., Any]
+) -> dict[str, int]:
+    """The CRF a new rendition of each stream is encoded at: the pack's, or with a quality
+    floor the one that suits the resized frames of the first episode."""
+    from gripstream.format.floor import choose_crf, probe_starts
+    from gripstream.format.reader import GsxDataset
+    from gripstream.format.writer import _even
+
+    ds = GsxDataset(root)
+    pack = ds.manifest.get("pack", {})
+    crf, floor = int(pack.get("crf", 23)), float(pack.get("min_psnr") or 0.0)
+    out = dict.fromkeys(names, crf)
+    for name in names if floor > 0 and ds.num_episodes else ():
+        idx = ds._stream(0, name)
+        if idx.kind is not StreamKind.CAMERA or not idx.chunks:
+            continue
+        gop = idx.chunks[0][3]
+        small = [
+            resize_frames(ds.read(0, name, a, a + gop), size, mode, idx.kind)
+            for a in probe_starts(idx.length, gop)
+        ]
+        h, w = small[0].shape[1:3]
+        coded = [np.ascontiguousarray(_even(c, idx.codec)) for c in small]
+        rate = float(ds.manifest["streams"][name].get("rate_hz") or 0.0) or 30.0
+        size_hw = (int(h), int(w))
+        out[name], _ = choose_crf(coded, rate, idx.codec, crf, gop, floor, size_hw, run)
+    ds.close()
+    return out
+
+
 def add_rendition(
     root: str | Path,
     size: Any,
@@ -489,9 +522,10 @@ def add_rendition(
         if have is not None and have.get("mode") != mode:
             raise ValueError(f"{n} already has a {key} rendition in mode {have.get('mode')!r}")
     pack = manifest0.get("pack", {})
-    crf = int(pack.get("crf", 23))
+    min_psnr = float(pack.get("min_psnr") or 0.0)
     zstd_level = int(pack.get("zstd_level", 9))
     pool = ThreadPoolExecutor(workers or os.cpu_count() or 1)
+    crfs = _rendition_crfs(root, names, key, mode, pool.map)
     hashes: dict[int, dict[str, str]] = {}
 
     def edit(ds: Any, pos: int, name: str, m: dict[str, Any], writer: Any) -> dict[str, Any]:
@@ -514,7 +548,8 @@ def add_rendition(
                 key,
                 mode,
                 fps,
-                crf=crf,
+                crf=crfs[name],
+                min_psnr=min_psnr,
                 plan=plan,
                 zstd_level=zstd_level,
             )
@@ -539,6 +574,8 @@ def add_rendition(
         meta_n = manifest["streams"][n]
         r = dict(meta_n.get("renditions") or {})
         r[key] = {"shape": rendition_shape(meta_n["shape"], key), "mode": mode}
+        if min_psnr and meta_n["kind"] == StreamKind.CAMERA.value:
+            r[key]["crf"] = crfs[n]
         meta_n["renditions"] = r
     for pos, h in hashes.items():
         e = manifest["episodes"][pos]

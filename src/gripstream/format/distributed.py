@@ -531,6 +531,10 @@ def merge(out: str | Path, *, keep_plan: bool = False) -> dict[str, Any]:
         m = json.loads((udir / "manifest.json").read_text())
         if streams is None:
             streams = m["streams"]
+        for name, sp in m["streams"].items():  # the worst frame of any unit
+            if "worst_psnr" in sp:
+                have = streams[name].get("worst_psnr", sp["worst_psnr"])
+                streams[name]["worst_psnr"] = min(have, sp["worst_psnr"])
         base = len(shards)
         for sh in m["shards"]:
             dst = out / "shards" / f"shard-{len(shards):05d}.gsx"

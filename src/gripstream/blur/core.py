@@ -365,6 +365,7 @@ def _plan_episode(
     ds: Any, pos: int, names: Sequence[str], blurrer: Blurrer, stats: dict[str, int]
 ) -> _EpisodePlan:
     """Detect, then encode the blurred chunks (and their renditions) of one episode."""
+    from gripstream.format.floor import stream_quality
     from gripstream.renditions import encode_chunk
     from gripstream.tools import _encode_like
 
@@ -395,8 +396,10 @@ def _plan_episode(
                     for i, f in enumerate(frames)
                 ]
             )
-            plan.chunks[(name, None, ci)] = _encode_like(blurred, meta, pack, fps)
+            quality = stream_quality(ds.manifest, name)
+            plan.chunks[(name, None, ci)] = _encode_like(blurred, meta, pack, fps, quality)
             for key, r in (meta.get("renditions") or {}).items():
+                crf, min_psnr = stream_quality(ds.manifest, f"{name}@{key}")
                 plan.chunks[(name, key, ci)] = encode_chunk(
                     blurred,
                     meta["kind"],
@@ -404,7 +407,8 @@ def _plan_episode(
                     key,
                     str(r.get("mode", "stretch")),
                     fps,
-                    crf=int(pack.get("crf", 23)),
+                    crf=crf,
+                    min_psnr=min_psnr,
                     zstd_level=int(pack.get("zstd_level", 9)),
                 )
         rec = stream_record(boxes, dirty, len(chunks))

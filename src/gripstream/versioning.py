@@ -290,6 +290,8 @@ def format_lineage(lineage: Iterable[dict[str, Any]], indent: int = 0) -> list[s
             o = op.get("options") or {}
             if o:
                 detail += f", {o.get('profile')} {o.get('codec')} crf {o.get('crf')}"
+                if o.get("min_psnr"):
+                    detail += f", at least {o['min_psnr']:g} dB"
         elif name == "append":
             detail = f"+{op.get('episodes')} ep from {op.get('source')}"
         elif name in ("subset", "split"):

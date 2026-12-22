@@ -15,6 +15,13 @@ from typing import Any
 import numpy as np
 
 from gripstream.format.codecs import encode_array
+from gripstream.format.floor import (
+    DEFAULT_MIN_PSNR,
+    Encoded,
+    choose_crf,
+    encode_above,
+    probe_starts,
+)
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_parts
 from gripstream.renditions import rendition_meta, rendition_shape
 from gripstream.schema import IMAGE_KINDS, DatasetSpec, Episode, StreamKind
@@ -48,6 +55,10 @@ class PackOptions:
              fast to decode), "h264", "h265", or "ffv1" (lossless).
     crf:     video quality, lower is better. Default per codec (`DEFAULT_CRF`): AV1 48,
              H.264 23, H.265 28; the scales differ between codecs.
+    min_psnr: quality floor for cameras in dB: stored frames are at least this close to their
+             source (see `gripstream.format.floor`). Each camera starts at the highest CRF up to
+             `crf` that suits it, and chunks that miss the floor are encoded again. Default: 35
+             for AV1 unless `crf` is given, else 0 (no floor). Encoded on the CPU.
     depth_codec: "ffv1" (default: 16-bit lossless video) or "zstd" (byte-shuffle zstd, keeps
              any dtype bit-exact, larger). Integer depth outside 0..65535 uses FFV1 through
              value tables when it can, else zstd.
@@ -69,6 +80,7 @@ class PackOptions:
     profile: str = ""  # "" picks the codec's default (see above)
     codec: str = ""  # "": av1, or h264 when the Jetson encoder is chosen (or found, for auto)
     crf: int = -1  # -1 picks DEFAULT_CRF for the codec
+    min_psnr: float | None = None  # None: see above
     gop_seconds: float | None = None  # overrides the profile default
     lowdim_chunk: int = 1024  # samples per low-dim chunk
     shard_bytes: int = 256 * 1024 * 1024
@@ -87,8 +99,15 @@ class PackOptions:
 
         if not self.codec:
             self.codec = "h264" if self._hw_encoder_likely() else "av1"
-        if self.crf is None or self.crf < 0:
+        by_default = self.crf is None or self.crf < 0
+        if by_default:
             self.crf = DEFAULT_CRF.get(self.codec, 23)
+        if self.min_psnr is None:
+            self.min_psnr = DEFAULT_MIN_PSNR if by_default and self.codec == "av1" else 0.0
+        if self.min_psnr < 0:
+            raise ValueError("min_psnr must be 0 (no floor) or a PSNR in dB")
+        if self.codec == "ffv1":
+            self.min_psnr = 0.0  # lossless
         if not self.profile:
             self.profile = "balanced" if self.codec == "av1" else "compact"
         self.renditions = tuple(dict.fromkeys(size_key(r) for r in self.renditions))
@@ -197,29 +216,46 @@ def _encode_depth(
     return out
 
 
+def _even(frames: np.ndarray[Any, Any], codec: str) -> np.ndarray[Any, Any]:
+    """Frames as they are coded: 4:2:0 codecs need even sizes, so odd ones repeat their edge."""
+    h, w = frames.shape[1:3]
+    if codec != "ffv1" and (h % 2 or w % 2):
+        return np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
+    return frames
+
+
 def _encode_camera(
-    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions, pool: ThreadPoolExecutor
-) -> list[tuple[Future[bytes], int, int]]:
+    frames: np.ndarray[Any, Any],
+    fps: float,
+    opts: PackOptions,
+    pool: ThreadPoolExecutor,
+    crf: int | None = None,
+    done: dict[int, Encoded] | None = None,
+) -> list[tuple[Future[Any], int, int]]:
     """Split frames into GOP-sized chunks, each encoded on its own from a keyframe.
 
     Chunks are encoded in parallel on `pool`, one single-threaded encoder each: FFmpeg
     releases the GIL, and chunk-level parallelism scales better than x264's own threads on
     short GOPs. With the Jetson encoder one hardware session encodes the whole stream (an
     IDR every GOP) on a pool thread and hands out its chunks; if it fails, those chunks are
-    encoded on the CPU.
+    encoded on the CPU. `crf` replaces `opts.crf` for this stream; `done` holds chunks encoded
+    at it already, by first frame. The futures give a chunk's bytes, or an `Encoded`.
     """
-    from gripstream.video import encode_packets
-
     t, h, w, _ = frames.shape
-    if opts.codec != "ffv1" and (h % 2 or w % 2):
-        frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
+    frames = _even(frames, opts.codec)
     gop = opts.gop_frames(fps)
     if _use_hw(opts):
         return _encode_camera_hw(frames, fps, opts, gop, pool)
-    out = []
+    crf = opts.crf if crf is None else crf
+    out: list[tuple[Future[Any], int, int]] = []
     for start in range(0, t, gop):
         chunk = frames[start : start + gop]
-        fut = pool.submit(encode_packets, chunk, fps, opts.codec, opts.crf, gop, 1)
+        if done and start in done:
+            fut: Future[Any] = Future()
+            fut.set_result(done[start])
+        else:
+            floor = opts.min_psnr or 0.0
+            fut = pool.submit(encode_above, chunk, fps, opts.codec, crf, gop, floor, (h, w))
         out.append((fut, start, len(chunk)))
     return out
 
@@ -228,6 +264,10 @@ def _use_hw(opts: PackOptions) -> bool:
     if opts.encoder == "cpu" or opts.codec not in ("h264", "h265"):
         if opts.encoder == "jetson" and opts.codec not in ("h264", "h265"):
             raise ValueError(f"the Jetson encoder does H.264 and H.265, not {opts.codec}")
+        return False
+    if opts.min_psnr:  # its rate control has no CRF to lower for a chunk
+        if opts.encoder == "jetson":
+            raise ValueError("a quality floor (min_psnr) needs the CPU encoder")
         return False
     from gripstream.hwvideo import resolve_encoder
 
@@ -322,6 +362,7 @@ class DatasetWriter:
         self._closed = False
         self.read_ahead: int | None = None  # set by pack_reader, for reporting
         self._depth_steps: dict[str, float] = {}  # float depth: step fixed by the first episode
+        self._probed: dict[str, dict[int, Encoded]] = {}  # chunks of the next episode done early
         self._preset = False  # stream table given by `preset` rather than the first episode
 
     @classmethod
@@ -466,14 +507,17 @@ class DatasetWriter:
 
     def prepare(self, episode: Episode) -> dict[str, Any]:
         """Fix the dataset-wide settings that the first episode decides, without encoding it:
-        the stream table (names, intrinsics, renditions) and each depth stream's unit and
-        step. Returns them as `{"streams": ..., "depth_steps": ...}` for `preset`, so that
-        writers packing other parts of the same source (distributed packing) store every
-        episode exactly as one writer packing the whole source would."""
+        the stream table (names, intrinsics, renditions, each camera's CRF under a quality
+        floor) and each depth stream's unit and step. Returns them as
+        `{"streams": ..., "depth_steps": ...}` for `preset`, so that writers packing other parts
+        of the same source (distributed packing) store every episode exactly as one writer
+        packing the whole source would."""
         import copy
 
         if self._streams is None:
             self._init_streams(episode)
+            self._choose_quality(episode)
+            self._probed.clear()  # `add` may be called with another episode
             for name, s in episode.streams.items():
                 if s.kind is StreamKind.DEPTH and s.num_samples:
                     data = np.asarray(s.data)
@@ -493,12 +537,63 @@ class DatasetWriter:
         self._depth_steps = {str(k): float(v) for k, v in prepared["depth_steps"].items()}
         self._preset = True
 
+    def _threads(self) -> ThreadPoolExecutor:
+        if self._pool is None:
+            self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
+        return self._pool
+
+    def _choose_quality(self, episode: Episode) -> None:
+        """With a quality floor, find the CRF each camera and rendition starts at from this
+        episode, unless the stream table has it already. Kept in the table as `"crf"`."""
+        from gripstream.renditions import resize_frames
+
+        floor, codec = self.opts.min_psnr or 0.0, self.opts.codec
+        if floor <= 0:
+            return
+        assert self._streams is not None
+        for name, s in episode.streams.items():
+            if s.kind is not StreamKind.CAMERA or not s.num_samples:
+                continue
+            spec = self._streams[name]
+            sizes = [(key, r) for key, r in (spec.get("renditions") or {}).items()]
+            todo = [(key, r) for key, r in [(None, spec), *sizes] if "crf" not in r]
+            if not todo:
+                continue
+            fps = s.rate_hz or 30.0
+            gop = self.opts.gop_frames(fps)
+            data = np.asarray(s.data)
+            starts = probe_starts(s.num_samples, gop)
+            chunks = [data[a : a + gop] for a in starts]
+            for key, r in todo:
+                shown = (
+                    chunks
+                    if key is None
+                    else [resize_frames(c, key, r["mode"], s.kind) for c in chunks]
+                )
+                h, w = shown[0].shape[1:3]
+                coded = [np.ascontiguousarray(_even(c, codec)) for c in shown]
+                run = self._threads().map
+                r["crf"], done = choose_crf(
+                    coded, fps, codec, self.opts.crf, gop, floor, (int(h), int(w)), run
+                )
+                if key is None:
+                    self._probed[name] = {starts[i]: e for i, e in done.items()}
+
+    def _crf(self, name: str, rendition: str | None = None) -> int:
+        """The CRF a camera (or a rendition of it) is encoded at."""
+        assert self._streams is not None
+        spec = self._streams[name]
+        if rendition is not None:
+            spec = spec["renditions"][rendition]
+        return int(spec.get("crf", self.opts.crf)) if self.opts.min_psnr else self.opts.crf
+
     def add(self, episode: Episode) -> None:
         if self._streams is None:
             self._init_streams(episode)
         elif self._episodes or self._shard_eps or self._preset:
             self._check_streams(episode)
         assert self._streams is not None
+        self._choose_quality(episode)
         if self._op is None:
             self._op = {
                 "op": "append" if self._episodes else "pack",
@@ -508,14 +603,19 @@ class DatasetWriter:
                 "episodes": 0,
             }
         shard = self._open_shard()
-        if self._pool is None:
-            self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
-        encoded = {  # start every camera at once so all cores stay busy
-            name: _encoded_camera(s.data, s.rate_hz or 30.0, self.opts)
-            or _encode_camera(np.asarray(s.data), s.rate_hz or 30.0, self.opts, self._pool)
-            for name, s in episode.streams.items()
-            if s.kind is StreamKind.CAMERA and s.num_samples
-        }
+        pool = self._threads()
+        encoded: dict[str, list[tuple[Future[Any], int, int]]] = {}
+        for name, s in episode.streams.items():  # every camera at once: all cores stay busy
+            if s.kind is StreamKind.CAMERA and s.num_samples:
+                rate = s.rate_hz or 30.0
+                encoded[name] = _encoded_camera(s.data, rate, self.opts) or _encode_camera(
+                    np.asarray(s.data),
+                    rate,
+                    self.opts,
+                    pool,
+                    self._crf(name),
+                    self._probed.pop(name, None),
+                )
         depth_meta: dict[str, dict[str, Any]] = {}
         depth_plans: dict[str, _DepthPlan] = {}
         for name, s in episode.streams.items():
@@ -526,7 +626,7 @@ class DatasetWriter:
                 if planned is not None:
                     plan, depth_meta[name] = planned
                     depth_plans[name] = plan
-                    encoded[name] = _encode_depth(data, plan, rate, self.opts, self._pool)
+                    encoded[name] = _encode_depth(data, plan, rate, self.opts, pool)
         sensor_meta: dict[str, dict[str, Any]] = {}
         for name, s in episode.streams.items():
             if s.kind is StreamKind.TACTILE and s.num_samples:
@@ -590,6 +690,12 @@ class DatasetWriter:
                     if isinstance(res, tuple):  # depth: (bytes, error, table used)
                         res, e, t = res
                         err, tables = max(err, e), tables + t
+                    elif isinstance(res, Encoded):
+                        if math.isfinite(res.worst):
+                            spec = self._streams[name]
+                            worst = math.floor(res.worst * 100) / 100
+                            spec["worst_psnr"] = min(worst, spec.get("worst_psnr", worst))
+                        res = res.data
                     off, ln = put(res, read_parts(s.kind.value, coded, res))
                     chunks.append([off, ln, start, count])
                 if name in sensor_meta:
@@ -691,7 +797,8 @@ class DatasetWriter:
                     key,
                     r["mode"],
                     rate,
-                    crf=self.opts.crf,
+                    crf=self._crf(name, key) if s.kind is StreamKind.CAMERA else self.opts.crf,
+                    min_psnr=self.opts.min_psnr or 0.0,
                     plan=plan,
                     zstd_level=self.opts.zstd_level,
                 )
@@ -901,6 +1008,8 @@ def _pack_dict(opts: PackOptions) -> dict[str, Any]:
         "gop_seconds": opts.gop_frames(1000.0) / 1000.0,
         "lowdim_chunk": opts.lowdim_chunk,
     }
+    if opts.min_psnr:
+        d["min_psnr"] = opts.min_psnr
     if opts.depth_codec != "ffv1":
         d["depth_codec"] = opts.depth_codec
     if opts.depth_resolution is not None:
@@ -924,6 +1033,8 @@ def _options_dict(opts: PackOptions) -> dict[str, Any]:
         "lowdim_chunk": opts.lowdim_chunk,
         "zstd_level": opts.zstd_level,
     }
+    if opts.min_psnr:
+        d["min_psnr"] = opts.min_psnr
     if opts.depth_codec != "ffv1":
         d["depth_codec"] = opts.depth_codec
     if opts.depth_resolution is not None:
@@ -945,6 +1056,7 @@ def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = No
         profile=p.get("profile", "compact"),
         codec=p.get("codec", "h264"),
         crf=int(p.get("crf", 23)),
+        min_psnr=float(p.get("min_psnr") or 0.0),
         lowdim_chunk=int(p.get("lowdim_chunk", 1024)),
     )
     if shard_bytes is not None:

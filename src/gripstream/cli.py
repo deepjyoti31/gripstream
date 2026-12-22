@@ -182,7 +182,15 @@ def pack(
         None, help="Camera codec: av1 (default), h264, h265 or ffv1 (lossless)."
     ),
     crf: int | None = typer.Option(
-        None, help="Video quality, lower is better (default: av1 48, h264 23, h265 28)."
+        None,
+        help="Video quality, lower is better (default: av1 48 or lower to hold --min-psnr, "
+        "h264 23, h265 28).",
+    ),
+    min_psnr: float | None = typer.Option(
+        None,
+        help="Quality floor for camera frames in dB: every chunk is checked and encoded again "
+        "at a lower CRF if a frame is below it (default: 35 for av1 unless --crf is given; 0: "
+        "no floor).",
     ),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
     check: bool = typer.Option(
@@ -290,6 +298,7 @@ def pack(
                 profile=profile or "",
                 codec=codec or "",
                 crf=-1 if crf is None else crf,
+                min_psnr=min_psnr,
                 shard_bytes=shard_mb * 1024 * 1024,
                 depth_codec=depth_codec or "ffv1",
                 depth_resolution=depth_resolution,
@@ -314,6 +323,7 @@ def pack(
             profile,
             codec,
             crf,
+            min_psnr,
             depth_resolution,
             depth_unit,
             depth_codec,
@@ -328,6 +338,7 @@ def pack(
             profile=profile or "",
             codec=codec or "",
             crf=-1 if crf is None else crf,
+            min_psnr=min_psnr,
             shard_bytes=shard_mb * 1024 * 1024,
             depth_codec=depth_codec or "ffv1",
             depth_resolution=depth_resolution,
@@ -400,6 +411,7 @@ def pack(
             f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), "
             f"{len(manifest['shards'])} shard(s)"
         )
+        _print_floor(manifest)
     if check:
         from gripstream.quality import QualityConfig, build_report, check_dataset, write_report
 
@@ -415,6 +427,21 @@ def pack(
             "[yellow]note[/yellow]: quality.json does not cover the new episodes; run "
             f"`gripstream check {out}`"
         )
+
+
+def _print_floor(manifest: dict[str, Any]) -> None:
+    """The quality floor of a pack, and what each camera was stored at."""
+    floor = manifest["pack"].get("min_psnr")
+    if not floor:
+        return
+    cams = [
+        f"{escape(n)} crf {s['crf']}"
+        + (f" (worst frame {s['worst_psnr']:.1f} dB)" if "worst_psnr" in s else "")
+        for n, s in manifest["streams"].items()
+        if "crf" in s
+    ]
+    if cams:
+        console.print(f"quality floor {floor:g} dB: " + ", ".join(cams))
 
 
 def _pack_distributed(
@@ -949,6 +976,7 @@ def info(
         f"size {human_bytes(m['total_bytes'])} in {len(m['shards'])} shard(s); "
         f"profile {p['profile']}, codec {p['codec']}, crf {p['crf']}; source {m['source_format']}"
     )
+    _print_floor(m)
     if m.get("fingerprint"):
         console.print(f"fingerprint {m['fingerprint'][:12]}")
     if m.get("tasks"):

@@ -1,0 +1,216 @@
+{
+  "pusht": {
+    "episodes": 206,
+    "frames": 25650,
+    "floor_db": 35.0,
+    "chosen": {
+      "observation.image": {
+        "crf": 35,
+        "worst_psnr": 35.0
+      }
+    },
+    "pack_time_ratio": 1.1,
+    "pack_s": {
+      "floor": [
+        20.5,
+        20.9
+      ],
+      "av1 crf 48": [
+        18.7,
+        18.9
+      ],
+      "h264 crf 23": [
+        9.8
+      ]
+    },
+    "bytes": {
+      "floor": 3247916,
+      "av1 crf 48": 2301966,
+      "h264 crf 23": 3931852
+    },
+    "random_frames_db": {
+      "floor": {
+        "observation.image": {
+          "worst": 35.18,
+          "mean": 39.33
+        }
+      },
+      "av1 crf 48": {
+        "observation.image": {
+          "worst": 30.65,
+          "mean": 36.1
+        }
+      },
+      "h264 crf 23": {
+        "observation.image": {
+          "worst": 36.63,
+          "mean": 39.34
+        }
+      }
+    }
+  },
+  "svla_so101_pickplace": {
+    "episodes": 16,
+    "frames": 3592,
+    "floor_db": 35.0,
+    "chosen": {
+      "observation.images.up": {
+        "crf": 48,
+        "worst_psnr": 36.69
+      },
+      "observation.images.side": {
+        "crf": 48,
+        "worst_psnr": 37.76
+      }
+    },
+    "pack_time_ratio": 1.067,
+    "pack_s": {
+      "floor": [
+        22.0,
+        21.9
+      ],
+      "av1 crf 48": [
+        20.4,
+        20.7
+      ],
+      "h264 crf 23": [
+        14.3
+      ]
+    },
+    "bytes": {
+      "floor": 3401180,
+      "av1 crf 48": 3401180,
+      "h264 crf 23": 10259382
+    },
+    "random_frames_db": {
+      "floor": {
+        "observation.images.up": {
+          "worst": 36.84,
+          "mean": 40.38
+        },
+        "observation.images.side": {
+          "worst": 38.2,
+          "mean": 40.48
+        }
+      },
+      "av1 crf 48": {
+        "observation.images.up": {
+          "worst": 36.84,
+          "mean": 40.38
+        },
+        "observation.images.side": {
+          "worst": 38.2,
+          "mean": 40.48
+        }
+      },
+      "h264 crf 23": {
+        "observation.images.up": {
+          "worst": 39.46,
+          "mean": 41.39
+        },
+        "observation.images.side": {
+          "worst": 40.1,
+          "mean": 41.29
+        }
+      }
+    }
+  },
+  "aloha_static_coffee": {
+    "episodes": 4,
+    "frames": 4400,
+    "floor_db": 35.0,
+    "chosen": {
+      "observation.images.cam_high": {
+        "crf": 48,
+        "worst_psnr": 36.01
+      },
+      "observation.images.cam_left_wrist": {
+        "crf": 48,
+        "worst_psnr": 35.3
+      },
+      "observation.images.cam_low": {
+        "crf": 48,
+        "worst_psnr": 35.56
+      },
+      "observation.images.cam_right_wrist": {
+        "crf": 48,
+        "worst_psnr": 35.0
+      }
+    },
+    "pack_time_ratio": 1.136,
+    "pack_s": {
+      "floor": [
+        62.0,
+        59.1
+      ],
+      "av1 crf 48": [
+        53.5,
+        53.2
+      ],
+      "h264 crf 23": [
+        35.3
+      ]
+    },
+    "bytes": {
+      "floor": 10368379,
+      "av1 crf 48": 10356056,
+      "h264 crf 23": 24442328
+    },
+    "random_frames_db": {
+      "floor": {
+        "observation.images.cam_high": {
+          "worst": 36.65,
+          "mean": 38.33
+        },
+        "observation.images.cam_left_wrist": {
+          "worst": 35.31,
+          "mean": 39.33
+        },
+        "observation.images.cam_low": {
+          "worst": 36.8,
+          "mean": 39.45
+        },
+        "observation.images.cam_right_wrist": {
+          "worst": 35.66,
+          "mean": 39.37
+        }
+      },
+      "av1 crf 48": {
+        "observation.images.cam_high": {
+          "worst": 36.65,
+          "mean": 38.33
+        },
+        "observation.images.cam_left_wrist": {
+          "worst": 35.31,
+          "mean": 39.33
+        },
+        "observation.images.cam_low": {
+          "worst": 36.8,
+          "mean": 39.45
+        },
+        "observation.images.cam_right_wrist": {
+          "worst": 35.28,
+          "mean": 39.36
+        }
+      },
+      "h264 crf 23": {
+        "observation.images.cam_high": {
+          "worst": 37.18,
+          "mean": 38.11
+        },
+        "observation.images.cam_left_wrist": {
+          "worst": 36.71,
+          "mean": 39.19
+        },
+        "observation.images.cam_low": {
+          "worst": 37.09,
+          "mean": 38.72
+        },
+        "observation.images.cam_right_wrist": {
+          "worst": 36.02,
+          "mean": 39.68
+        }
+      }
+    }
+  }
+}

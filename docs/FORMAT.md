@@ -52,6 +52,19 @@ fingerprint covers full-resolution data only:
 episodes[i]:   "rendition_hashes": {"<stream>@224x224": hex}
 ```
 
+Datasets packed with a quality floor have `"min_psnr"` (dB) in `"pack"`, and their camera
+streams the CRF their chunks start at and the worst frame that was checked (readers ignore
+these; they are not part of the fingerprint, and the shard format is unchanged):
+
+```
+"crf": int                (also in the entries of "renditions")
+"worst_psnr": float       dB, against the source frames
+```
+
+Some chunks are stored at a lower CRF, where the floor asked for it. `append`, `resume` and the
+tools that encode chunks again take these settings from here (`format.floor.stream_quality`).
+A merge keeps the lowest floor of its sources, or none if one has none.
+
 Streams read from a ROS recording carry an optional `"ros"` entry (readers ignore it if
 absent; it is not part of the fingerprint), used by `gripstream play`:
 
@@ -666,4 +679,4 @@ same way.
 | `compact` | 4 s | smallest files; fast with the `chunk` or `block` loader shuffle, slow with a global shuffle of large frames |
 | `random_access` | 0.5 s | shuffled training on large or many cameras; about 5x faster than `compact` under a global or block shuffle on 480x640 ALOHA data, for 17% more bytes |
 
-`gop_seconds`, `codec` and `crf` (default 23) can be set directly in `PackOptions`.
+`gop_seconds`, `codec`, `crf` and `min_psnr` can be set directly in `PackOptions`.
