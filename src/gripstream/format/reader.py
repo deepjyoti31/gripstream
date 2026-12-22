@@ -538,17 +538,32 @@ class GsxDataset:
         out: npt.NDArray[Any] = frame.to_ndarray(format="rgb24")[:h, :w]
         return out
 
+    @staticmethod
+    def _empty_frames(idx: _StreamIndex, count: int, yuv: bool) -> npt.NDArray[Any]:
+        """Room for `count` frames of a video-coded stream."""
+        if yuv:
+            return np.empty((count, yuv_frame_size(idx.coded_size)), np.uint8)
+        return np.empty((count, *idx.shape), np.dtype(idx.dtype))
+
     def _read_camera(
-        self, ep: int, idx: _StreamIndex, name: str, start: int, stop: int, yuv: bool = False
+        self,
+        ep: int,
+        idx: _StreamIndex,
+        name: str,
+        start: int,
+        stop: int,
+        yuv: bool = False,
+        out: npt.NDArray[Any] | None = None,
     ) -> npt.NDArray[Any]:
+        """Frames [start, stop) of a video-coded stream, written into `out` if given."""
+        if out is None:
+            out = self._empty_frames(idx, stop - start, yuv)
         if yuv:
             ch, cw = idx.coded_size
-            out = np.empty((stop - start, yuv_frame_size(idx.coded_size)), np.uint8)
 
             def put(i: int, frame: Any) -> None:
                 _yuv_into(frame, out[i], ch, cw)
         else:
-            out = np.empty((stop - start, *idx.shape), dtype=np.dtype(idx.dtype))
 
             def put(i: int, frame: Any) -> None:
                 out[i] = self._frame_array(idx, frame)
@@ -560,7 +575,8 @@ class GsxDataset:
             lo, hi = max(start, cstart), min(stop, cend)
             if idx.intra:
                 arrays = self._intra_frames(ep, idx, name, ci, lo - cstart, hi - cstart, yuv)
-                out[lo - start : hi - start] = np.stack(arrays)
+                for k, arr in zip(range(lo, hi), arrays, strict=True):
+                    out[k - start] = arr
                 continue
             if self.video_access == "cursor":
                 for k in range(lo, hi):
@@ -657,9 +673,19 @@ class GsxDataset:
             return self.read(ep, name, 0, 0, yuv=yuv)
         idx = self._stream(ep, name)
         if idx.framed:
-            uniq, inverse = np.unique(indices, return_inverse=True)
-            frames = [self.read(ep, name, int(i), int(i) + 1, yuv=yuv)[0] for i in uniq]
-            return np.stack(frames)[inverse.reshape(-1)]
+            # each frame goes straight to its place in the result: camera frames are large, and
+            # stacking and reordering them took as long as decoding them
+            if int(np.min(indices)) < 0 or int(np.max(indices)) >= idx.length:
+                raise IndexError(f"episode {ep} {name}: frames {indices} of {idx.length}")
+            yuv = yuv and idx.yuv_capable
+            out = self._empty_frames(idx, indices.size, yuv)
+            uniq, first, inverse = np.unique(indices, return_index=True, return_inverse=True)
+            for i, at in zip(uniq.tolist(), first.tolist(), strict=True):  # in decoding order
+                self._read_camera(ep, idx, name, i, i + 1, yuv, out[at : at + 1])
+            for j, at in enumerate(first[inverse.reshape(-1)].tolist()):
+                if at != j:
+                    out[j] = out[at]
+            return out
         lo, hi = int(np.min(indices)), int(np.max(indices)) + 1
         block = self.read(ep, name, lo, hi)
         return block[indices - lo]

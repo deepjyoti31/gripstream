@@ -50,6 +50,16 @@ Pick the profile and shuffle by camera load:
   decoded about once instead of once per sample. Batches mix fewer episodes than a global
   shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
 
+## Frame history
+
+`delta_timestamps={"observation.images.top": [-0.1, 0.0]}` gives every sample the frame before
+its own too. The default shuffle then reads runs of several consecutive video chunks instead of
+single ones, because each run has to decode the chunk before it once more. Runs are as long as
+it takes to keep that under 20% of the frames: 5 chunks (5 s in a default pack) for a history of
+up to one chunk, 10 for up to two. Frames stay in the shuffle for longer, but a batch still
+draws from as many runs. `run_chunks=` of `make_dataloader` and `NumpyLoader` sets the length by
+hand: 1 mixes most, more decodes least.
+
 ## Mixing datasets
 
 `MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,

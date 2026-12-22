@@ -96,6 +96,10 @@ class NumpyLoader:
         many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
         repeat fewer chunks from step to step.
+    run_chunks: consecutive video chunks a segment covers under "interleave". None (default):
+        one, or more when `delta_timestamps` make samples need camera frames of neighbouring
+        chunks (see `GsxFrameDataset.chunks_per_run`). Longer runs decode fewer frames twice
+        but keep an episode in the shuffle for longer.
     num_workers: worker processes; 0 loads in the calling thread.
     prefetch_factor: batches in flight per worker.
     mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
@@ -134,6 +138,7 @@ class NumpyLoader:
         batch_sampler: Iterable[list[int]] | None = None,
         image_dtype: str | None = None,
         open_segments: int | None = None,
+        run_chunks: int | None = None,
     ) -> None:
         if image_dtype is None:
             image_dtype = getattr(dataset, "batch_image_dtype", "float")
@@ -164,6 +169,7 @@ class NumpyLoader:
                     batch_size,
                     num_workers,
                     open_segments=open_segments,
+                    run_chunks=run_chunks,
                     seed=seed,
                     drop_last=drop_last,
                     num_replicas=num_replicas,
@@ -179,6 +185,7 @@ class NumpyLoader:
                     batch_size,
                     num_workers,
                     open_segments=open_segments,
+                    run_chunks=run_chunks,
                     seed=seed,
                     drop_last=drop_last,
                     num_replicas=num_replicas,

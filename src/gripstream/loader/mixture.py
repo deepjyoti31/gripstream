@@ -35,6 +35,7 @@ from gripstream.loader.sampling import (
     cut_segments,
     in_turn,
     interleave_segments,
+    resolve_run_chunks,
 )
 
 _SUFFIXES = ("_is_pad",)
@@ -477,10 +478,10 @@ class MixtureInterleaveSampler:
     """Batch sampler for mixtures that reads many video chunks side by side in every worker, as
     `InterleaveBatchSampler` does for one dataset.
 
-    Every source is cut into segments of one video GOP, shuffled, and dealt to the workers of
-    all ranks. A worker keeps segments of every source open and draws each sample from the next
-    frame of a random open segment of the source whose turn it is, so every frame it decodes is
-    used and no two workers decode the same chunk. Sources take turns by weight as in
+    Every source is cut into segments of one or more video chunks, shuffled, and dealt to the
+    workers of all ranks. A worker keeps segments of every source open and draws each sample
+    from the next frame of a random open segment of the source whose turn it is, so every frame
+    it decodes is used and no two workers decode the same chunk. Sources take turns by weight as in
     `MixtureSampler` (`mode`, `window`), in each worker on its own.
 
     A worker that has used up its share of a source starts the next pass over it, with a new
@@ -490,6 +491,8 @@ class MixtureInterleaveSampler:
     open_segments: segments a worker keeps open over all sources, split by weight (at least one
         each). None (default) opens as many as fit in about 512 MB of decoder state, at least 8
         and at most 1024.
+    run_chunks: video chunks per segment of every source. None (default) asks each source, as
+        in `InterleaveBatchSampler`.
     num_samples: samples per epoch over all ranks (default: the total length of all sources).
         Every rank makes the same number of batches; what does not divide evenly is left out,
         and with `drop_last` so is the last short batch.
@@ -511,6 +514,7 @@ class MixtureInterleaveSampler:
         window: int = 256,
         num_replicas: int = 1,
         rank: int = 0,
+        run_chunks: int | None = None,
     ) -> None:
         if mode not in ("smooth", "random"):
             raise ValueError("mode must be 'smooth' or 'random'")
@@ -530,7 +534,8 @@ class MixtureInterleaveSampler:
         self._segments = []
         for src, k in zip(dataset.sources, self.open_segments, strict=True):
             if hasattr(src, "index") and hasattr(src, "video_segment"):
-                self._segments.append(cut_segments(src.index, None, src.video_segment()[0]))
+                run = resolve_run_chunks(src, run_chunks)
+                self._segments.append(cut_segments(src.index, None, src.video_segment()[0], run))
             else:  # any other dataset: every sample on its own
                 each = np.arange(len(src), dtype=np.int64)
                 self._segments.append((each, each + 1))

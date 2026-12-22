@@ -25,6 +25,7 @@ from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
 
 _INV_255 = np.float32(255.0)
 _MAX_ALIGNED = 65536  # streams remembered as sharing (or not) the anchor's timestamps
+MAX_REDECODED = 0.2  # frames an interleaved epoch may decode again, as a share of its frames
 
 
 class GsxFrameDataset:
@@ -235,7 +236,8 @@ class GsxFrameDataset:
                 else p.ranges[self.anchor][1] - p.ranges[self.anchor][0]
                 for p in pieces
             ]
-            self.index = FrameIndex.from_pieces([p.pos for p in pieces], lengths)
+            begins = [0 if p.ranges is None else p.ranges[self.anchor][0] for p in pieces]
+            self.index = FrameIndex.from_pieces([p.pos for p in pieces], lengths, begins)
         rates = [
             float(meta[s]["rate_hz"])
             for s in meta
@@ -377,29 +379,56 @@ class GsxFrameDataset:
             total += frames * int(h) * int(w) * 3 // 2 + 256 * 1024
         return total
 
+    def _camera_windows(self) -> list[tuple[int, int, int, int]]:
+        """(frames before, frames after, frames across, frames per video chunk) of the window
+        each camera stream is read with; before and after count from the sample's own frame."""
+        meta = self.ds.manifest["streams"]
+        offsets = {s: self.delta.get(s) for s in self.streams if self.kinds[s] is StreamKind.CAMERA}
+        windows = list(offsets.items())
+        windows += [(p.rgb, self.delta.get(p.depth)) for p in self.point_clouds.values() if p.rgb]
+        out = []
+        for name, d in windows:
+            rate = float(meta[name]["rate_hz"]) or 1.0
+            lo, hi = (float(np.min(d)), float(np.max(d))) if d is not None and d.size else (0, 0)
+            before, after, across = (
+                int(np.ceil(x * rate - 1e-3)) for x in (max(0.0, -lo), max(0.0, hi), hi - lo)
+            )
+            out.append((before, after, across, max(1, round(self._gop_seconds() * rate))))
+        return out
+
+    def chunks_per_run(self) -> int:
+        """Consecutive video chunks that `shuffle="interleave"` reads as one segment.
+
+        A segment that starts at a chunk reads its frames once. When samples also hold camera
+        frames from before or after their own (`delta_timestamps`), its first samples need the
+        chunk before it and its last ones the start of the next, which other segments decode
+        too. Segments are made long enough to keep that under `MAX_REDECODED` of the frames."""
+        again = 0.0  # chunks a segment decodes that are not its own
+        for before, after, _, chunk in self._camera_windows():
+            again = max(again, -(-before // chunk) + after / chunk)
+        return max(1, int(np.ceil(again / MAX_REDECODED - 1e-9)))
+
     def use_cursors(self, max_open: int = 32) -> None:
         """Read camera chunks with forward-only decoders, `max_open` segments side by side
         (what `shuffle="interleave"` sets up; see `GsxDataset.set_video_access`). Each keeps
         just enough recent frames for this dataset's camera `delta_timestamps` windows."""
-        meta = self.ds.manifest["streams"]
-        keep, cams = 2, 0
-        for s in self.streams:
-            if self.kinds[s] is not StreamKind.CAMERA:
-                continue
-            cams += 1
-            d = self.delta.get(s)
-            if d is not None and d.size:
-                rate = float(meta[s]["rate_hz"]) or 1.0
-                span = float(np.max(d)) - float(np.min(d))
-                keep = max(keep, int(np.ceil(span * rate)) + 2)
-        self.ds.set_video_access("cursor", keep=keep, max_cursors=2 * max_open * max(1, cams) + 8)
+        keep, open_chunks = 2, 0
+        for _, _, across, chunk in self._camera_windows():
+            keep = max(keep, across + 2)
+            # the chunks a window touches at once, and one that was just finished
+            open_chunks += max(2, 1 - (-across // chunk))
+        self.ds.set_video_access(
+            "cursor", keep=keep, max_cursors=max_open * max(2, open_chunks) + 8
+        )
+
+    def _gop_seconds(self) -> float:
+        pack = self.ds.manifest.get("pack", {})
+        return float(pack.get("gop_seconds") or PROFILE_GOP_SECONDS.get(pack.get("profile"), 1.0))
 
     def video_segment(self) -> tuple[int, int]:
         """(anchor frames per camera GOP, decoded bytes of one GOP over the loaded cameras)."""
-        m = self.ds.manifest
-        pack = m.get("pack", {})
-        gop_s = pack.get("gop_seconds") or PROFILE_GOP_SECONDS.get(pack.get("profile"), 1.0)
-        meta = m["streams"]
+        gop_s = self._gop_seconds()
+        meta = self.ds.manifest["streams"]
         anchor_rate = float(meta[self.anchor]["rate_hz"]) or 1.0
         seg_bytes = 0
         for s in self.streams:

@@ -120,6 +120,7 @@ def make_dataloader(
     open_segments: int | None = ...,
     image_format: str | None = ...,
     shm_ring: bool | None = ...,
+    run_chunks: int | None = ...,
 ) -> DataLoader[Batch] | RingLoader: ...
 
 
@@ -145,6 +146,7 @@ def make_dataloader(
     open_segments: int | None = ...,
     image_format: str | None = ...,
     shm_ring: bool | None = ...,
+    run_chunks: int | None = ...,
 ) -> DeviceLoader: ...
 
 
@@ -168,6 +170,7 @@ def make_dataloader(
     open_segments: int | None = None,
     image_format: str | None = None,
     shm_ring: bool | None = None,
+    run_chunks: int | None = None,
 ) -> DataLoader[Batch] | DeviceLoader | RingLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
 
@@ -182,6 +185,10 @@ def make_dataloader(
         many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
         repeat fewer chunks from step to step.
+    run_chunks: consecutive video chunks a segment covers under "interleave". None (default):
+        one, or more when `delta_timestamps` make samples need camera frames of neighbouring
+        chunks (see `GsxFrameDataset.chunks_per_run`). Longer runs decode fewer frames twice
+        but keep an episode in the shuffle for longer.
     num_replicas, rank: split the samples across processes for distributed training. Left
         unset, they come from `torch.distributed` or torchrun's environment (see
         `gripstream.loader.distributed`), so under `torchrun` each rank gets its own share and
@@ -259,6 +266,7 @@ def make_dataloader(
         mp_context,
         collate_fn,
         open_segments,
+        run_chunks,
     )
     if ring is not None:
         from gripstream.loader.ring import RingLoader
@@ -294,6 +302,7 @@ def _make_dataloader(
     mp_context: str | None,
     collate_fn: Any = None,
     open_segments: int | None = None,
+    run_chunks: int | None = None,
 ) -> DataLoader[Batch]:
     sampler: Any
     if isinstance(dataset, MixtureDataset) and shuffle == "interleave":
@@ -301,6 +310,7 @@ def _make_dataloader(
             batch_size,
             num_workers,
             open_segments=open_segments,
+            run_chunks=run_chunks,
             seed=seed,
             drop_last=drop_last,
             num_replicas=num_replicas,
@@ -351,6 +361,7 @@ def _make_dataloader(
                 batch_size,
                 num_workers,
                 open_segments=open_segments,
+                run_chunks=run_chunks,
                 seed=seed,
                 drop_last=drop_last,
                 num_replicas=num_replicas,
