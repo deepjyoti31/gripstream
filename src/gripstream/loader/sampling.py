@@ -26,7 +26,7 @@ class FrameIndex:
         self.lengths = np.asarray([lengths[int(e)] for e in self.episodes], dtype=np.int64)
         self.starts = np.concatenate([[0], np.cumsum(self.lengths)]).astype(np.int64)
         # where each entry starts in its stored episode (pieces of edited episodes)
-        self.offsets = np.zeros(len(self.episodes), dtype=np.int64)
+        self.offsets: npt.NDArray[np.int64] = np.zeros(len(self.episodes), dtype=np.int64)
 
     @classmethod
     def from_pieces(
