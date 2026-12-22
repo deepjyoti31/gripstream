@@ -7,6 +7,21 @@ its own version (see `docs/FORMAT.md`).
 
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
+### Changed
+- Large episode counts (M56): the cost of a sample and of starting an epoch no longer grows
+  with the dataset. Samples do not copy the manifest's episode list, samplers plan batches as
+  they are read, and readers keep a shard's episode index packed. At 100,000 episodes and
+  12.5 M frames, against the version before: a cached low-dim sample takes 13 us instead of
+  1,160, an interleaved epoch starts in 0.07 s and 43 MB instead of 8.6 s and 770 MB, and a
+  worker that has read 20,000 episodes holds 42 MB for them instead of 174
+  (`benchmarks/m56_many_episodes.py`).
+- **The sample order for a given seed changes once** (M56) for the `interleave`, `chunk` and
+  `block` shuffles and for mixtures, and for `make_dataloader(shuffle="global")` in one process
+  from the second epoch on. Every sample still appears once per epoch, in an order fixed by
+  seed, epoch and rank. The other orders are unchanged.
+- `gripstream.loader.interleave_batches` returns an iterator instead of a list (M56);
+  `block_shuffle` takes `start` and `stop`.
+
 ### Added
 - Checked reads (M55, shard format v7): shards store a CRC32 for every block a reader fetches
   and for their footer, and every read is checked. Damaged bytes raise

@@ -1,9 +1,15 @@
-"""Index maths and samplers shared by loaders (no torch dependency)."""
+"""Index maths and samplers shared by loaders (no torch dependency).
+
+Samplers plan an epoch as it is read: what they hold up front is a few numbers per episode or
+video segment (or, for a global shuffle, four bytes per sample), never a Python list of every
+index, so starting an epoch costs about the same for a thousand and a million episodes.
+"""
 
 from __future__ import annotations
 
 import heapq
-from collections.abc import Iterator, Sequence
+import itertools
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -68,24 +74,80 @@ def nearest_indices(
     return idx, pad
 
 
+_RUN = 4096  # indices turned into Python ints, and random numbers drawn, at a time
+
+
+def _ints(ids: npt.NDArray[Any]) -> Iterator[int]:
+    """The values of an array as Python ints, converted a run at a time."""
+    for a in range(0, len(ids), _RUN):
+        yield from ids[a : a + _RUN].tolist()
+
+
+def _seeds(rng: np.random.Generator, n: int) -> list[int]:
+    """Seeds for `n` parts of an epoch that are shuffled on their own."""
+    out: list[int] = rng.integers(0, 2**63, size=n).tolist()
+    return out
+
+
 def block_shuffle(
-    index: FrameIndex, block_episodes: int, rng: np.random.Generator
+    index: FrameIndex,
+    block_episodes: int,
+    rng: np.random.Generator,
+    start: int = 0,
+    stop: int | None = None,
 ) -> Iterator[int]:
     """Shuffle episode order, then shuffle frames inside windows of `block_episodes` episodes.
 
     Nearby samples then share decoded video chunks, so the reader cache hits far more often
-    than with a fully global shuffle, while batches still mix several episodes.
+    than with a fully global shuffle, while batches still mix several episodes. `start` and
+    `stop` give part of the order (a rank's share) without shuffling the blocks before it.
     """
     order = rng.permutation(len(index.episodes))
-    for b in range(0, len(order), block_episodes):
-        ids = np.concatenate([np.arange(*_bounds(index, k)) for k in order[b : b + block_episodes]])
-        rng.shuffle(ids)
-        yield from (int(i) for i in ids)
+    firsts = np.arange(0, len(order), block_episodes)
+    seeds = _seeds(rng, len(firsts))
+    if not len(order):
+        return
+    ends = np.cumsum(np.add.reduceat(index.lengths[order], firsts))
+    stop = int(ends[-1]) if stop is None else min(stop, int(ends[-1]))
+    for b in range(int(np.searchsorted(ends, start, side="right")), len(firsts)):
+        begin = int(ends[b - 1]) if b else 0
+        if begin >= stop:
+            return
+        ks = order[firsts[b] : firsts[b] + block_episodes]
+        ids = np.concatenate([np.arange(index.starts[k], index.starts[k + 1]) for k in ks])
+        np.random.default_rng(seeds[b]).shuffle(ids)
+        yield from _ints(ids[max(0, start - begin) : stop - begin])
 
 
-def _bounds(index: FrameIndex, k: int) -> tuple[int, int]:
-    r = index.episode_range(int(k))
-    return r.start, r.stop
+def _segments(
+    index: FrameIndex, episodes: Sequence[int] | None, segment_len: int
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
+    """(start, stop) sample indices of every episode cut into runs of `segment_len` frames.
+    `episodes` limits them to these positions of `index` (default: all)."""
+    pick = slice(None) if episodes is None else np.asarray(episodes, dtype=np.int64)
+    first, length = index.starts[:-1][pick], index.lengths[pick]
+    counts = -(-length // segment_len)
+    # number the segments of each episode 0, 1, 2, ...
+    starts = np.arange(int(counts.sum()), dtype=np.int64)
+    starts -= np.repeat(np.cumsum(counts) - counts, counts)
+    starts *= segment_len
+    starts += np.repeat(first, counts)
+    stops = np.minimum(starts + segment_len, np.repeat(first + length, counts))
+    return starts, stops
+
+
+def _in_turn(lanes: Sequence[Iterator[list[int]]]) -> Iterator[list[int]]:
+    """One batch of every lane in turn, the order in which loaders hand batches to their
+    workers; lanes that have run out are left out."""
+    live = list(lanes)
+    while live:
+        still = []
+        for lane in live:
+            batch = next(lane, None)
+            if batch is not None:
+                yield batch
+                still.append(lane)
+        live = still
 
 
 def segment_batches(
@@ -97,7 +159,7 @@ def segment_batches(
     batch_size: int,
     rng: np.random.Generator,
     drop_last: bool = True,
-) -> list[list[int]]:
+) -> Iterator[list[int]]:
     """Batches that keep each video chunk in one worker's cache while it is used.
 
     Episodes are cut into segments of `segment_len` frames (one video GOP), segments are
@@ -106,32 +168,30 @@ def segment_batches(
     GOP is decoded once and then served from cache to every sample that falls in it. Lane
     batches are interleaved round-robin, the order in which DataLoader hands batches to its
     workers, so every batch lands on the worker that already holds its chunks. `episodes`
-    limits sampling to these positions of `index` (default: all).
+    limits sampling to these positions of `index` (default: all). Batches are planned as they
+    are asked for.
     """
-    segs: list[tuple[int, int]] = []
-    for k in range(len(index.episodes)) if episodes is None else episodes:
-        r = index.episode_range(k)
-        segs.extend((s, min(s + segment_len, r.stop)) for s in range(r.start, r.stop, segment_len))
-    order = rng.permutation(len(segs))
-    per_lane: list[list[list[int]]] = []
-    for lane in range(lanes):
-        mine = order[lane::lanes]
-        batches: list[list[int]] = []
+    starts, stops = _segments(index, episodes, segment_len)
+    order = rng.permutation(len(starts))
+
+    def lane_batches(mine: npt.NDArray[np.int64], seed: int) -> Iterator[list[int]]:
+        lane_rng = np.random.default_rng(seed)
         left: npt.NDArray[Any] = np.zeros(0, dtype=np.int64)
         for p in range(0, len(mine), pool_segments):
-            ids = np.concatenate([np.arange(*segs[j]) for j in mine[p : p + pool_segments]])
-            rng.shuffle(ids)
+            pool = mine[p : p + pool_segments]
+            spans = zip(starts[pool].tolist(), stops[pool].tolist(), strict=True)
+            ids = np.concatenate([np.arange(a, b) for a, b in spans])
+            lane_rng.shuffle(ids)
             ids = np.concatenate([left, ids])
             full = len(ids) - len(ids) % batch_size
-            batches.extend(ids[b : b + batch_size].tolist() for b in range(0, full, batch_size))
+            for b in range(0, full, batch_size):
+                yield ids[b : b + batch_size].tolist()
             left = ids[full:]
         if len(left) and not drop_last:
-            batches.append(left.tolist())
-        per_lane.append(batches)
-    out: list[list[int]] = []
-    for i in range(max((len(b) for b in per_lane), default=0)):
-        out.extend(b[i] for b in per_lane if i < len(b))
-    return out
+            yield left.tolist()
+
+    seeds = _seeds(rng, lanes)
+    return _in_turn([lane_batches(order[lane::lanes], seeds[lane]) for lane in range(lanes)])
 
 
 def rank_split(
@@ -164,11 +224,17 @@ def rank_split(
     return out
 
 
-def _take(order: Sequence[int] | npt.NDArray[np.int64], span: tuple[int, int]) -> list[int]:
-    """order[start:stop], wrapping around past the end."""
+def _walk(
+    span: tuple[int, int], n: int, part: Callable[[int, int], Iterator[int]]
+) -> Iterator[int]:
+    """Entries [start, stop) of an order of `n` samples, wrapping around past the end.
+    `part(a, b)` gives entries [a, b) of it."""
     start, stop = span
-    n = len(order)
-    return [int(order[i % n]) for i in range(start, stop)] if n else []
+    while n and start < stop:
+        a = start % n
+        b = min(n, a + stop - start)
+        yield from part(a, b)
+        start += b - a
 
 
 class BlockSampler:
@@ -212,9 +278,12 @@ class BlockSampler:
         return stop - start
 
     def __iter__(self) -> Iterator[int]:
-        rng = np.random.default_rng((self.seed, self.epoch))
-        order = list(block_shuffle(self.index, self.block_episodes, rng))
-        return iter(_take(order, self._span()))
+        index, block, key = self.index, self.block_episodes, (self.seed, self.epoch)
+
+        def part(a: int, b: int) -> Iterator[int]:
+            return block_shuffle(index, block, np.random.default_rng(key), a, b)
+
+        return _walk(self._span(), len(index), part)
 
 
 def interleave_batches(
@@ -226,7 +295,7 @@ def interleave_batches(
     batch_size: int,
     rng: np.random.Generator,
     drop_last: bool = True,
-) -> list[list[int]]:
+) -> Iterator[list[int]]:
     """Batches that read many video chunks side by side, each one forward only.
 
     Episodes are cut into segments of `segment_len` frames (one video GOP), segments are
@@ -237,43 +306,40 @@ def interleave_batches(
     many episodes, while each segment's frames are read in order, so a worker decodes every
     frame once with a forward-only decoder per open segment (`GsxDataset.set_video_access`).
     Lane batches are interleaved round-robin, as DataLoader hands batches to its workers.
+    Batches are planned as they are asked for.
     """
-    segs: list[tuple[int, int]] = []
-    for k in range(len(index.episodes)) if episodes is None else episodes:
-        r = index.episode_range(k)
-        segs.extend((s, min(s + segment_len, r.stop)) for s in range(r.start, r.stop, segment_len))
-    order = rng.permutation(len(segs))
-    per_lane: list[list[list[int]]] = []
+    starts, stops = _segments(index, episodes, segment_len)
+    order = rng.permutation(len(starts))
     k_open = max(1, int(open_segments))
-    for lane in range(lanes):
-        queue = [segs[j] for j in order[lane::lanes]]
-        total = sum(b - a for a, b in queue)
-        ids = np.empty(total, dtype=np.int64)
-        pos = [a for a, _ in queue[:k_open]]
-        end = [b for _, b in queue[:k_open]]
+
+    def lane_batches(mine: npt.NDArray[np.int64], seed: int) -> Iterator[list[int]]:
+        lane_rng = np.random.default_rng(seed)
+        pos, end = starts[mine[:k_open]].tolist(), stops[mine[:k_open]].tolist()
         nxt = len(pos)
-        picks = rng.random(total)  # one uniform draw per sample, scaled to the open count
-        for n in range(total):
-            j = int(picks[n] * len(pos))
-            ids[n] = pos[j]
-            pos[j] += 1
-            if pos[j] >= end[j]:
-                if nxt < len(queue):
-                    pos[j], end[j] = queue[nxt]
-                    nxt += 1
-                else:  # nothing left to open: drop this slot
-                    pos[j], end[j] = pos[-1], end[-1]
-                    pos.pop()
-                    end.pop()
-        full = total - total % batch_size
-        batches = [ids[b : b + batch_size].tolist() for b in range(0, full, batch_size)]
-        if full < total and not drop_last:
-            batches.append(ids[full:].tolist())
-        per_lane.append(batches)
-    out: list[list[int]] = []
-    for i in range(max((len(b) for b in per_lane), default=0)):
-        out.extend(b[i] for b in per_lane if i < len(b))
-    return out
+        batch: list[int] = []
+        while pos:
+            for u in lane_rng.random(_RUN).tolist():  # one draw per sample, scaled to the count
+                j = int(u * len(pos))
+                batch.append(pos[j])
+                pos[j] += 1
+                if pos[j] >= end[j]:
+                    if nxt < len(mine):
+                        pos[j], end[j] = int(starts[mine[nxt]]), int(stops[mine[nxt]])
+                        nxt += 1
+                    else:  # nothing left to open: drop this slot
+                        pos[j], end[j] = pos[-1], end[-1]
+                        pos.pop()
+                        end.pop()
+                if len(batch) == batch_size:
+                    yield batch
+                    batch = []
+                if not pos:
+                    break
+        if batch and not drop_last:
+            yield batch
+
+    seeds = _seeds(rng, lanes)
+    return _in_turn([lane_batches(order[lane::lanes], seeds[lane]) for lane in range(lanes)])
 
 
 class ChunkBatchSampler:
@@ -330,6 +396,8 @@ class ChunkBatchSampler:
         self.rank = rank
         self._split: list[list[int]] = []
         self._split_key: tuple[int, int] | None = None
+        self._counts: dict[int, int] = {}  # batches per rank, for the epoch of `_counts_key`
+        self._counts_key: tuple[int, int] | None = None
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
@@ -355,7 +423,7 @@ class ChunkBatchSampler:
 
     def _lane_batches(
         self, episodes: list[int] | None, rng: np.random.Generator
-    ) -> list[list[int]]:
+    ) -> Iterator[list[int]]:
         return segment_batches(
             self.index,
             episodes,
@@ -367,39 +435,32 @@ class ChunkBatchSampler:
             self.drop_last,
         )
 
-    def _batches(self) -> list[list[int]]:
-        rng = np.random.default_rng((self.seed, self.epoch))
-        episodes = self._rank_episodes(self.rank)
-        batches = self._lane_batches(episodes, rng)
-        if self.num_replicas == 1 or not batches:
-            return batches
-        return _even_out(batches, len(self))
-
     def _count(self, rank: int) -> int:
-        """Batches `rank` would make this epoch, from the same random draws as `_batches`."""
-        rng = np.random.default_rng((self.seed, self.epoch))
-        episodes = self._rank_episodes(rank)
-        lengths = []
-        for k in range(len(self.index.episodes)) if episodes is None else episodes:
-            n = int(self.index.lengths[k])
-            full, rest = divmod(n, self.segment_len)
-            lengths.extend([self.segment_len] * full + ([rest] if rest else []))
-        seg = np.asarray(lengths, dtype=np.int64)
-        order = rng.permutation(len(seg))
-        total = 0
-        for lane in range(self.lanes):
-            frames = int(seg[order[lane :: self.lanes]].sum())
-            total += frames // self.batch_size if self.drop_last else -(-frames // self.batch_size)
-        return total
+        """Batches `rank` makes this epoch: its lanes get the segments the first random draw
+        of `_lane_batches` deals them."""
+        key = (self.seed, self.epoch)
+        if self._counts_key != key:
+            self._counts, self._counts_key = {}, key
+        if rank not in self._counts:
+            starts, stops = _segments(self.index, self._rank_episodes(rank), self.segment_len)
+            order = np.random.default_rng(key).permutation(len(starts))
+            frames = [
+                int((stops - starts)[order[a :: self.lanes]].sum()) for a in range(self.lanes)
+            ]
+            size = self.batch_size
+            self._counts[rank] = sum(n // size if self.drop_last else -(-n // size) for n in frames)
+        return self._counts[rank]
 
     def __len__(self) -> int:
-        if self.num_replicas == 1:
-            return self._count(0)
         counts = [self._count(r) for r in range(self.num_replicas)]
         return min(counts) if self.drop_last else max(counts)
 
     def __iter__(self) -> Iterator[list[int]]:
-        return iter(self._batches())
+        rng = np.random.default_rng((self.seed, self.epoch))
+        batches = self._lane_batches(self._rank_episodes(self.rank), rng)
+        if self.num_replicas == 1:
+            return batches
+        return _even_out(batches, self._count(self.rank), len(self), self.lanes)
 
 
 OPEN_SEGMENT_BYTES = 512 * 1024 * 1024  # decoder state an interleaving worker may hold
@@ -460,7 +521,7 @@ class InterleaveBatchSampler(ChunkBatchSampler):
 
     def _lane_batches(
         self, episodes: list[int] | None, rng: np.random.Generator
-    ) -> list[list[int]]:
+    ) -> Iterator[list[int]]:
         if self.on_device:
             return super()._lane_batches(episodes, rng)
         return interleave_batches(
@@ -475,13 +536,20 @@ class InterleaveBatchSampler(ChunkBatchSampler):
         )
 
 
-def _even_out(batches: list[list[int]], target: int) -> list[list[int]]:
-    """Exactly `target` batches: drop the extra ones, or split the last batches in two (from
-    the end, so earlier batches keep their worker) until there are enough. A share too small
-    to split that far repeats single samples."""
-    if len(batches) >= target:
-        return batches[:target]
+def _even_out(
+    batches: Iterator[list[int]], count: int, target: int, lanes: int
+) -> Iterator[list[int]]:
+    """Exactly `target` batches out of the `count` that `batches` holds: the first ones, or
+    all of them with the last ones split in two (so earlier batches keep their worker) until
+    there are enough. A share too small to split that far repeats single samples."""
+    if count >= target or count == 0:
+        yield from itertools.islice(batches, target)
+        return
+    # only the last batch of a lane can be too small to split, so this tail has enough
+    tail = min(count, target - count + lanes)
+    yield from itertools.islice(batches, count - tail)
     out = list(batches)
+    target -= count - tail
     j = len(out) - 1
     while len(out) < target and j >= 0:
         b = out[j]
@@ -492,8 +560,8 @@ def _even_out(batches: list[list[int]], target: int) -> list[list[int]]:
         if j < 0 and len(out) < target and any(len(x) >= 2 for x in out):
             j = len(out) - 1  # another round of splits
     while len(out) < target:
-        out.append(out[len(out) % len(batches)][:1])
-    return out
+        out.append(out[len(out) % tail][:1])
+    yield from out
 
 
 class RandomSampler:
@@ -534,10 +602,10 @@ class RandomSampler:
         return stop - start
 
     def __iter__(self) -> Iterator[int]:
-        rng = np.random.default_rng((self.seed, self.epoch))
-        if self.num_replicas == 1:
-            return iter(rng.permutation(self.n).tolist())
-        return iter(_take(rng.permutation(self.n), self._span()))
+        order = np.arange(self.n, dtype=np.int32 if self.n < 2**31 else np.int64)
+        np.random.default_rng((self.seed, self.epoch)).shuffle(order)
+        span = (0, self.n) if self.num_replicas == 1 else self._span()
+        return _walk(span, self.n, lambda a, b: _ints(order[a:b]))
 
 
 class SequentialSampler:
@@ -576,7 +644,7 @@ class SequentialSampler:
         return stop - start
 
     def __iter__(self) -> Iterator[int]:
-        return iter(_take(range(self.n), self._span()))
+        return _walk(self._span(), self.n, lambda a, b: iter(range(a, b)))
 
 
 def _check_rank(num_replicas: int, rank: int) -> None:

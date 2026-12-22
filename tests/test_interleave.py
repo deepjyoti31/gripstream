@@ -49,7 +49,7 @@ def compact(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def test_every_sample_once_and_segments_in_order(lanes: int) -> None:
     idx = FrameIndex(LENGTHS)
     rng = np.random.default_rng(0)
-    batches = interleave_batches(idx, None, 10, 4, lanes, 6, rng, drop_last=False)
+    batches = list(interleave_batches(idx, None, 10, 4, lanes, 6, rng, drop_last=False))
     flat = [i for b in batches for i in b]
     assert sorted(flat) == list(range(len(idx)))
     # within a lane, the frames of each segment come in increasing order
@@ -62,9 +62,9 @@ def test_every_sample_once_and_segments_in_order(lanes: int) -> None:
             assert last.get(seg, -1) < i
             last[seg] = i
     same = interleave_batches(idx, None, 10, 4, lanes, 6, np.random.default_rng(0), False)
-    assert same == batches
+    assert list(same) == batches
     other = interleave_batches(idx, None, 10, 4, lanes, 6, np.random.default_rng(1), False)
-    assert other != batches
+    assert list(other) != batches
 
 
 def test_batches_mix_episodes() -> None:

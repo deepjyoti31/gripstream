@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import struct
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any
 
@@ -142,12 +142,50 @@ class ShardFileWriter:
         return size
 
 
-def read_footer_ranged(read: Callable[[int, int], bytes], size: int, name: str) -> dict[str, Any]:
-    """Footer of a shard read through `read(offset, length)` (local or remote ranged reads).
+class EpisodeTable:
+    """The episodes of a shard footer, unpacked one at a time when asked for.
 
-    From format v7 the footer is checked against its CRC32, and its `"blocks"` hold the table
-    for `BlockSums`; footers of older shards have no `"blocks"`.
+    A shard can hold tens of thousands of short episodes. Unpacked, their entries take about
+    ten times the memory of the packed footer, in every loader worker.
     """
+
+    def __init__(self, packed: bytes) -> None:
+        self._packed = b""
+        self._ends = np.zeros(1, np.int64)  # where the entries start and end in `packed`
+        self.fields: dict[str, Any] = {}  # the rest of the footer
+        u = _msgpack().Unpacker(raw=False, max_buffer_size=max(1, len(packed)))
+        u.feed(packed)
+        for _ in range(u.read_map_header()):
+            key = u.unpack()
+            if key != "episodes":
+                self.fields[key] = u.unpack()
+                continue
+            n = u.read_array_header()
+            self._ends = np.empty(n + 1, np.int64)
+            self._ends[0] = u.tell()
+            for i in range(n):
+                u.skip()
+                self._ends[i + 1] = u.tell()
+            a, b = int(self._ends[0]), int(self._ends[-1])
+            self._packed = packed[a:b]
+            self._ends -= a
+
+    def __len__(self) -> int:
+        return len(self._ends) - 1
+
+    def __getitem__(self, i: int) -> dict[str, Any]:
+        if not 0 <= i < len(self):
+            raise IndexError(i)
+        entry = self._packed[int(self._ends[i]) : int(self._ends[i + 1])]
+        out: dict[str, Any] = _msgpack().unpackb(entry, raw=False)
+        return out
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return (self[i] for i in range(len(self)))
+
+
+def _footer_bytes(read: Callable[[int, int], bytes], size: int, name: str) -> tuple[int, bytes]:
+    """(format version, msgpack map) of a shard's footer, checked against its CRC32 (v7)."""
     header = read(0, _HEADER.size)
     if len(header) != _HEADER.size or header[:4] != MAGIC:
         raise ValueError(f"{name}: not a .gsx shard")
@@ -165,20 +203,39 @@ def read_footer_ranged(read: Callable[[int, int], bytes], size: int, name: str) 
     packed = data[:length]
     if crc_bytes and data[length:] != _U32.pack(zlib.crc32(packed, zlib.crc32(header))):
         raise CorruptShardError(f"{name}: checksum mismatch in the shard footer")
-    footer: dict[str, Any] = _msgpack().unpackb(packed, raw=False)
+    return version, packed
+
+
+def _drop_unchecked_blocks(version: int, footer: dict[str, Any], name: str) -> None:
+    """Only trust a block table whose footer was checked."""
     if version < CHECKED_VERSION:
         if int(footer.get("version", 0)) >= CHECKED_VERSION:
             raise CorruptShardError(f"{name}: damaged shard (header and footer versions differ)")
         footer.pop("blocks", None)
-    return footer
+
+
+def read_episode_table(
+    read: Callable[[int, int], bytes], size: int, name: str
+) -> tuple[EpisodeTable, BlockSums | None]:
+    """Episodes and checksums of a shard read through `read(offset, length)` (local or remote
+    ranged reads). Shards from before format v7 have no checksums (None)."""
+    version, packed = _footer_bytes(read, size, name)
+    table = EpisodeTable(packed)
+    _drop_unchecked_blocks(version, table.fields, name)
+    blocks = table.fields.pop("blocks", None)
+    return table, BlockSums(blocks) if blocks is not None else None
 
 
 def read_footer(path: str | Path) -> dict[str, Any]:
-    """Footer of a local shard file (see `read_footer_ranged`)."""
+    """The whole footer of a local shard file. From format v7 it is checked against its CRC32,
+    and its `"blocks"` hold the table for `BlockSums`."""
     with open(path, "rb") as f:
 
         def read(offset: int, length: int) -> bytes:
             f.seek(offset)
             return f.read(length)
 
-        return read_footer_ranged(read, Path(path).stat().st_size, str(path))
+        version, packed = _footer_bytes(read, Path(path).stat().st_size, str(path))
+    footer: dict[str, Any] = _msgpack().unpackb(packed, raw=False)
+    _drop_unchecked_blocks(version, footer, str(path))
+    return footer

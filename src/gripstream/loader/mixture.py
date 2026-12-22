@@ -19,6 +19,7 @@ with that source's own `norm_stats.json`. Every sample gains `dataset_index`.
 from __future__ import annotations
 
 import fnmatch
+import itertools
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
@@ -332,22 +333,27 @@ class MixtureSampler:
 
     def choices(self, rng: np.random.Generator) -> npt.NDArray[np.int64]:
         """Source of each sample of the epoch, before splitting across ranks."""
-        w = self.dataset.weights
-        n = self.num_samples
-        if self.mode == "random":
-            return rng.choice(len(w), size=n, p=w).astype(np.int64)
-        picks = np.empty(n, dtype=np.int64)
-        credit = np.zeros(len(w))
-        for t in range(n):
-            credit += w
-            d = int(np.argmax(credit))
-            credit[d] -= 1.0
-            picks[t] = d
-        for s in range(0, n, self.window):
-            rng.shuffle(picks[s : s + self.window])
-        return picks
+        return np.concatenate([np.zeros(0, np.int64), *self._windows(rng)])
 
-    def _source_stream(self, d: int) -> Iterator[int]:
+    def _windows(self, rng: np.random.Generator) -> Iterator[npt.NDArray[np.int64]]:
+        """`choices`, one window at a time."""
+        w = self.dataset.weights
+        credit = np.zeros(len(w))
+        for s in range(0, self.num_samples, self.window):
+            n = min(self.window, self.num_samples - s)
+            if self.mode == "random":
+                yield rng.choice(len(w), size=n, p=w).astype(np.int64)
+                continue
+            picks = np.empty(n, dtype=np.int64)
+            for t in range(n):
+                credit += w
+                d = int(np.argmax(credit))
+                credit[d] -= 1.0
+                picks[t] = d
+            rng.shuffle(picks)
+            yield picks
+
+    def _source_stream(self, d: int, epoch: int) -> Iterator[int]:
         src = self.dataset.sources[d]
         if len(src) == 0:
             return
@@ -358,15 +364,14 @@ class MixtureSampler:
             sampler = RandomSampler(src, seed=self.seed + 1000003 * (d + 1))
         rounds = 0
         while True:  # pass k of source d in epoch e is the sampler's epoch e * 1009 + k
-            sampler.set_epoch(self.epoch * 1009 + rounds)
+            sampler.set_epoch(epoch * 1009 + rounds)
             yield from sampler
             rounds += 1
 
     def __iter__(self) -> Iterator[int]:
         rng = np.random.default_rng((self.seed, self.epoch))
-        picks = self.choices(rng)
-        streams = [self._source_stream(d) for d in range(len(self.dataset.sources))]
-        offsets = self.dataset.offsets
-        order = [int(offsets[d]) + next(streams[d]) for d in picks.tolist()]
-        per_rank = len(order) // self.num_replicas
-        return iter(order[self.rank * per_rank : (self.rank + 1) * per_rank])
+        streams = [self._source_stream(d, self.epoch) for d in range(len(self.dataset.sources))]
+        offsets = self.dataset.offsets.tolist()
+        order = (offsets[d] + next(streams[d]) for w in self._windows(rng) for d in w.tolist())
+        per_rank = self.num_samples // self.num_replicas
+        return itertools.islice(order, self.rank * per_rank, (self.rank + 1) * per_rank)

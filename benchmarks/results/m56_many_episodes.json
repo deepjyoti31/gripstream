@@ -1,0 +1,133 @@
+{
+  "dataset": "pusht_v7",
+  "sizes": {
+    "200": {
+      "sample": {
+        "cached_us": 13.6,
+        "new_episode_us": 323.5
+      },
+      "plan": {
+        "interleave": {
+          "first_batch_s": 0.008,
+          "peak_mb": 3.2,
+          "len_s": 0.0
+        },
+        "chunk": {
+          "first_batch_s": 0.012,
+          "peak_mb": 3.1,
+          "len_s": 0.0
+        },
+        "block": {
+          "first_batch_s": 0.006,
+          "peak_mb": 3.0,
+          "len_s": 0.0
+        },
+        "global": {
+          "first_batch_s": 0.007,
+          "peak_mb": 3.0,
+          "len_s": 0.0
+        },
+        "in order": {
+          "first_batch_s": 0.0,
+          "peak_mb": 0.1,
+          "len_s": 0.0
+        }
+      },
+      "memory": {
+        "episodes": 200,
+        "kb_per_episode": 8.4
+      },
+      "epoch": {
+        "frames": 24892,
+        "every_sample_once": true,
+        "same_order_again": true,
+        "us_per_sample": 0.71
+      }
+    },
+    "100000": {
+      "sample": {
+        "cached_us": 12.6,
+        "new_episode_us": 494.0
+      },
+      "plan": {
+        "interleave": {
+          "first_batch_s": 0.07,
+          "peak_mb": 43.1,
+          "len_s": 0.08
+        },
+        "chunk": {
+          "first_batch_s": 0.073,
+          "peak_mb": 42.9,
+          "len_s": 0.074
+        },
+        "block": {
+          "first_batch_s": 0.012,
+          "peak_mb": 3.0,
+          "len_s": 0.0
+        },
+        "global": {
+          "first_batch_s": 0.859,
+          "peak_mb": 49.7,
+          "len_s": 0.0
+        },
+        "in order": {
+          "first_batch_s": 0.0,
+          "peak_mb": 0.0,
+          "len_s": 0.0
+        }
+      },
+      "memory": {
+        "episodes": 20000,
+        "kb_per_episode": 2.17
+      },
+      "epoch": {
+        "frames": 12451117,
+        "every_sample_once": true,
+        "same_order_again": true,
+        "us_per_sample": 0.47
+      }
+    }
+  },
+  "sample_ratio": {
+    "cached_us": 0.93,
+    "new_episode_us": 1.53
+  },
+  "baseline": {
+    "episodes": 100000,
+    "sample": {
+      "cached_us": 1161.5,
+      "new_episode_us": 4210.8
+    },
+    "plan": {
+      "interleave": {
+        "first_batch_s": 8.624,
+        "peak_mb": 768.0,
+        "len_s": 0.152
+      },
+      "chunk": {
+        "first_batch_s": 3.919,
+        "peak_mb": 674.0,
+        "len_s": 0.177
+      },
+      "block": {
+        "first_batch_s": 2.183,
+        "peak_mb": 573.1,
+        "len_s": 0.0
+      },
+      "global": {
+        "first_batch_s": 1.177,
+        "peak_mb": 572.7,
+        "len_s": 0.0
+      },
+      "in order": {
+        "first_batch_s": 1.204,
+        "peak_mb": 475.2,
+        "len_s": 0.0
+      }
+    },
+    "memory": {
+      "episodes": 20000,
+      "kb_per_episode": 8.92
+    }
+  }
+}

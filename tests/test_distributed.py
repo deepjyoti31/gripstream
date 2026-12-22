@@ -142,7 +142,7 @@ def test_chunk_sampler_count_matches_batches(drop_last: bool, lanes: int) -> Non
             assert len(s) == len(list(s))
             rng = np.random.default_rng((seed, epoch))
             ref = segment_batches(ds.index, None, 5, 2, lanes, 4, rng, drop_last)
-            assert list(s) == ref
+            assert list(s) == list(ref)
 
 
 @pytest.mark.parametrize("world", [2, 3, 4])
