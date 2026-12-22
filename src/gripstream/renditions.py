@@ -377,7 +377,13 @@ def _rewrite(
     """Rewrite every shard, copying each stream's stored segments and its renditions as
     `edit(dataset, position, stream, footer meta, shard writer)` returns them."""
     from gripstream.format.reader import GsxDataset
-    from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_footer
+    from gripstream.format.shard import (
+        FORMAT_VERSION,
+        ShardFileWriter,
+        read_footer,
+        read_parts,
+    )
+    from gripstream.versioning import check_older_episode
 
     ds = GsxDataset(root, cache_bytes=256 * 1024 * 1024)
     if ds.remote:
@@ -394,6 +400,7 @@ def _rewrite(
             new_eps = []
             for local, ep in enumerate(footer["episodes"]):
                 pos = pos_of[(si, local)]
+                check_older_episode(ds, pos)
                 streams = {}
                 ts_new: dict[tuple[int, int], list[int]] = {}  # shared segments stay shared
                 for name, m in ep["streams"].items():
@@ -404,7 +411,8 @@ def _rewrite(
                     m["timestamps"] = ts_new[ts_key]
                     chunks = []
                     for off, ln, start, count in m.get("chunks", []):
-                        new_off, new_len = writer.append(ds._pread(si, off, ln))
+                        data = ds._pread(si, off, ln)
+                        new_off, new_len = writer.append(data, read_parts(m["kind"], m, data))
                         chunks.append([new_off, new_len, start, count])
                     if "chunks" in m:
                         m["chunks"] = chunks
@@ -424,7 +432,7 @@ def _rewrite(
             raise
         os.replace(tmp, path)
         sh["bytes"] = size
-        ds._footers.pop(si, None)
+        ds._drop_footer(si)
         ds._index.clear()
     manifest["total_bytes"] = int(sum(int(s["bytes"]) for s in manifest["shards"]))
     manifest["version"] = FORMAT_VERSION
@@ -435,6 +443,8 @@ def _rewrite(
 def _copy_renditions(
     ds: Any, si: int, m: dict[str, Any], writer: Any, skip: str | None
 ) -> dict[str, Any]:
+    from gripstream.format.shard import read_parts
+
     out = {}
     for key, r in (m.get("renditions") or {}).items():
         if key == skip:
@@ -442,7 +452,8 @@ def _copy_renditions(
         r = dict(r)
         chunks = []
         for off, ln, start, count in r["chunks"]:
-            new_off, new_len = writer.append(ds._pread(si, off, ln))
+            data = ds._pread(si, off, ln)
+            new_off, new_len = writer.append(data, read_parts(m["kind"], r, data))
             chunks.append([new_off, new_len, start, count])
         r["chunks"] = chunks
         out[key] = r
@@ -460,6 +471,7 @@ def add_rendition(
 ) -> dict[str, Any]:
     """Store a `size` copy of every camera and depth stream (or `streams`) of a packed
     dataset. Full-resolution chunks are copied unchanged. Returns the new manifest."""
+    from gripstream.format.shard import read_parts
     from gripstream.versioning import StreamHasher, _load, lineage_entry, write_manifest
 
     root = Path(root)
@@ -510,12 +522,13 @@ def add_rendition(
             futs.append((fut, start, count))
         hasher = StreamHasher()
         chunks = []
+        rmeta = rendition_meta(m, key, mode)
         for fut, start, count in futs:
             data = fut.result()
             hasher.update(data)
-            off, ln = writer.append(data)
+            off, ln = writer.append(data, read_parts(m["kind"], rmeta, data))
             chunks.append([off, ln, start, count])
-        out[key] = {**rendition_meta(m, key, mode), "chunks": chunks}
+        out[key] = {**rmeta, "chunks": chunks}
         hashes.setdefault(pos, {})[f"{name}@{key}"] = hasher.hexdigest()
         return out
 

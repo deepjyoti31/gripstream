@@ -8,6 +8,17 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Added
+- Checked reads (M55, shard format v7): shards store a CRC32 for every block a reader fetches
+  and for their footer, and every read is checked. Damaged bytes raise
+  `gripstream.format.CorruptShardError`, which names the shard, episode, stream and chunk,
+  instead of returning wrong samples. In format v6, 1,040 of 2,000 single-bit flips on real
+  and synthetic data returned wrong samples with no error; now all 2,000 raise. The checks
+  take 0.2% of loading time and add 0.07% to an SO-101 pack (`benchmarks/m55_checked_reads.py`).
+  Remote datasets first fetch the bytes again, in case the local cache is what is damaged.
+  Fingerprints do not change. Readers still read v0 to v6 shards, without checks; copy a dataset
+  with `gripstream subset` to add checksums. The dataset tools now refuse to copy an episode
+  from an older shard whose bytes do not match its content hash. Older gripstream versions
+  cannot read v7 shards.
 - Shared-memory batch ring (M54): `make_dataloader` moves uint8 (and raw YUV) batches from
   workers through a ring of preallocated shared-memory slots (`BatchRing`, `RingLoader`,
   `shm_ring=`) instead of fresh shared memory per tensor; a slot is reused once every

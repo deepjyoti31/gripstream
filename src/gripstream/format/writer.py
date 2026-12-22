@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from gripstream.format.codecs import encode_array
-from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
+from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_parts
 from gripstream.renditions import rendition_meta, rendition_shape
 from gripstream.schema import IMAGE_KINDS, DatasetSpec, Episode, StreamKind
 from gripstream.stats import StatsAccumulator
@@ -549,9 +549,11 @@ class DatasetWriter:
         for name, s in episode.streams.items():
             hasher = StreamHasher()
 
-            def put(data: bytes, hasher: StreamHasher = hasher) -> tuple[int, int]:
+            def put(
+                data: bytes, parts: list[int] | None = None, hasher: StreamHasher = hasher
+            ) -> tuple[int, int]:
                 hasher.update(data)
-                return shard.append(data)
+                return shard.append(data, parts)
 
             ts64 = s.timestamps.astype(np.float64)
             runs = None
@@ -582,12 +584,13 @@ class DatasetWriter:
             if name in encoded:
                 chunks = []
                 err, tables = 0.0, 0
+                coded = sensor_meta.get(name) or depth_meta.get(name) or {}
                 for fut, start, count in encoded[name]:
                     res = fut.result()
                     if isinstance(res, tuple):  # depth: (bytes, error, table used)
                         res, e, t = res
                         err, tables = max(err, e), tables + t
-                    off, ln = put(res)
+                    off, ln = put(res, read_parts(s.kind.value, coded, res))
                     chunks.append([off, ln, start, count])
                 if name in sensor_meta:
                     meta.update(sensor_meta[name])
@@ -618,15 +621,13 @@ class DatasetWriter:
                 for key, (mode, futs) in renditions[name].items():
                     rh = StreamHasher()
                     rchunks = []
+                    rmeta = rendition_meta(meta, key, mode)
                     for fut, start, count in futs:
                         blob = fut.result()
                         rh.update(blob)
-                        off, ln = shard.append(blob)
+                        off, ln = shard.append(blob, read_parts(s.kind.value, rmeta, blob))
                         rchunks.append([off, ln, start, count])
-                    meta["renditions"][key] = {
-                        **rendition_meta(meta, key, mode),
-                        "chunks": rchunks,
-                    }
+                    meta["renditions"][key] = {**rmeta, "chunks": rchunks}
                     rendition_hashes[f"{name}@{key}"] = rh.hexdigest()
             streams_meta[name] = meta
             hashes[name] = hasher.hexdigest()

@@ -115,3 +115,40 @@ def test_numpy_loader_workers_over_http(site: Any, tmp_path: Path) -> None:
     assert len(batches) == len(want)
     for a, b in zip(batches, want, strict=True):
         _same(a, b)
+
+
+def test_damaged_cache_is_fetched_again(site: Any, tmp_path: Path) -> None:
+    """A checksum mismatch first blames the local cache; only a damaged original raises."""
+    from gripstream.format import CorruptShardError
+
+    base, server = site
+    name = "action"
+    local = GsxDataset(base / "ds")
+    off, ln, _, _ = local._stream(2, name).chunks[0]
+    rel = local.manifest["shards"][0]["file"]
+    want = local.read(2, name)
+
+    def damage(path: Path, pos: int) -> None:
+        raw = bytearray(path.read_bytes())
+        raw[pos] ^= 0x10
+        path.write_bytes(bytes(raw))
+
+    def remote(url: str) -> GsxDataset:
+        return GsxDataset(url, cache_dir=tmp_path / "cache", block_size=512, readahead=0)
+
+    ds = remote(f"{server.url}/ds")
+    np.testing.assert_array_equal(ds.read(2, name), want)
+    cached = ds.store.root / rel
+    ds.close()
+    footer_at = cached.stat().st_size - 200
+    for pos in (off + ln // 2, footer_at):
+        damage(cached, pos)
+        ds = remote(f"{server.url}/ds")
+        np.testing.assert_array_equal(ds.read(2, name), want)
+        ds.close()
+        assert cached.read_bytes()[pos] == (base / "ds" / rel).read_bytes()[pos]  # repaired
+
+    shutil.copytree(base / "ds", base / "bad")
+    damage(base / "bad" / rel, off + ln // 2)
+    with pytest.raises(CorruptShardError, match="episode 2, stream 'action', chunk 0"):
+        remote(f"{server.url}/bad").read(2, name)

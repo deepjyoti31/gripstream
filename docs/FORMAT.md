@@ -1,6 +1,6 @@
-# .gsx dataset format (v3)
+# .gsx dataset format (v7)
 
-Status: v4, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
+Status: v7, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION` in
 `format/shard.py` and is recorded under [Version history](#version-history).
 
 ## Dataset folder
@@ -135,14 +135,17 @@ All integers little-endian.
 ```
 header    b"GSX0" | u16 format version | u16 flags | u32 reserved
 segments  raw bytes, back to back
-footer    msgpack map
+footer    msgpack map | u32 CRC32 of the header and the map (v7)
 trailer   u64 footer offset | u64 footer length | b"GSX0"
 ```
+
+The footer length in the trailer counts the msgpack map only.
 
 Footer:
 
 ```
-{"version": 1,
+{"version": 7,
+ "blocks": bytes,                                 (v7; see Checksums)
  "episodes": [
    {"index": int, "task": str | null, "length": int,
     "streams": {
@@ -193,6 +196,28 @@ Camera and depth streams (v3) may add renditions, each with its own chunks in th
                            ...the stream's depth fields,
                            "chunks": [[offset, length, first sample, sample count], ...]}}
 ```
+
+### Checksums
+
+`"blocks"` (v7) holds one entry per stored block, in file order:
+
+```
+u32 length | u32 CRC32 of the block's bytes
+```
+
+Blocks lie back to back from the end of the header (offset 16) to the footer, so the lengths
+give their offsets and every stored byte belongs to one block. A block is the smallest range a
+reader fetches. That is a whole segment, except in chunks with `"intra": true` (FFV1 depth and
+tactile), which readers fetch in part: there the chunk's header (depth value table, extradata
+and packet sizes) is one block and each packet another.
+
+Readers check every block they use and raise `CorruptShardError`, which names the shard,
+episode, stream and chunk, instead of returning samples decoded from damaged bytes. CRC32 is
+the one zlib and PNG use (`zlib.crc32`); it is there to catch accidental damage, not deliberate
+changes. The block table is not part of the content hashes or the fingerprint, so a dataset
+keeps its fingerprint when the dataset tools copy it from an older format. Shards from before v7 have no checksums:
+they are read unchecked, and the tools compare their episodes with the manifest's hashes before
+copying them.
 
 ## Segment codecs
 
@@ -605,6 +630,10 @@ fingerprint do not include renditions; `rendition_hashes` cover each rendition's
 same way.
 
 ## Version history
+
+- v7: checksums. The footer gains `"blocks"`, the length and CRC32 of every stored block, and
+  is followed by a CRC32 of its own (see [Checksums](#checksums)). Segments are stored as in
+  v6, so content hashes and fingerprints do not change. Readers still read v0 to v6 shards.
 
 - v6: low-dim, points, tactile and audio zstd segments and timestamps may use the delta
   layout (`GSD1` header, see [Segment codecs](#segment-codecs)); streams of one episode with

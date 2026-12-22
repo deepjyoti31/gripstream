@@ -96,21 +96,22 @@ def write_manifest(root: str | Path, manifest: dict[str, Any]) -> None:
 # -- computing and checking ------------------------------------------------------------------
 
 
-def stream_hashes(ds: Any, ep: int) -> dict[str, str]:
-    """Hash every stream of one episode of a `GsxDataset` from its stored bytes."""
+def stream_hashes(ds: Any, ep: int, check: bool = True) -> dict[str, str]:
+    """Hash every stream of one episode of a `GsxDataset` from its stored bytes. `check` False
+    hashes the bytes as they are, damaged or not (see `GsxDataset._pread`)."""
     footer = ds._episode_footer(ep)
     shard = int(ds.manifest["episodes"][ep]["shard"])
     out = {}
     for name, m in footer["streams"].items():
         h = StreamHasher()
-        h.update(ds._pread(shard, int(m["timestamps"][0]), int(m["timestamps"][1])))
+        h.update(ds._pread(shard, int(m["timestamps"][0]), int(m["timestamps"][1]), check))
         for off, ln, _, _ in m.get("chunks", []):
-            h.update(ds._pread(shard, int(off), int(ln)))
+            h.update(ds._pread(shard, int(off), int(ln), check))
         out[name] = h.hexdigest()
     return out
 
 
-def rendition_hashes(ds: Any, ep: int) -> dict[str, str]:
+def rendition_hashes(ds: Any, ep: int, check: bool = True) -> dict[str, str]:
     """Hash every stored rendition of one episode: `{"<stream>@<size>": hex}`."""
     footer = ds._episode_footer(ep)
     shard = int(ds.manifest["episodes"][ep]["shard"])
@@ -119,9 +120,32 @@ def rendition_hashes(ds: Any, ep: int) -> dict[str, str]:
         for key, r in (m.get("renditions") or {}).items():
             h = StreamHasher()
             for off, ln, _, _ in r["chunks"]:
-                h.update(ds._pread(shard, int(off), int(ln)))
+                h.update(ds._pread(shard, int(off), int(ln), check))
             out[f"{name}@{key}"] = h.hexdigest()
     return out
+
+
+def check_older_episode(ds: Any, ep: int) -> None:
+    """Raise `CorruptShardError` if an episode in a shard from before format v7 does not match
+    the manifest's hashes. Reads of newer shards are checked as they happen; the tools call
+    this before copying from older ones, so they never give damaged bytes fresh checksums."""
+    from gripstream.format.shard import CorruptShardError
+
+    info = ds.manifest["episodes"][ep]
+    if ds._block_sums(int(info["shard"])) is not None:
+        return
+    for kind, want, hashes in (
+        ("stream", info.get("stream_hashes"), stream_hashes),
+        ("rendition", info.get("rendition_hashes"), rendition_hashes),
+    ):
+        got = hashes(ds, ep) if want else {}
+        bad = sorted(n for n, h in (want or {}).items() if got.get(n) != h)
+        if bad:
+            file = ds.manifest["shards"][int(info["shard"])]["file"]
+            raise CorruptShardError(
+                f"{ds.url}/{file}: episode {ep}, {kind} {bad[0]!r} does not match its content "
+                "hash; the stored bytes are damaged, restore the shard from a good copy"
+            )
 
 
 def hash_dataset(
@@ -166,7 +190,7 @@ def verify_hashes(
         if want:
             checked += 1
             try:
-                got = stream_hashes(ds, ep)
+                got = stream_hashes(ds, ep, check=False)
             except Exception as e:  # noqa: BLE001
                 problems.append(f"episode {ep}: cannot read ({e})")
                 got = {}
@@ -180,7 +204,7 @@ def verify_hashes(
                 problems.append(f"episode {ep}: episode hash does not match its streams")
             want_r = info.get("rendition_hashes") or {}
             if want_r:
-                got_r = rendition_hashes(ds, ep) if got else {}
+                got_r = rendition_hashes(ds, ep, check=False) if got else {}
                 for name, h in want_r.items():
                     if got and got_r.get(name) != h:
                         what = "missing from shard" if name not in got_r else "hash mismatch"

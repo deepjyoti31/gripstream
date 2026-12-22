@@ -12,6 +12,8 @@ Write and read packed datasets. The on-disk layout is in the [shard format spec]
 
 ::: gripstream.format.reader.GsxDataset
 
+::: gripstream.format.shard.CorruptShardError
+
 ## Distributed packing
 
 ::: gripstream.format.distributed.pack_distributed

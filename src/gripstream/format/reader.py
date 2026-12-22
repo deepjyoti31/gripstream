@@ -15,8 +15,8 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.format.codecs import decode_array
-from gripstream.format.shard import read_footer_ranged
-from gripstream.format.storage import DEFAULT_BLOCK, open_store
+from gripstream.format.shard import BlockSums, CorruptShardError, read_footer_ranged
+from gripstream.format.storage import DEFAULT_BLOCK, RemoteStore, open_store
 from gripstream.schema import Episode, Stream, StreamKind
 
 _U32 = struct.Struct("<I")
@@ -150,6 +150,9 @@ class GsxDataset:
 
     `cache_bytes` bounds the decoded-chunk cache (default 512 MB).
 
+    Every read of a shard packed with format v7 or later is checked against the stored
+    checksums; damaged bytes raise `CorruptShardError` instead of returning wrong samples.
+
     `root` may be `s3://`, `gs://`, `https://` (or any fsspec URL): shards are then read with
     ranged requests through an on-disk block cache with read-ahead (see
     `gripstream.format.storage.RemoteStore`). `cache_dir`, `block_size`, `readahead` and
@@ -180,6 +183,7 @@ class GsxDataset:
             else {}
         )
         self._footers: dict[int, list[dict[str, Any]]] = {}
+        self._sums: dict[int, BlockSums | None] = {}  # None: a shard from before v7
         self._index: dict[tuple[int, str], _StreamIndex] = {}
         self._pid = os.getpid()
         self._cache = _LRU(cache_bytes)
@@ -264,27 +268,91 @@ class GsxDataset:
 
     # -- low level ---------------------------------------------------------------------------
 
-    def _pread(self, shard: int, offset: int, length: int) -> bytes:
+    def _pread(self, shard: int, offset: int, length: int, check: bool = True) -> bytes:
+        """Stored bytes of a shard, checked against its checksums unless `check` is False.
+        A checked range must be made of whole blocks (see `BlockSums`)."""
         if os.getpid() != self._pid:  # forked into a worker: fresh caches and decoder
             self._pid = os.getpid()
             self._cache = _LRU(self._cache.max_bytes)
             self._decoder = None
             self._cursors = OrderedDict()
-        return self.store.pread(self.manifest["shards"][shard]["file"], offset, length)
+        rel = self.manifest["shards"][shard]["file"]
+        data = self.store.pread(rel, offset, length)
+        sums = self._block_sums(shard) if check else None
+        if sums is None or sums.matches(offset, length, data):
+            return data
+        if isinstance(self.store, RemoteStore):  # the local cache may be what is damaged
+            self.store.forget(rel, offset, length)
+            data = self.store.pread(rel, offset, length)
+            if sums.matches(offset, length, data):
+                return data
+        raise CorruptShardError(
+            f"{self.url}/{rel}: checksum mismatch in {self._describe(shard, offset)}; "
+            "the stored bytes are damaged, restore the shard from a good copy"
+        )
+
+    def _describe(self, shard: int, offset: int) -> str:
+        """What is stored at `offset` of a shard, for error messages."""
+        for local, ep in enumerate(self._shard_footer(shard)):
+            for name, m in ep["streams"].items():
+                chunks = {name: m.get("chunks", [])}
+                chunks |= {
+                    f"{name}@{k}": r["chunks"] for k, r in (m.get("renditions") or {}).items()
+                }
+                where = None
+                if m["timestamps"][0] == offset:
+                    where = f"stream {name!r}, timestamps"
+                for full, listed in chunks.items():
+                    for ci, c in enumerate(listed):
+                        if c[0] <= offset < c[0] + c[1]:
+                            where = f"stream {full!r}, chunk {ci}"
+                if where is not None:
+                    key = (shard, local)
+                    pos = next(
+                        i
+                        for i, e in enumerate(self.manifest["episodes"])
+                        if (int(e["shard"]), int(e["local"])) == key
+                    )
+                    return f"episode {pos}, {where}"
+        return f"bytes from offset {offset}"
+
+    def _shard_footer(self, shard: int) -> list[dict[str, Any]]:
+        """The footer's episodes; loads the shard's checksums on the way."""
+        with self._lock:
+            episodes = self._footers.get(shard)
+            if episodes is None:
+                rel = self.manifest["shards"][shard]["file"]
+                name, size = f"{self.url}/{rel}", self.store.size(rel)
+
+                def read(offset: int, length: int) -> bytes:
+                    return self.store.pread(rel, offset, length)
+
+                try:
+                    footer = read_footer_ranged(read, size, name)
+                except CorruptShardError:
+                    if not isinstance(self.store, RemoteStore):
+                        raise
+                    self.store.forget(rel, 0, size)  # the local cache may be what is damaged
+                    footer = read_footer_ranged(read, size, name)
+                blocks = footer.get("blocks")
+                self._sums[shard] = BlockSums(blocks) if blocks is not None else None
+                self._footers[shard] = episodes = footer["episodes"]
+        return episodes
+
+    def _block_sums(self, shard: int) -> BlockSums | None:
+        if shard not in self._sums:
+            self._shard_footer(shard)
+        return self._sums[shard]
+
+    def _drop_footer(self, shard: int) -> None:
+        """Forget a shard's footer after the file was replaced."""
+        with self._lock:
+            self._footers.pop(shard, None)
+            self._sums.pop(shard, None)
 
     def _episode_footer(self, ep: int) -> dict[str, Any]:
         info = self.manifest["episodes"][ep]
-        shard = int(info["shard"])
-        with self._lock:
-            footer = self._footers.get(shard)
-            if footer is None:
-                rel = self.manifest["shards"][shard]["file"]
-                size = self.store.size(rel)
-                footer = read_footer_ranged(
-                    lambda off, n: self.store.pread(rel, off, n), size, f"{self.url}/{rel}"
-                )["episodes"]
-                self._footers[shard] = footer
-        return footer[int(info["local"])]
+        return self._shard_footer(int(info["shard"]))[int(info["local"])]
 
     def _stream(self, ep: int, name: str) -> _StreamIndex:
         key = (ep, name)
@@ -373,7 +441,8 @@ class GsxDataset:
         """Frames lo..hi-1 (chunk-relative) of an all-keyframe chunk as numpy arrays.
 
         Reads the chunk's packet table, then only the bytes of the packets asked for, so a
-        random read of one depth frame costs one frame of I/O and decode.
+        random read of one depth frame costs one frame of I/O and decode. Both have checksums
+        of their own (format v7), so the rest of the chunk need not be read to check them.
         """
         tag = "fy" if yuv else "f"
         keys = [(ep, name, ci, tag, k) for k in range(lo, hi)]
@@ -386,7 +455,9 @@ class GsxDataset:
                 self._decoder = PacketDecoder()
             off, ln, _, count = idx.chunks[ci]
             shard = int(self.manifest["episodes"][ep]["shard"])
-            head = self._pread(shard, off, min(ln, 4096))
+            sums = self._block_sums(shard)
+            # the header is a block of its own; older shards do not say how long it is
+            head = self._pread(shard, off, min(ln, 4096) if sums is None else sums.length_at(off))
 
             def need(n: int) -> None:
                 nonlocal head
@@ -408,7 +479,10 @@ class GsxDataset:
             sizes = struct.unpack_from(f"<{count}I", head, base + 8 + n_extra)
             starts = np.concatenate([[0], np.cumsum(sizes, dtype=np.int64)]) + table
             a, b = missing[0], missing[-1] + 1
-            span = self._pread(shard, off + int(starts[a]), int(starts[b] - starts[a]))
+            if len(head) == ln:  # the whole chunk is here already
+                span = head[int(starts[a]) : int(starts[b])]
+            else:
+                span = self._pread(shard, off + int(starts[a]), int(starts[b] - starts[a]))
             packets = [
                 span[int(starts[k] - starts[a]) : int(starts[k + 1] - starts[a])] for k in missing
             ]

@@ -1,0 +1,76 @@
+{
+  "datasets": [
+    "pusht_v7",
+    "so101_v7"
+  ],
+  "flips_v7": {
+    "low-dim": {
+      "named": 500
+    },
+    "timestamps": {
+      "named": 500
+    },
+    "camera": {
+      "named": 500
+    },
+    "depth": {
+      "named": 500
+    }
+  },
+  "flips_v6": {
+    "low-dim": {
+      "other_error": 167,
+      "silent": 333
+    },
+    "timestamps": {
+      "harmless": 27,
+      "other_error": 228,
+      "silent": 245
+    },
+    "camera": {
+      "harmless": 43,
+      "other_error": 441,
+      "silent": 16
+    },
+    "depth": {
+      "harmless": 14,
+      "other_error": 40,
+      "silent": 446
+    }
+  },
+  "footer_flips_v7": {
+    "error": 200
+  },
+  "footer_flips_v6": {
+    "harmless": 139,
+    "error": 61
+  },
+  "cost": {
+    "extra_bytes_percent": 0.07,
+    "one_core_time_in_checks_percent": 0.211,
+    "one_core": {
+      "checked_samples_per_s": 310.9,
+      "unchecked_samples_per_s": 310.7,
+      "ratio": 1.019,
+      "ratio_per_round": [
+        1.019,
+        1.077,
+        0.897,
+        1.039,
+        0.997
+      ]
+    },
+    "four_workers": {
+      "checked_samples_per_s": 595.1,
+      "unchecked_samples_per_s": 607.3,
+      "ratio": 0.993,
+      "ratio_per_round": [
+        0.967,
+        0.993,
+        0.93,
+        1.0,
+        1.081
+      ]
+    }
+  }
+}

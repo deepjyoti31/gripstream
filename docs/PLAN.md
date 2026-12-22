@@ -528,7 +528,7 @@ M51 results.
 
 ## Core reliability and scale (M55 to M61)
 
-Proposed 2026-12-22 after measuring the pack and load path on real data (4 cores, no GPU,
+Proposed 2026-12-22 (M55 agreed the same day) after measuring the pack and load path on real data (4 cores, no GPU,
 default AV1 packs of `lerobot/pusht` and `lerobot/svla_so101_pickplace`). The figures under
 "Today" come from short throwaway scripts, so treat throughput as approximate; each milestone
 adds its own check to `benchmarks/` and measures its baseline again first. One PR each, in this
@@ -546,7 +546,11 @@ are independent of the rest.
     camera chunks. Done when: 2,000 random bit flips across low-dim, timestamp, camera and depth
     segments never return wrong samples and each error names the right chunk; interleave
     throughput stays within 3 percent; v0 to v6 shards still read; and an FFV1 re-pack keeps
-    its fingerprint.
+    its fingerprint. (done: `benchmarks/m55_checked_reads.py`: all 2,000 flips raise an error
+    that names the right episode and chunk, where 1,040 of them returned wrong samples in v6;
+    checks take 0.2 percent of loading time, and throughput is 1.02x on one core and 0.99x with
+    4 workers, inside the noise; packs written by the code of each version from v1 to v6 read
+    back exactly, v0 has its own test; FFV1 and AV1 re-packs of pusht keep their fingerprint)
 57. **M56 Large episode counts.** The cost of a sample and of starting an epoch stops growing
     with the dataset. Samples no longer copy the manifest's episode list, and samplers plan
     batches as they are needed instead of building the whole epoch first, with `len()` computed
