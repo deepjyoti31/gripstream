@@ -1,0 +1,62 @@
+{
+  "decoded_per_frame": {
+    "pusht": {
+      "one frame": {
+        "now": 1.0,
+        "before": 1.0
+      },
+      "history": {
+        "now": 1.159,
+        "before": 1.768
+      },
+      "trimmed": {
+        "now": 1.042,
+        "before": 1.639
+      },
+      "history and trimmed": {
+        "now": 1.208,
+        "before": 1.717
+      }
+    },
+    "so101": {
+      "one frame": {
+        "now": 1.0,
+        "before": 1.0
+      },
+      "history": {
+        "now": 1.142,
+        "before": 1.827
+      },
+      "trimmed": {
+        "now": 1.072,
+        "before": 1.736
+      },
+      "history and trimmed": {
+        "now": 1.224,
+        "before": 1.763
+      }
+    }
+  },
+  "so101_episodes": 16,
+  "history_samples_per_s_one_core": {
+    "now": 266.6,
+    "before": 202.2,
+    "speedup_per_round": [
+      1.32,
+      1.32,
+      1.34
+    ]
+  },
+  "mixing": {
+    "now": {
+      "open_segments": 23,
+      "episodes_per_batch": 10.27,
+      "last_tenth": 7.35
+    },
+    "before": {
+      "open_segments": 23,
+      "episodes_per_batch": 10.53,
+      "last_tenth": 9.14
+    }
+  }
+}

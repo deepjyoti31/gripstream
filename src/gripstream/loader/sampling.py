@@ -25,15 +25,24 @@ class FrameIndex:
         )
         self.lengths = np.asarray([lengths[int(e)] for e in self.episodes], dtype=np.int64)
         self.starts = np.concatenate([[0], np.cumsum(self.lengths)]).astype(np.int64)
+        # where each entry starts in its stored episode (pieces of edited episodes)
+        self.offsets: npt.NDArray[np.int64] = np.zeros(len(self.episodes), dtype=np.int64)
 
     @classmethod
-    def from_pieces(cls, episodes: Sequence[int], lengths: Sequence[int]) -> FrameIndex:
+    def from_pieces(
+        cls,
+        episodes: Sequence[int],
+        lengths: Sequence[int],
+        offsets: Sequence[int] | None = None,
+    ) -> FrameIndex:
         """An index over pieces of episodes (`gripstream.edits`): `episodes[k]` is the source
-        position of piece k (repeats allowed) and `lengths[k]` its frame count."""
+        position of piece k (repeats allowed), `lengths[k]` its frame count and `offsets[k]`
+        the stored frame it starts at (default 0)."""
         out = cls.__new__(cls)
         out.episodes = np.asarray(list(episodes), dtype=np.int64)
         out.lengths = np.asarray(list(lengths), dtype=np.int64)
         out.starts = np.concatenate([[0], np.cumsum(out.lengths)]).astype(np.int64)
+        out.offsets = np.asarray(offsets if offsets is not None else [0] * len(out), np.int64)
         return out
 
     def __len__(self) -> int:
@@ -120,19 +129,24 @@ def block_shuffle(
 
 
 def cut_segments(
-    index: FrameIndex, episodes: Sequence[int] | None, segment_len: int
+    index: FrameIndex, episodes: Sequence[int] | None, chunk_len: int, run_chunks: int = 1
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
-    """(start, stop) sample indices of every episode cut into runs of `segment_len` frames.
-    `episodes` limits them to these positions of `index` (default: all)."""
+    """(start, stop) sample indices of every episode cut into runs of `run_chunks` video chunks
+    of `chunk_len` frames. Cuts fall where stored chunks start: a piece of an episode that
+    starts inside a chunk gets a shorter first run. `episodes` limits them to these positions
+    of `index` (default: all)."""
     pick = slice(None) if episodes is None else np.asarray(episodes, dtype=np.int64)
     first, length = index.starts[:-1][pick], index.lengths[pick]
-    counts = -(-length // segment_len)
+    lead = index.offsets[pick] % chunk_len  # frames of the first chunk before the piece
+    segment_len = chunk_len * max(1, int(run_chunks))
+    counts = np.where(length > 0, -(-(length + lead) // segment_len), 0)
     # number the segments of each episode 0, 1, 2, ...
     starts = np.arange(int(counts.sum()), dtype=np.int64)
     starts -= np.repeat(np.cumsum(counts) - counts, counts)
     starts *= segment_len
-    starts += np.repeat(first, counts)
+    starts += np.repeat(first - lead, counts)
     stops = np.minimum(starts + segment_len, np.repeat(first + length, counts))
+    np.maximum(starts, np.repeat(first, counts), out=starts)
     return starts, stops
 
 
@@ -337,20 +351,23 @@ def interleave_batches(
     batch_size: int,
     rng: np.random.Generator,
     drop_last: bool = True,
+    run_chunks: int = 1,
 ) -> Iterator[list[int]]:
     """Batches that read many video chunks side by side, each one forward only.
 
-    Episodes are cut into segments of `segment_len` frames (one video GOP), segments are
-    shuffled and dealt to `lanes` lanes (one per loader worker) exactly as `segment_batches`
-    deals them. Each lane keeps `open_segments` segments open; every next sample is the next
-    frame of a randomly chosen open segment, and a finished segment is replaced by the lane's
-    next one. A batch therefore spans about min(open_segments, batch_size) segments from as
-    many episodes, while each segment's frames are read in order, so a worker decodes every
-    frame once with a forward-only decoder per open segment (`GsxDataset.set_video_access`).
+    Episodes are cut into segments of `run_chunks` video chunks (GOPs) of `segment_len` frames
+    each, segments are shuffled and dealt to `lanes` lanes (one per loader worker) exactly as
+    `segment_batches` deals them. Each lane keeps `open_segments` segments open; every next
+    sample is the next frame of a randomly chosen open segment, and a finished segment is
+    replaced by the lane's next one. A batch therefore spans about min(open_segments,
+    batch_size) segments from as many episodes, while each segment's frames are read in order,
+    so a worker decodes every frame once with a forward-only decoder per open segment
+    (`GsxDataset.set_video_access`). Samples that also need frames before or after their own
+    decode a neighbouring chunk again at the ends of a segment; longer runs make that rare.
     Lane batches are interleaved round-robin, as DataLoader hands batches to its workers.
     Batches are planned as they are asked for.
     """
-    starts, stops = cut_segments(index, episodes, segment_len)
+    starts, stops = cut_segments(index, episodes, segment_len, run_chunks)
     order = rng.permutation(len(starts))
     seeds = _seeds(rng, lanes)
 
@@ -415,6 +432,7 @@ class ChunkBatchSampler:
         self.drop_last = drop_last
         self.num_replicas = num_replicas
         self.rank = rank
+        self.run_chunks = 1  # chunks per segment
         self._split: list[list[int]] = []
         self._split_key: tuple[int, int] | None = None
         self._counts: dict[int, int] = {}  # batches per rank, for the epoch of `_counts_key`
@@ -463,7 +481,9 @@ class ChunkBatchSampler:
         if self._counts_key != key:
             self._counts, self._counts_key = {}, key
         if rank not in self._counts:
-            starts, stops = cut_segments(self.index, self._rank_episodes(rank), self.segment_len)
+            starts, stops = cut_segments(
+                self.index, self._rank_episodes(rank), self.segment_len, self.run_chunks
+            )
             order = np.random.default_rng(key).permutation(len(starts))
             frames = [
                 int((stops - starts)[order[a :: self.lanes]].sum()) for a in range(self.lanes)
@@ -496,6 +516,15 @@ def auto_open_segments(dataset: Any, budget: int = OPEN_SEGMENT_BYTES) -> int:
     return int(min(1024, max(8, budget // per)))
 
 
+def resolve_run_chunks(dataset: Any, run_chunks: int | None) -> int:
+    """Video chunks per interleaved segment: as given, else what the dataset asks for."""
+    if run_chunks is None:
+        run_chunks = getattr(dataset, "chunks_per_run", lambda: 1)()
+    if int(run_chunks) < 1:
+        raise ValueError(f"run_chunks must be at least 1, got {run_chunks}")
+    return int(run_chunks)
+
+
 class InterleaveBatchSampler(ChunkBatchSampler):
     """Batch sampler that reads `open_segments` video chunks side by side in every worker (see
     `interleave_batches`): every decoded frame is used, as in a sequential read, while a batch
@@ -505,6 +534,11 @@ class InterleaveBatchSampler(ChunkBatchSampler):
 
     `open_segments` None picks a count from the dataset's decoder state per segment
     (`auto_open_segments`): many for small frames, fewer for large ones.
+
+    `run_chunks` is how many consecutive video chunks a segment covers. None asks the dataset
+    (`GsxFrameDataset.chunks_per_run`): 1, unless `delta_timestamps` make samples need camera
+    frames of neighbouring chunks, which are decoded again at every end of a segment. Longer
+    segments keep an episode in the shuffle for longer.
 
     It switches the dataset's reader to forward-only decoders (`set_video_access("cursor")`),
     which keep only their last few frames, so memory does not grow with the GOP length. With
@@ -522,6 +556,7 @@ class InterleaveBatchSampler(ChunkBatchSampler):
         drop_last: bool = True,
         num_replicas: int = 1,
         rank: int = 0,
+        run_chunks: int | None = None,
     ) -> None:
         super().__init__(
             dataset,
@@ -537,8 +572,10 @@ class InterleaveBatchSampler(ChunkBatchSampler):
             open_segments = auto_open_segments(dataset)
         self.open_segments = max(1, int(open_segments))
         self.on_device = getattr(dataset, "video_decode", "worker") == "device"
-        if not self.on_device and hasattr(dataset, "use_cursors"):
-            dataset.use_cursors(max_open=self.open_segments)
+        if not self.on_device:
+            self.run_chunks = resolve_run_chunks(dataset, run_chunks)
+            if hasattr(dataset, "use_cursors"):
+                dataset.use_cursors(max_open=self.open_segments)
 
     def _lane_batches(
         self, episodes: list[int] | None, rng: np.random.Generator
@@ -554,6 +591,7 @@ class InterleaveBatchSampler(ChunkBatchSampler):
             self.batch_size,
             rng,
             self.drop_last,
+            self.run_chunks,
         )
 
 

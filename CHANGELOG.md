@@ -8,6 +8,18 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- History windows and trimmed episodes without decoding frames twice (M58): under the default
+  `interleave` shuffle, samples that hold camera frames of neighbouring video chunks
+  (`delta_timestamps`) are read in runs of several consecutive chunks, and segments of edited
+  episodes start where stored chunks start. On SO-101 a 2-frame history decodes 1.14 frames
+  per frame used instead of 1.83 and loads 1.32x faster on one core, and episodes trimmed
+  mid-chunk decode 1.07 instead of 1.74 (`benchmarks/m58_history_windows.py`). `run_chunks=`
+  of `make_dataloader`, `NumpyLoader` and the interleave samplers sets the run length; the
+  default follows the window (`GsxFrameDataset.chunks_per_run`). The sample order for a given
+  seed changes for these datasets only. pusht loss parity against LeRobot is as in M50: a mean
+  gap of 4.9 percent (M50: 4.8), and 0.3 percent over steps 751 to 1500 (M50: 0.7).
+- `GsxDataset.read_indices` writes camera frames straight into its result, two copies per frame
+  fewer (M58).
 - Interleaved mixtures (M57): `make_dataloader` and `NumpyLoader` read a `MixtureDataset` with
   the default `interleave` shuffle instead of falling back to `block`
   (`MixtureInterleaveSampler`). No two workers decode the same chunk, and sources share one

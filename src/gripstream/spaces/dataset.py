@@ -125,6 +125,9 @@ class SharedSpaceDataset:
     def video_segment(self) -> tuple[int, int]:
         return self.source.video_segment()  # type: ignore[no-any-return]
 
+    def chunks_per_run(self) -> int:
+        return int(self.source.chunks_per_run())
+
     def cursor_bytes(self) -> int:
         return int(self.source.cursor_bytes())
 

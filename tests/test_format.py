@@ -283,3 +283,25 @@ def test_identical_timestamps_share_a_segment(tmp_path: Path) -> None:
     assert len(spans) < len(ds.stream_names)
     for n in ds.stream_names:
         assert np.array_equal(ds.timestamps(0, n), eps[0].streams[n].timestamps)
+
+
+@pytest.mark.parametrize("access", ["cache", "cursor"])
+@pytest.mark.parametrize("codec", ["h264", "ffv1"])
+def test_gather_frames_in_any_order(tmp_path: Path, codec: str, access: str) -> None:
+    ep = make_episode(0, num_frames=30, fps=10.0, image_size=(33, 48))  # odd: padded on disk
+    pack([ep], tmp_path / "o", PackOptions(codec=codec, profile="random_access"))
+    cam = "observation.images.cam0"
+    whole = GsxDataset(tmp_path / "o")
+    ds = GsxDataset(tmp_path / "o")
+    ds.set_video_access(access, keep=8)
+    for want in ([7], [7, 7, 7], [4, 5, 4, 6], [12, 3, 29, 3, 12], [0, 0, 1]):
+        idx = np.asarray(want, dtype=np.int64)
+        got = ds.read_indices(0, cam, idx)
+        assert got.shape == (len(want), 33, 48, 3) and got.dtype == np.uint8
+        np.testing.assert_array_equal(got, whole.read(0, cam)[idx])
+        got = ds.read_indices(0, cam, idx, yuv=True)
+        np.testing.assert_array_equal(got, whole.read(0, cam, yuv=True)[idx])
+    assert ds.read_indices(0, cam, np.zeros(0, np.int64)).shape == (0, 33, 48, 3)
+    for bad in ([30], [-1, 2]):
+        with pytest.raises(IndexError):
+            ds.read_indices(0, cam, np.asarray(bad, dtype=np.int64))
