@@ -23,8 +23,8 @@ from gripstream.loader.sampling import (
     RandomSampler,
     SequentialSampler,
     _even_out,
-    _segments,
     block_shuffle,
+    cut_segments,
 )
 from gripstream.testing import make_episode
 
@@ -77,7 +77,7 @@ def _segments_by_hand(index: FrameIndex, episodes: Any, n: int) -> Iterator[tupl
 def test_segments_match_a_plain_loop() -> None:
     index = FrameIndex([23, 7, 0, 41, 10, 1])
     for episodes in (None, [3, 0, 5], [2], []):
-        starts, stops = _segments(index, episodes, 10)
+        starts, stops = cut_segments(index, episodes, 10)
         got = list(zip(starts.tolist(), stops.tolist(), strict=True))
         assert got == list(_segments_by_hand(index, episodes, 10))
 

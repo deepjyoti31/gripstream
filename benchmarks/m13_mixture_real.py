@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader
+from gripstream.normalize import EPS
 
 HERE = Path(__file__).resolve().parent
 
@@ -65,7 +66,7 @@ def main() -> None:
                     pos = next(p for p, e in enumerate(raw[k].ds.episodes) if int(e["index"]) == ep)
                     j = int(raw[k].index.starts[pos]) + fr
                     mean = np.asarray(stats[k]["mean"], dtype=np.float32)
-                    std = np.maximum(np.asarray(stats[k]["std"], dtype=np.float32), 1e-8)
+                    std = np.asarray(stats[k]["std"], dtype=np.float32) + EPS
                     want = ((raw[k][j]["observation.state"] - mean) / std).astype(np.float32)
                     got = batch["observation.state"][row][: mean.shape[0]]
                     assert np.array_equal(got, want), (k, ep, fr)

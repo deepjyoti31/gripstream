@@ -26,7 +26,16 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from gripstream.loader.sampling import BlockSampler, RandomSampler
+from gripstream.loader.sampling import (
+    OPEN_SEGMENT_BYTES,
+    BlockSampler,
+    RandomSampler,
+    _check_rank,
+    batched,
+    cut_segments,
+    in_turn,
+    interleave_segments,
+)
 
 _SUFFIXES = ("_is_pad",)
 _META = ("episode_index", "frame_index", "timestamp", "task")
@@ -75,6 +84,7 @@ class _Spec:
         self.present: list[bool] = []
         self.widths: list[int] = []  # last-axis width per source (low-dim keys)
         self.padded = False
+        self.absent: npt.NDArray[Any] | None = None  # value for sources that lack the key
 
 
 class MixtureDataset:
@@ -93,7 +103,8 @@ class MixtureDataset:
     A key that a source lacks is filled with zeros (and `<key>_is_pad` with True) and
     `<key>_present` is False for its samples. Text keys (such as `language` instructions) pass
     through unchanged, as "" for sources without them. Global index `offsets[d] + i` is sample
-    `i` of source `d`. `__len__` is the total over sources; a `MixtureSampler` decides the mix.
+    `i` of source `d`. `__len__` is the total over sources; a `MixtureInterleaveSampler` (the
+    loaders' default) or a `MixtureSampler` decides the mix.
     """
 
     def __init__(
@@ -121,7 +132,58 @@ class MixtureDataset:
         self.pad = pad
         self.lengths = [len(s) for s in self.sources]
         self.offsets = np.concatenate([[0], np.cumsum(self.lengths)]).astype(np.int64)
+        self.yuv_streams: dict[str, tuple[int, int, int, int]] = {}
         self.specs = self._build_specs()
+
+    def set_image_format(self, image_format: str) -> None:
+        """Switch cameras between "rgb" and "yuv420", raw I420 planes that `make_dataloader`
+        converts on the device (see `GsxFrameDataset`). A key is handed out as YUV only when
+        every source that has it stores it as 4:2:0 video of one size and `image_size` asks for
+        no other; other keys stay RGB. `yuv_streams` lists the ones that are not."""
+        if image_format not in ("rgb", "yuv420"):
+            raise ValueError("image_format must be 'rgb' or 'yuv420'")
+        able = [s for s in self.sources if hasattr(s, "set_image_format")]
+        for s in able:
+            s.set_image_format("rgb")
+        self.yuv_streams = {}
+        self.specs = self._build_specs()
+        layouts = {getattr(s, "image_layout", "chw") for s in self.sources}
+        if image_format == "rgb" or len(layouts) > 1:
+            return
+        for s in able:
+            s.set_image_format(image_format)
+        stored: dict[str, set[Any]] = {}
+        for d, s in enumerate(self.sources):
+            yuv = getattr(s, "yuv_streams", None) or {}
+            for cam in getattr(s, "image_keys", ()) or ():
+                key = _map_key(cam, self.key_maps[d])
+                if key in self.specs and self.specs[key].present[d]:
+                    stored.setdefault(key, set()).add(yuv.get(cam))
+        size = tuple(self.image_size) if self.image_size is not None else None
+        for key, layout in stored.items():
+            (first, *others) = layout
+            if first is not None and not others and size in (None, first[2:]):
+                self.yuv_streams[key] = first
+        for d, s in enumerate(self.sources):
+            if s in able:
+                cams = getattr(s, "yuv_streams", {})
+                maps = self.key_maps[d]
+                s.set_image_format(
+                    image_format, [c for c in cams if _map_key(c, maps) in self.yuv_streams]
+                )
+        self.specs = self._build_specs()
+
+    @property
+    def image_layout(self) -> str:
+        """Layout of the camera keys (that of the first source)."""
+        return str(getattr(self.sources[0], "image_layout", "chw"))
+
+    def _read_from_cache(self) -> None:
+        """Undo what an earlier interleaving loader set up in the sources' readers."""
+        for s in self.sources:
+            set_access = getattr(getattr(s, "ds", None), "set_video_access", None)
+            if set_access is not None:
+                set_access("cache")
 
     # -- schema ------------------------------------------------------------------------------
 
@@ -168,7 +230,7 @@ class MixtureDataset:
                 arr = np.asarray(v)
                 if self._is_camera(d, src_key):
                     spec.image = True
-                    if self.image_size is not None:
+                    if self.image_size is not None and k not in self.yuv_streams:
                         axes = self._image_axes(d, arr.ndim)
                         arr = _resize_nearest(arr, self.image_size, axes)
                 shapes.append(arr.shape)
@@ -177,6 +239,10 @@ class MixtureDataset:
             spec.dtype = np.result_type(*dtypes)
             if len(set(shapes)) == 1:
                 spec.shape = shapes[0]
+                if k in self.yuv_streams and not all(spec.present):  # black in limited range
+                    h, w = self.yuv_streams[k][:2]
+                    spec.absent = np.full(spec.shape, 128, spec.dtype)
+                    spec.absent[..., : h * w] = 16
                 continue
             lead = {s[:-1] for s in shapes}
             if spec.image or not self.pad or len(lead) != 1 or not all(shapes):
@@ -236,7 +302,7 @@ class MixtureDataset:
             if spec.present[d]:
                 src_key, v = mapped[k]
                 arr = np.asarray(v)
-                if spec.image and self.image_size is not None:
+                if spec.image and self.image_size is not None and k not in self.yuv_streams:
                     arr = _resize_nearest(arr, self.image_size, self._image_axes(d, arr.ndim))
                 arr = arr.astype(spec.dtype, copy=False)
                 if spec.padded:
@@ -248,6 +314,8 @@ class MixtureDataset:
                     mask = np.zeros(spec.shape[-1], dtype=np.bool_)
                     mask[:width] = True
                     item[f"{k}_mask"] = mask
+            elif spec.absent is not None:
+                arr = spec.absent.copy()
             else:
                 fill = k.endswith("_is_pad")
                 arr = np.full(spec.shape, fill, dtype=spec.dtype)
@@ -266,10 +334,12 @@ class MixtureDataset:
         num_replicas: int = 1,
         rank: int = 0,
     ) -> MixtureSampler:
-        """The sampler `NumpyLoader` and `make_dataloader` use for this dataset."""
+        """The index sampler `NumpyLoader` and `make_dataloader` use for this dataset under
+        `shuffle` "block", "global" or None ("interleave" needs whole batches: see
+        `interleave_sampler`; here it gives "block")."""
         if shuffle == "chunk":
-            raise ValueError("shuffle='chunk' is not supported for mixtures; use 'block'")
-        if shuffle == "interleave":  # the loaders' default; mixtures draw blocks per source
+            raise ValueError("shuffle='chunk' is not supported for mixtures; use 'interleave'")
+        if shuffle == "interleave":
             shuffle = "block"
         if shuffle not in ("block", "global", None):
             raise ValueError("shuffle must be 'interleave', 'block', 'global' or None")
@@ -281,6 +351,44 @@ class MixtureDataset:
             num_replicas=num_replicas,
             rank=rank,
         )
+
+    def interleave_sampler(
+        self, batch_size: int, num_workers: int, **options: Any
+    ) -> MixtureInterleaveSampler:
+        """The batch sampler `NumpyLoader` and `make_dataloader` use for this dataset under
+        `shuffle="interleave"`, their default."""
+        return MixtureInterleaveSampler(self, batch_size, num_workers, **options)
+
+
+def _pick_sources(
+    weights: npt.NDArray[np.float64],
+    num_samples: int,
+    window: int,
+    mode: str,
+    rng: np.random.Generator,
+    before: int = 0,
+) -> Iterator[npt.NDArray[np.int64]]:
+    """The source of each of `num_samples` samples, `window` at a time; see `MixtureSampler` for
+    the modes. `before`: samples other workers draw ahead of these. The turns carry on from
+    there, so the workers' picks add up to the weights however few each of them makes."""
+    due = before * weights
+    given = np.floor(due)
+    rest = round(before - given.sum())
+    given[np.argsort(given - due, kind="stable")[:rest]] += 1  # the largest remainders
+    credit = due - given
+    for start in range(0, num_samples, window):
+        n = min(window, num_samples - start)
+        if mode == "random":
+            yield rng.choice(len(weights), size=n, p=weights).astype(np.int64)
+            continue
+        picks = np.empty(n, dtype=np.int64)
+        for t in range(n):
+            credit += weights
+            d = int(np.argmax(credit))
+            credit[d] -= 1.0
+            picks[t] = d
+        rng.shuffle(picks)
+        yield picks
 
 
 class MixtureSampler:
@@ -324,6 +432,8 @@ class MixtureSampler:
         self.num_replicas = num_replicas
         self.rank = rank
         self.epoch = 0
+        if hasattr(dataset, "_read_from_cache"):
+            dataset._read_from_cache()
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = epoch
@@ -337,21 +447,7 @@ class MixtureSampler:
 
     def _windows(self, rng: np.random.Generator) -> Iterator[npt.NDArray[np.int64]]:
         """`choices`, one window at a time."""
-        w = self.dataset.weights
-        credit = np.zeros(len(w))
-        for s in range(0, self.num_samples, self.window):
-            n = min(self.window, self.num_samples - s)
-            if self.mode == "random":
-                yield rng.choice(len(w), size=n, p=w).astype(np.int64)
-                continue
-            picks = np.empty(n, dtype=np.int64)
-            for t in range(n):
-                credit += w
-                d = int(np.argmax(credit))
-                credit[d] -= 1.0
-                picks[t] = d
-            rng.shuffle(picks)
-            yield picks
+        return _pick_sources(self.dataset.weights, self.num_samples, self.window, self.mode, rng)
 
     def _source_stream(self, d: int, epoch: int) -> Iterator[int]:
         src = self.dataset.sources[d]
@@ -375,3 +471,122 @@ class MixtureSampler:
         order = (offsets[d] + next(streams[d]) for w in self._windows(rng) for d in w.tolist())
         per_rank = self.num_samples // self.num_replicas
         return itertools.islice(order, self.rank * per_rank, (self.rank + 1) * per_rank)
+
+
+class MixtureInterleaveSampler:
+    """Batch sampler for mixtures that reads many video chunks side by side in every worker, as
+    `InterleaveBatchSampler` does for one dataset.
+
+    Every source is cut into segments of one video GOP, shuffled, and dealt to the workers of
+    all ranks. A worker keeps segments of every source open and draws each sample from the next
+    frame of a random open segment of the source whose turn it is, so every frame it decodes is
+    used and no two workers decode the same chunk. Sources take turns by weight as in
+    `MixtureSampler` (`mode`, `window`), in each worker on its own.
+
+    A worker that has used up its share of a source starts the next pass over it, with a new
+    order and another share: small sources are repeated and large ones subsampled.
+
+    batch_size, num_workers: those of the loader (batch k goes to worker k % num_workers).
+    open_segments: segments a worker keeps open over all sources, split by weight (at least one
+        each). None (default) opens as many as fit in about 512 MB of decoder state, at least 8
+        and at most 1024.
+    num_samples: samples per epoch over all ranks (default: the total length of all sources).
+        Every rank makes the same number of batches; what does not divide evenly is left out,
+        and with `drop_last` so is the last short batch.
+
+    It switches the sources' readers to forward-only decoders, like `InterleaveBatchSampler`.
+    Call `set_epoch(n)` each epoch for a new order.
+    """
+
+    def __init__(
+        self,
+        dataset: MixtureDataset,
+        batch_size: int,
+        num_workers: int,
+        open_segments: int | None = None,
+        num_samples: int | None = None,
+        seed: int = 0,
+        drop_last: bool = True,
+        mode: str = "smooth",
+        window: int = 256,
+        num_replicas: int = 1,
+        rank: int = 0,
+    ) -> None:
+        if mode not in ("smooth", "random"):
+            raise ValueError("mode must be 'smooth' or 'random'")
+        _check_rank(num_replicas, rank)
+        self.dataset = dataset
+        self.batch_size = batch_size
+        self.lanes = max(1, num_workers)
+        self.num_samples = int(num_samples) if num_samples is not None else len(dataset)
+        self.seed = seed
+        self.drop_last = drop_last
+        self.mode = mode
+        self.window = max(1, window)
+        self.num_replicas = num_replicas
+        self.rank = rank
+        self.epoch = 0
+        self.open_segments = self._split_open(open_segments)
+        self._segments = []
+        for src, k in zip(dataset.sources, self.open_segments, strict=True):
+            if hasattr(src, "index") and hasattr(src, "video_segment"):
+                self._segments.append(cut_segments(src.index, None, src.video_segment()[0]))
+            else:  # any other dataset: every sample on its own
+                each = np.arange(len(src), dtype=np.int64)
+                self._segments.append((each, each + 1))
+            if k and hasattr(src, "use_cursors"):
+                src.use_cursors(max_open=k)
+
+    def _split_open(self, total: int | None) -> list[int]:
+        """Open segments per source, in proportion to the weights."""
+        weights = self.dataset.weights
+        if total is None:
+            sizes = [getattr(s, "cursor_bytes", lambda: 0)() for s in self.dataset.sources]
+            mean = float(np.dot(weights, sizes))  # decoder state of an average open segment
+            total = 64 if mean <= 0 else int(min(1024, max(8, OPEN_SEGMENT_BYTES // mean)))
+        return [max(1, round(total * w)) if w > 0 else 0 for w in weights.tolist()]
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = epoch
+
+    def __len__(self) -> int:
+        n = self.num_samples // self.num_replicas
+        return n // self.batch_size if self.drop_last else -(-n // self.batch_size)
+
+    def _source_stream(self, d: int, epoch: int, lane: int) -> Iterator[int]:
+        """Samples of source `d` for one worker, without end."""
+        starts, stops = self._segments[d]
+        lanes = self.lanes * self.num_replicas
+        rng = np.random.default_rng((self.seed, epoch, 1, d, lane))
+        for k in itertools.count():
+            # the same order in every worker, so their shares of a pass do not overlap; the
+            # shares move on by one each pass, so a source with few segments reaches them all
+            order = np.random.default_rng((self.seed, epoch, 2, d, k)).permutation(len(starts))
+            share = order[(lane + k) % lanes :: lanes].copy()
+            yield from interleave_segments(starts, stops, share, self.open_segments[d], rng)
+
+    def _lane(self, epoch: int, lane: int, before: int, count: int) -> Iterator[int]:
+        """The `count` samples of one worker (`lane` counts them over all ranks), as global
+        indices. `before`: how many samples the workers before it take."""
+        offsets = self.dataset.offsets.tolist()
+        streams = [self._source_stream(d, epoch, lane) for d in range(len(self._segments))]
+        rng = np.random.default_rng((self.seed, epoch, 3, lane))
+        weights = self.dataset.weights
+        for picks in _pick_sources(weights, count, self.window, self.mode, rng, before):
+            for d in picks.tolist():
+                yield offsets[d] + next(streams[d])
+
+    def __iter__(self) -> Iterator[list[int]]:
+        batches, size = len(self), self.batch_size
+        total = min(self.num_samples // self.num_replicas, batches * size)  # of this rank
+        # batch b goes to worker b % lanes; only the last one can be short
+        counts = [len(range(w, batches, self.lanes)) * size for w in range(self.lanes)]
+        if batches:
+            counts[(batches - 1) % self.lanes] -= batches * size - total
+        before = self.rank * total
+        lanes = []
+        for w, count in enumerate(counts):
+            ids = self._lane(self.epoch, self.rank * self.lanes + w, before, count)
+            lanes.append(batched(ids, size, drop_last=False))
+            before += count
+        return in_turn(lanes)

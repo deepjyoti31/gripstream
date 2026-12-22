@@ -32,6 +32,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.mixture.MixtureDataset
 
+::: gripstream.loader.mixture.MixtureInterleaveSampler
+
 ::: gripstream.loader.mixture.MixtureSampler
 
 ::: gripstream.loader.torch.TorchMixtureDataset

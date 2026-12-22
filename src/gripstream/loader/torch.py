@@ -176,8 +176,8 @@ def make_dataloader(
         every decoded frame is used; see `InterleaveBatchSampler`), "block" (shuffled blocks
         of episodes), "chunk" (one GOP pool per worker, see `ChunkShuffleBatchSampler`),
         "global" (uniform random: every sample pays a seek into its GOP), or None (in order;
-        with several ranks each takes a contiguous slice). Mixtures read "interleave" as
-        "block".
+        with several ranks each takes a contiguous slice). For mixtures see
+        `MixtureInterleaveSampler` ("interleave") and `MixtureSampler` ("block", "global").
     open_segments: chunks each worker keeps open under "interleave". None (default) opens as
         many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
@@ -222,7 +222,7 @@ def make_dataloader(
         if image_format is not None:
             set_format(image_format)
     elif image_format not in (None, "rgb"):
-        raise ValueError(f"image_format={image_format!r} needs a GsxFrameDataset")
+        raise ValueError(f"image_format={image_format!r} needs a GsxFrameDataset or a mixture")
     yuv = dict(getattr(dataset, "yuv_streams", None) or {})
     if image_dtype is None:
         image_dtype = getattr(dataset, "batch_image_dtype", "float")
@@ -296,6 +296,26 @@ def _make_dataloader(
     open_segments: int | None = None,
 ) -> DataLoader[Batch]:
     sampler: Any
+    if isinstance(dataset, MixtureDataset) and shuffle == "interleave":
+        mixed: Any = dataset.interleave_sampler(
+            batch_size,
+            num_workers,
+            open_segments=open_segments,
+            seed=seed,
+            drop_last=drop_last,
+            num_replicas=num_replicas,
+            rank=rank,
+        )
+        return DataLoader(
+            dataset,
+            batch_sampler=mixed,
+            num_workers=num_workers,
+            prefetch_factor=prefetch_factor if num_workers > 0 else None,
+            persistent_workers=num_workers > 0,
+            pin_memory=pin_memory and torch.cuda.is_available(),
+            multiprocessing_context=mp_context if num_workers > 0 else None,
+            collate_fn=collate_fn,
+        )
     if isinstance(dataset, MixtureDataset):
         sampler = dataset.default_sampler(shuffle, seed, block_episodes, num_replicas, rank)
         return DataLoader(
