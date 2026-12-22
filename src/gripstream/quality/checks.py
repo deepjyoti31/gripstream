@@ -731,7 +731,8 @@ def _check_state_health(sig: EpisodeSignals, ctx: DatasetContext, cfg: QualityCo
     )
     if action is None or sig.lowdim[action].shape[0] != x.shape[0]:
         return flags
-    same = (np.diff(x, axis=0) == 0).all(axis=1)
+    with np.errstate(invalid="ignore"):  # inf - inf: never a repeat; non_finite reports these
+        same = (np.diff(x, axis=0) == 0).all(axis=1)
     min_len = max(2, int(round(cfg.frozen_seconds * fps)))
     win = max(1, int(round(cfg.idle_window_s * fps)))
     a_rng = _scaled_range(ctx, action)

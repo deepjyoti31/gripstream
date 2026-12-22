@@ -10,6 +10,7 @@ import numpy.typing as npt
 from gripstream.schema import Episode, StreamKind
 
 STAT_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.WRENCH)
+_KEYS = ("mean", "std", "min", "max", "p01", "p99")
 
 
 class StatsAccumulator:
@@ -37,16 +38,33 @@ class StatsAccumulator:
             )
 
     def compute(self) -> dict[str, dict[str, Any]]:
+        """Stats per stream and dimension over its finite values.
+
+        NaN and inf samples are left out of each dimension's stats (one bad sample would
+        otherwise make the mean inf and the std NaN, and normalisation would turn every sample
+        into NaN); a dimension with no finite value gets 0 for every stat. `count` is the
+        number of samples, finite or not.
+        """
         out: dict[str, dict[str, Any]] = {}
         for name, chunks in self._values.items():
             v = np.concatenate(chunks).astype(np.float64)
-            out[name] = {
-                "count": int(v.shape[0]),
-                "mean": v.mean(axis=0).tolist(),
-                "std": v.std(axis=0).tolist(),
-                "min": v.min(axis=0).tolist(),
-                "max": v.max(axis=0).tolist(),
-                "p01": np.percentile(v, 1, axis=0).tolist(),
-                "p99": np.percentile(v, 99, axis=0).tolist(),
-            }
+            ok = np.isfinite(v)
+            if ok.all():
+                cols = {
+                    "mean": v.mean(axis=0),
+                    "std": v.std(axis=0),
+                    "min": v.min(axis=0),
+                    "max": v.max(axis=0),
+                    "p01": np.percentile(v, 1, axis=0),
+                    "p99": np.percentile(v, 99, axis=0),
+                }
+            else:
+                cols = {k: np.zeros(v.shape[1]) for k in _KEYS}
+                for j in range(v.shape[1]):
+                    x = v[ok[:, j], j]
+                    if x.size:
+                        cols["mean"][j], cols["std"][j] = x.mean(), x.std()
+                        cols["min"][j], cols["max"][j] = x.min(), x.max()
+                        cols["p01"][j], cols["p99"][j] = np.percentile(x, [1, 99])
+            out[name] = {"count": int(v.shape[0])} | {k: c.tolist() for k, c in cols.items()}
         return out

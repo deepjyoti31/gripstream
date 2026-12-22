@@ -9,7 +9,8 @@ Status: v4, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION
 dataset/
   manifest.json      name, streams (kind, shape, dtype, rate), pack options, episodes
                      (index, shard, local position, length, duration, task), shards, totals
-  norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact)
+  norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact, over
+                     finite values: NaN and inf samples are left out of each dimension)
   annotations.json   optional: human review (rating, tags, notes, marks); see below
   quality.json       optional: automatic quality-check report, read by the review dashboard
   labels.json        optional: model captions, steps and success guesses (gripstream label)

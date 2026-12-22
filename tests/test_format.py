@@ -103,6 +103,25 @@ def test_norm_stats(tmp_path: Path) -> None:
     assert "observation.images.cam0" not in stats
 
 
+def test_norm_stats_leave_out_non_finite_values() -> None:
+    from gripstream.stats import StatsAccumulator
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(200, 3)).astype(np.float32)
+    bad = x.copy()
+    bad[5, 0], bad[9, 0], bad[:, 2] = np.inf, np.nan, np.nan
+    acc = StatsAccumulator()
+    acc.add_array("a", bad)
+    s = acc.compute()["a"]
+    assert s["count"] == 200
+    good = x[:, 0][np.isfinite(bad[:, 0])].astype(np.float64)
+    np.testing.assert_allclose(s["mean"][:2], [good.mean(), x[:, 1].astype(np.float64).mean()])
+    np.testing.assert_allclose(s["std"][0], good.std())
+    np.testing.assert_allclose([s["p01"][0], s["p99"][0]], np.percentile(good, [1, 99]))
+    assert [s[k][2] for k in ("mean", "std", "min", "max", "p01", "p99")] == [0.0] * 6
+    assert all(np.isfinite(s[k]).all() for k in ("mean", "std", "min", "max", "p01", "p99"))
+
+
 def test_dataset_pickles(tmp_path: Path) -> None:
     pack(_episodes(1), tmp_path / "o")
     ds = GsxDataset(tmp_path / "o")
