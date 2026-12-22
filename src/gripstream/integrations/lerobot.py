@@ -39,6 +39,11 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 OBS_ENV_STATE = "observation.environment_state"
 
 
+_NOT_FEATURES = tuple(
+    k.value for k in (StreamKind.DEPTH, StreamKind.POINTS, StreamKind.TACTILE, StreamKind.AUDIO)
+)
+
+
 def feature_specs(
     manifest: dict[str, Any], image_size: Any = None
 ) -> dict[str, tuple[str, tuple[int, ...]]]:
@@ -46,9 +51,10 @@ def feature_specs(
 
     Mirrors LeRobot's `dataset_to_policy_features`: cameras are VISUAL (channel first),
     `observation.environment_state` is ENV, other `observation.*` streams are STATE and
-    `action*` streams are ACTION. Streams with other names are left out, and so are depth
-    and point cloud streams, which LeRobot policies do not take. `image_size` (height,
-    width) gives cameras that size, as the loader's `image_size` does.
+    `action*` streams are ACTION. Streams with other names are left out, and so are depth,
+    point cloud, tactile and audio streams, which LeRobot policies do not take (the loader
+    gives tactile frames as images and audio as windows of samples, not state vectors).
+    `image_size` (height, width) gives cameras that size, as the loader's `image_size` does.
     """
     from gripstream.renditions import parse_size
 
@@ -56,7 +62,7 @@ def feature_specs(
     out: dict[str, tuple[str, tuple[int, ...]]] = {}
     for key, s in manifest["streams"].items():
         shape = tuple(int(x) for x in s["shape"])
-        if s["kind"] in (StreamKind.DEPTH.value, StreamKind.POINTS.value):
+        if s["kind"] in _NOT_FEATURES:
             continue
         if s["kind"] == StreamKind.CAMERA.value:
             h, w = size or shape[:2]

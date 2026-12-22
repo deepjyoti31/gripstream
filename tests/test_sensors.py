@@ -445,3 +445,30 @@ def test_deploy_tactile_matches_loader(
             assert spec[k] == (got[i][k].shape, str(got[i][k].dtype)), k
             assert got[i][k].dtype == want[k].dtype, k
             np.testing.assert_array_equal(got[i][k], want[k], err_msg=k)
+
+
+def test_lerobot_export_and_adapter_leave_out_audio(tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")
+    from types import SimpleNamespace
+
+    from gripstream.export import export_lerobot
+    from gripstream.integrations.lerobot import LeRobotAdapter
+
+    ep = _sensor_episode(0)
+    skipped: list[str] = []
+    info = export_lerobot([ep], tmp_path / "lr", skipped=skipped)
+    audio = ["observation.audio.mic", "observation.audio.float"]
+    assert skipped == audio  # one PCM sample per frame would be meaningless
+    assert not set(audio) & set(info["features"])
+    pack([ep], tmp_path / "gsx")
+    ad = LeRobotAdapter(tmp_path / "gsx")
+    assert sorted(ad.specs) == ["action", "observation.state", "observation.wrench.ft"]
+    # a policy with observation history (as diffusion): no audio in delta_timestamps
+    cfg = SimpleNamespace(
+        observation_delta_indices=[-1, 0],
+        action_delta_indices=list(range(4)),
+        reward_delta_indices=None,
+    )
+    item = ad.dataset(cfg)[3]
+    assert tuple(item["observation.wrench.ft"].shape) == (2, 6)
+    assert not any(k.startswith(("observation.audio", "observation.tactile")) for k in item)

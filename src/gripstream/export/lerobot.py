@@ -141,7 +141,9 @@ class _ImageStats:
         }
 
 
-SKIPPED_KINDS = (StreamKind.DEPTH, StreamKind.POINTS)
+# depth and point clouds have no LeRobot feature; audio has one sample per PCM sample, not
+# per frame, so it does not fit the frame grid (as in the other exporters)
+SKIPPED_KINDS = (StreamKind.DEPTH, StreamKind.POINTS, StreamKind.AUDIO)
 
 
 def export_lerobot(
@@ -160,7 +162,8 @@ def export_lerobot(
     `fps` defaults to the first episode's anchor rate, rounded to an integer. `codec` is
     `"h264"` (fast) or `"av1"` (LeRobot's own default, smaller). Data and video files roll
     over every `episodes_per_file` episodes. Depth and point cloud streams are left out
-    (LeRobot stores video as 8-bit colour); their names are appended to `skipped` if given.
+    (LeRobot stores video as 8-bit colour), and so is audio (a sample per PCM sample does not
+    fit the frame grid); their names are appended to `skipped` if given.
     """
     pa = _pa()
     import pyarrow.parquet as pq
