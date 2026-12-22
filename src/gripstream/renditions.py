@@ -433,7 +433,6 @@ def _rewrite(
         os.replace(tmp, path)
         sh["bytes"] = size
         ds._drop_footer(si)
-        ds._index.clear()
     manifest["total_bytes"] = int(sum(int(s["bytes"]) for s in manifest["shards"]))
     manifest["version"] = FORMAT_VERSION
     ds.close()

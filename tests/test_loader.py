@@ -50,7 +50,8 @@ def test_block_shuffle_is_permutation() -> None:
 
 def test_segment_batches_cover_and_stay_in_lane() -> None:
     idx = FrameIndex([23, 7, 41, 12])
-    batches = segment_batches(idx, None, 5, 2, 3, 4, np.random.default_rng(0), drop_last=False)
+    rng = np.random.default_rng(0)
+    batches = list(segment_batches(idx, None, 5, 2, 3, 4, rng, drop_last=False))
     flat = [i for b in batches for i in b]
     assert sorted(flat) == list(range(83))
     seg_of = {i: (idx.locate(i)[0], idx.locate(i)[1] // 5) for i in range(83)}

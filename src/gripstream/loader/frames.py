@@ -24,6 +24,7 @@ from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
 
 _INV_255 = np.float32(255.0)
+_MAX_ALIGNED = 65536  # streams remembered as sharing (or not) the anchor's timestamps
 
 
 class GsxFrameDataset:
@@ -468,6 +469,8 @@ class GsxFrameDataset:
         hit = self._aligned.get(key)
         if hit is None:
             hit = ts.shape == anchor_ts.shape and bool(np.array_equal(ts, anchor_ts))
+            if len(self._aligned) >= _MAX_ALIGNED:
+                self._aligned.clear()
             self._aligned[key] = hit
         return hit
 
@@ -477,7 +480,7 @@ class GsxFrameDataset:
         piece = self.plan.pieces[k] if self.plan is not None else None
         anchor_ts, _ = self._ts(piece, ep, self.anchor)
         t0 = float(anchor_ts[min(frame, anchor_ts.shape[0] - 1)])
-        info = self.ds.episodes[ep]
+        info = self.ds.manifest["episodes"][ep]  # not `ds.episodes`, which copies the list
         item: dict[str, Any] = {
             "episode_index": np.int64(piece.index if piece is not None else info["index"]),
             "frame_index": np.int64(frame),

@@ -560,7 +560,12 @@ are independent of the rest.
     manifest) a low-dim sample costs at most 1.5x its cost at 200 episodes, the first batch is
     planned within 1 s using under 100 MB, and every sample still appears once per epoch in an
     order fixed by seed, epoch and rank. The order for a given seed may change once; the
-    changelog says so.
+    changelog says so. (done: `benchmarks/m56_many_episodes.py`: a cached sample costs 0.93x
+    its cost at 200 episodes, 13 us; the first sample of an unread episode 1.5x, 0.49 ms, since
+    there are more shards to open, which adds 2 percent per sample over an epoch. The first
+    batch takes 0.01 to 0.86 s and 3 to 50 MB depending on the shuffle, and an interleaved
+    epoch of 12.5 M frames uses each once. Not in the plan: workers also kept about 9 KB for
+    every episode they had read, a GB at 100,000 episodes; now 2 KB over 20,000 episodes)
 58. **M57 Interleaved mixtures.** `MixtureDataset` gets the default shuffle. Each worker keeps
     chunks of every source open in proportion to the weights, within one decoder memory budget,
     and sources that need no resize send raw YUV to the device as single datasets do. Today:

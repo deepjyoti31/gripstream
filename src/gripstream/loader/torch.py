@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, overload
 
 import numpy as np
@@ -80,6 +81,18 @@ class DistributedRandomSampler(RandomSampler, Sampler[int]):
 
 class DistributedSequentialSampler(SequentialSampler, Sampler[int]):
     """`SequentialSampler` as a torch Sampler: in order, one contiguous slice per rank."""
+
+
+class _GlobalShuffle(torch.utils.data.RandomSampler):
+    """torch's RandomSampler (a new order every epoch, `set_epoch` or not) without making a
+    Python int of every index of the epoch up front."""
+
+    def __iter__(self) -> Iterator[int]:
+        n = len(self.data_source)
+        dtype = torch.int32 if n < 2**31 else torch.int64
+        order = torch.randperm(n, generator=self.generator, dtype=dtype)
+        for a in range(0, n, 4096):
+            yield from order[a : a + 4096].tolist()
 
 
 Batch = dict[str, Any]
@@ -344,7 +357,7 @@ def _make_dataloader(
             )
         else:
             gen = torch.Generator().manual_seed(seed)
-            sampler = torch.utils.data.RandomSampler(dataset, generator=gen)
+            sampler = _GlobalShuffle(dataset, generator=gen)
     elif shuffle is None:
         sampler = None
         if num_replicas > 1:

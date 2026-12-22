@@ -15,11 +15,21 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.format.codecs import decode_array
-from gripstream.format.shard import BlockSums, CorruptShardError, read_footer_ranged
+from gripstream.format.shard import (
+    BlockSums,
+    CorruptShardError,
+    EpisodeTable,
+    read_episode_table,
+)
 from gripstream.format.storage import DEFAULT_BLOCK, RemoteStore, open_store
 from gripstream.schema import Episode, Stream, StreamKind
 
 _U32 = struct.Struct("<I")
+
+# Footer entries and stream indexes kept unpacked. A reader that has walked through 100,000
+# episodes would otherwise hold over a GB of them; an entry takes some 50 us to unpack again.
+_MAX_EPISODES = 1024
+_MAX_STREAMS = 16384
 
 
 class _Frames:
@@ -182,7 +192,8 @@ class GsxDataset:
             if self.store.exists("norm_stats.json")
             else {}
         )
-        self._footers: dict[int, list[dict[str, Any]]] = {}
+        self._footers: dict[int, EpisodeTable] = {}
+        self._entries: dict[int, dict[str, Any]] = {}  # episode -> its unpacked footer entry
         self._sums: dict[int, BlockSums | None] = {}  # None: a shard from before v7
         self._index: dict[tuple[int, str], _StreamIndex] = {}
         self._pid = os.getpid()
@@ -316,7 +327,7 @@ class GsxDataset:
                     return f"episode {pos}, {where}"
         return f"bytes from offset {offset}"
 
-    def _shard_footer(self, shard: int) -> list[dict[str, Any]]:
+    def _shard_footer(self, shard: int) -> EpisodeTable:
         """The footer's episodes; loads the shard's checksums on the way."""
         with self._lock:
             episodes = self._footers.get(shard)
@@ -328,15 +339,14 @@ class GsxDataset:
                     return self.store.pread(rel, offset, length)
 
                 try:
-                    footer = read_footer_ranged(read, size, name)
+                    episodes, sums = read_episode_table(read, size, name)
                 except CorruptShardError:
                     if not isinstance(self.store, RemoteStore):
                         raise
                     self.store.forget(rel, 0, size)  # the local cache may be what is damaged
-                    footer = read_footer_ranged(read, size, name)
-                blocks = footer.get("blocks")
-                self._sums[shard] = BlockSums(blocks) if blocks is not None else None
-                self._footers[shard] = episodes = footer["episodes"]
+                    episodes, sums = read_episode_table(read, size, name)
+                self._sums[shard] = sums
+                self._footers[shard] = episodes
         return episodes
 
     def _block_sums(self, shard: int) -> BlockSums | None:
@@ -349,10 +359,18 @@ class GsxDataset:
         with self._lock:
             self._footers.pop(shard, None)
             self._sums.pop(shard, None)
+            self._entries.clear()
+            self._index.clear()
 
     def _episode_footer(self, ep: int) -> dict[str, Any]:
-        info = self.manifest["episodes"][ep]
-        return self._shard_footer(int(info["shard"]))[int(info["local"])]
+        entry = self._entries.get(ep)
+        if entry is None:
+            info = self.manifest["episodes"][ep]
+            entry = self._shard_footer(int(info["shard"]))[int(info["local"])]
+            if len(self._entries) >= _MAX_EPISODES:
+                self._entries.clear()
+            self._entries[ep] = entry
+        return entry
 
     def _stream(self, ep: int, name: str) -> _StreamIndex:
         key = (ep, name)
@@ -384,6 +402,8 @@ class GsxDataset:
             sample_rate=float(m.get("sample_rate", 0.0)),
             timestamp_runs=int(m.get("timestamp_runs", 0)),
         )
+        if len(self._index) >= _MAX_STREAMS:
+            self._index.clear()
         self._index[key] = idx
         return idx
 

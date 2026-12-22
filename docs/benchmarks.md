@@ -510,3 +510,29 @@ Cost on SO-101 (two 480x640 cameras, interleave shuffle, 4-core VM): 0.07% more 
 0.2% of one core's loading time goes to the checks. Throughput with and without them is the
 same to within the noise: a ratio of 1.02 on one core and 0.99 with 4 workers (medians of 5
 rounds that ranged from 0.90 to 1.08). Results: `benchmarks/results/m55_checked_reads.json`.
+
+## Large episode counts (M56)
+
+`benchmarks/m56_many_episodes.py` repeats the episodes of a packed `lerobot/pusht` (state and
+action only, 16-step chunks) into datasets of 200 and 100,000 episodes, the larger one with 486
+shard files and 12.5 M frames. "Before" is the version without M56 at 100,000 episodes. One core:
+
+| | 200 episodes | 100,000 episodes | 100,000, before |
+| --- | --- | --- | --- |
+| cached sample | 13.6 us | 12.6 us | 1,162 us |
+| first sample of an unread episode | 0.32 ms | 0.49 ms | 4.2 ms |
+| memory per episode read (over 20,000) | | 2.2 KB | 8.9 KB |
+
+| Until the first batch, 100,000 episodes | Time | Memory | Time, before | Memory, before |
+| --- | --- | --- | --- | --- |
+| `interleave` | 0.07 s | 43 MB | 8.6 s | 768 MB |
+| `chunk` | 0.07 s | 43 MB | 3.9 s | 674 MB |
+| `block` | 0.01 s | 3 MB | 2.2 s | 573 MB |
+| `global` | 0.86 s | 50 MB | 1.2 s | 573 MB |
+| in order | 0.00 s | 0 MB | 1.2 s | 475 MB |
+
+An unread episode costs more in the larger dataset because its shard may have to be opened
+first; an epoch pays that once per episode, about 2% per sample at 125 frames each. `global`
+still shuffles four bytes per frame up front, so its start grows with the frame count. Planning
+an interleaved epoch costs about 0.5 us per sample, spread over the epoch, and uses every sample
+once. Results: `benchmarks/results/m56_many_episodes.json`.
