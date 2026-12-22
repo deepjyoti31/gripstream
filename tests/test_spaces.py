@@ -304,6 +304,41 @@ def test_shared_space_dataset_and_mixture(two_robots: tuple[Path, Path]) -> None
     assert img.dtype == np.float32 and 0.0 <= img.min() and img.max() <= 1.0
 
 
+def test_shared_space_datasets_interleave(two_robots: tuple[Path, Path]) -> None:
+    """The loaders' default shuffle, alone and in a mixture, gives the samples indexing gives."""
+    pa, _ = two_robots
+    layout = Layout.ee(rotation="rot6d", joints=7)
+
+    def shared() -> SharedSpaceDataset:
+        return SharedSpaceDataset(
+            GsxFrameDataset(pa, chunk_len=3),
+            _mapping(layout),
+            action_mode="relative",
+            normalize="mean_std",
+            rename={"observation.images.cam0": "observation.image"},
+        )
+
+    want = MixtureDataset([shared(), shared()])
+    index = {}
+    for i in range(len(want)):
+        it = want[i]
+        index[tuple(int(it[k]) for k in ("dataset_index", "episode_index", "frame_index"))] = it
+    for data in (shared(), MixtureDataset([shared(), shared()], weights=[1, 2])):
+        seen = 0
+        for b in NumpyLoader(data, 4, num_workers=0, image_dtype="uint8"):
+            for j in range(4):
+                d = int(b["dataset_index"][j]) if "dataset_index" in b else 0
+                it = index[d, int(b["episode_index"][j]), int(b["frame_index"][j])]
+                for k in ("observation.state", "action", "action_mask", "observation.image"):
+                    np.testing.assert_array_equal(b[k][j], it[k], err_msg=k)
+                seen += 1
+        assert seen > len(data) - 4
+    one = shared()
+    one.set_image_format("yuv420")
+    assert list(one.yuv_streams) == ["observation.image"]
+    assert one[0]["observation.image"].ndim == 1
+
+
 def test_delta_actions_use_the_state_at_each_step(two_robots: tuple[Path, Path]) -> None:
     pa, _ = two_robots
     layout = Layout.ee(rotation="rot6d", joints=7)

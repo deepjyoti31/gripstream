@@ -8,7 +8,13 @@ import numpy as np
 import pytest
 
 from gripstream.format import PackOptions, pack
-from gripstream.loader import GsxFrameDataset, MixtureDataset, MixtureSampler, NumpyLoader
+from gripstream.loader import (
+    GsxFrameDataset,
+    MixtureDataset,
+    MixtureInterleaveSampler,
+    MixtureSampler,
+    NumpyLoader,
+)
 from gripstream.testing import make_episode
 
 pytest.importorskip("av")
@@ -181,3 +187,225 @@ def test_shape_mismatch_needs_image_size(two: tuple[Path, Path]) -> None:
             [GsxFrameDataset(a), GsxFrameDataset(b)],
             key_maps=[None, {"observation.images.cam1": None}],
         )
+
+
+# -- interleaved mixtures (M57) -------------------------------------------------------------------
+
+
+def _where(mix: MixtureDataset, i: int) -> tuple[int, int, int]:
+    """(source, segment, frame within it) of a global index; segments are 5 frames long here."""
+    d, j = mix.locate(i)
+    k, f = mix.sources[d].index.locate_piece(j)
+    return d, k * 100 + f // 5, f % 5
+
+
+@pytest.mark.parametrize("world", [1, 2])
+def test_interleaved_workers_never_share_a_segment(two: tuple[Path, Path], world: int) -> None:
+    mix = _mix(two)
+    workers = 2
+    opened: dict[tuple[int, int], set[int]] = {}
+    lengths = set()
+    picks: list[int] = []
+    for r in range(world):
+        s = MixtureInterleaveSampler(
+            mix, 5, workers, 8, num_samples=120, num_replicas=world, rank=r
+        )
+        batches = list(s)
+        assert len(batches) == len(s)
+        lengths.add(len(batches))
+        for w in range(workers):
+            at: dict[tuple[int, int], int] = {}
+            for i in (i for b in batches[w::workers] for i in b):
+                d, seg, f = _where(mix, i)
+                opened.setdefault((d, seg), set()).add(r * workers + w)
+                assert f == at.get((d, seg), -1) + 1  # in order, no frame decoded for nothing
+                at[d, seg] = f
+                picks.append(d)
+    assert lengths == {120 // world // 5}
+    assert all(len(w) == 1 for w in opened.values())
+    assert abs(np.mean(np.asarray(picks) == 0) - 0.7) < 0.02
+
+
+def test_ratio_holds_over_many_workers(two: tuple[Path, Path]) -> None:
+    """32 workers of 4 ranks make 30 samples each, less than one of the rare source."""
+    a, _ = two
+    srcs = [GsxFrameDataset(a, streams=["action"]) for _ in range(3)]
+    mix = MixtureDataset(srcs, weights=[0.68, 0.3, 0.02])
+    ids: list[int] = []
+    for r in range(4):
+        s = MixtureInterleaveSampler(mix, 10, 8, num_samples=960, num_replicas=4, rank=r)
+        ids += [i for b in s for i in b]
+    counts = np.bincount([mix.locate(i)[0] for i in ids], minlength=3)
+    assert counts.sum() == 960
+    assert np.abs(counts - 960 * mix.weights).max() <= 2
+
+
+@pytest.mark.parametrize("workers", [1, 3, 8])
+def test_interleaved_sources_repeat_evenly(two: tuple[Path, Path], workers: int) -> None:
+    """Small sources start over, large ones are subsampled, and no part of one is left out:
+    source 1 has 12 segments, fewer than two per worker with 8 workers."""
+    mix = _mix(two)
+    n = 4000
+    s = MixtureInterleaveSampler(mix, 10, workers, 16, num_samples=n, seed=1)
+    counts = np.bincount([i for b in s for i in b], minlength=len(mix))
+    assert counts.sum() == n
+    for d, share in enumerate((0.7, 0.3)):
+        mine = counts[mix.offsets[d] : mix.offsets[d + 1]]
+        assert abs(mine.sum() / n - share) < 0.01
+        assert mine.min() > 0.6 * mine.mean() and mine.max() < 1.4 * mine.mean()
+
+
+def test_interleaved_mixture_with_fewer_segments_than_workers(tmp_path: Path) -> None:
+    for name, frames in (("one", 5), ("many", 40)):
+        eps = [make_episode(0, num_frames=frames, fps=FPS, image_size=(16, 16))]
+        pack(eps, tmp_path / name, PackOptions(profile="random_access"))
+    mix = MixtureDataset([GsxFrameDataset(tmp_path / n) for n in ("one", "many")])
+    for r in range(2):
+        s = MixtureInterleaveSampler(mix, 4, 3, num_samples=400, num_replicas=2, rank=r)
+        ids = np.asarray(list(s))
+        assert ids.shape == (50, 4)
+        assert abs((ids < 5).mean() - 0.5) < 0.05
+        assert set(ids[ids < 5].tolist()) == set(range(5))
+
+
+def test_interleaved_epochs_and_short_last_batch(two: tuple[Path, Path]) -> None:
+    mix = _mix(two)
+    s = MixtureInterleaveSampler(mix, 7, 2, num_samples=100, drop_last=False)
+    first = list(s)
+    assert [len(b) for b in first] == [7] * 14 + [2] and len(s) == 15
+    assert list(s) == first
+    running = iter(s)
+    s.set_epoch(1)
+    assert list(running) == first  # an epoch that has started keeps its order
+    assert list(s) != first
+    drop = MixtureInterleaveSampler(mix, 7, 2, num_samples=100)
+    assert len(drop) == 14 and [len(b) for b in drop] == [7] * 14
+    same = MixtureInterleaveSampler(mix, 7, 2, num_samples=100, mode="random")
+    assert list(same) != first
+    with pytest.raises(ValueError, match="mode"):
+        MixtureInterleaveSampler(mix, 7, 2, mode="round")
+
+
+def test_open_segments_follow_the_weights(two: tuple[Path, Path]) -> None:
+    mix = _mix(two)
+    assert MixtureInterleaveSampler(mix, 4, 1, 20).open_segments == [14, 6]
+    assert MixtureInterleaveSampler(mix, 4, 1, 1).open_segments == [1, 1]
+    auto = MixtureInterleaveSampler(mix, 4, 1).open_segments
+    state = sum(k * s.cursor_bytes() for k, s in zip(auto, mix.sources, strict=True))
+    assert sum(auto) >= 1000 or state > 400 * 2**20
+    a, b = two
+    none = MixtureDataset([GsxFrameDataset(a), GsxFrameDataset(a)], weights=[1, 0])
+    s = MixtureInterleaveSampler(none, 4, 1, 16)
+    assert s.open_segments == [16, 0]
+    assert max(i for batch in s for i in batch) < len(none.sources[0])
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_interleaved_samples_equal_direct_reads(two: tuple[Path, Path], workers: int) -> None:
+    want = _mix(two)
+    items = {}
+    for i in range(len(want)):
+        it = want[i]
+        items[tuple(int(it[k]) for k in ("dataset_index", "episode_index", "frame_index"))] = it
+    mix = _mix(two)
+    with NumpyLoader(mix, 8, num_workers=workers, image_dtype="uint8") as dl:
+        assert isinstance(dl.batch_sampler, MixtureInterleaveSampler)
+        assert all(s.ds.video_access == "cursor" for s in mix.sources)
+        seen = 0
+        for b in dl:
+            where = zip(b["dataset_index"], b["episode_index"], b["frame_index"], strict=True)
+            for j, key in enumerate(where):
+                for k, v in items[tuple(int(x) for x in key)].items():
+                    np.testing.assert_array_equal(b[k][j], v, err_msg=k)
+                seen += 1
+    assert seen == len(want) // 8 * 8
+    MixtureSampler(mix)  # reads anywhere in a chunk, so back to the decoded-chunk cache
+    assert all(s.ds.video_access == "cache" for s in mix.sources)
+
+
+def test_interleaving_other_datasets(two: tuple[Path, Path]) -> None:
+    """Sources need not be packed datasets."""
+
+    class Plain:
+        def __len__(self) -> int:
+            return 30
+
+        def __getitem__(self, i: int) -> dict[str, Any]:
+            meta = {"episode_index": np.int64(0), "frame_index": np.int64(i), "task": ""}
+            return {"action": np.full(2, i, np.float32), "timestamp": np.float32(i), **meta}
+
+    mix = MixtureDataset([Plain(), GsxFrameDataset(two[0], streams=["action"])])
+    with NumpyLoader(mix, 6, num_workers=0) as dl:
+        got = np.concatenate([b["dataset_index"] for b in dl])
+    assert abs(got.mean() - 0.5) < 0.05
+
+
+@pytest.fixture(scope="module")
+def same_size(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path]:
+    base = tmp_path_factory.mktemp("yuv")
+    for name, size in (("a", (32, 48)), ("b", (32, 48)), ("c", (24, 32))):
+        eps = [make_episode(i, num_frames=20, fps=FPS, image_size=size) for i in range(2)]
+        pack(eps, base / name, PackOptions())
+    return base / "a", base / "b", base / "c"
+
+
+def test_mixture_hands_out_yuv(same_size: tuple[Path, Path, Path]) -> None:
+    torch = pytest.importorskip("torch")
+    from gripstream.loader import TorchMixtureDataset, make_dataloader
+    from gripstream.video import psnr
+
+    cam = "observation.images.cam0"
+    a, b, c = same_size
+
+    def mixed(roots: list[Path], **kw: Any) -> Any:
+        return TorchMixtureDataset([GsxFrameDataset(r, chunk_len=2) for r in roots], **kw)
+
+    frames: dict[str, dict[tuple[int, ...], Any]] = {}
+    for fmt in ("rgb", "yuv420"):
+        mix = mixed([a, b])
+        dl = make_dataloader(
+            mix, 5, num_workers=0, device="cpu", image_format=fmt, image_dtype="uint8"
+        )
+        assert dict(mix.yuv_streams) == ({cam: (32, 48, 32, 48)} if fmt == "yuv420" else {})
+        if fmt == "yuv420":
+            assert mix[0][cam].shape == (32 * 48 * 3 // 2,)
+        got = frames[fmt] = {}
+        for batch in dl:
+            assert batch[cam].shape[1:] == (3, 32, 48) and batch[cam].dtype == torch.uint8
+            keys = ("dataset_index", "episode_index", "frame_index")
+            for j, key in enumerate(zip(*(batch[k].tolist() for k in keys), strict=True)):
+                got[key] = batch[cam][j].numpy()
+    assert frames["rgb"].keys() == frames["yuv420"].keys()
+    assert all(psnr(frames["yuv420"][k], v) > 45 for k, v in frames["rgb"].items())
+
+    # one size for a key, or no YUV for it; image_size counts too
+    for mix, want in (
+        (mixed([a, c], image_size=(32, 48)), False),
+        (mixed([a, b], image_size=(16, 16)), False),
+        (mixed([a, b], image_size=(32, 48)), True),
+    ):
+        mix.set_image_format("yuv420")
+        assert bool(mix.yuv_streams) is want
+        assert mix[0][cam].ndim == (1 if want else 3)
+        mix.set_image_format("rgb")
+        assert not mix.yuv_streams and mix[0][cam].ndim == 3
+
+
+def test_a_missing_yuv_camera_is_black(same_size: tuple[Path, Path, Path]) -> None:
+    pytest.importorskip("torch")
+    from gripstream.loader import TorchMixtureDataset, make_dataloader
+
+    cam = "observation.images.cam0"
+    a, b, _ = same_size
+    mix = TorchMixtureDataset([GsxFrameDataset(a), GsxFrameDataset(b, streams=["action"])])
+    dl = make_dataloader(
+        mix, 4, num_workers=0, device="cpu", image_format="yuv420", image_dtype="uint8"
+    )
+    missing = 0
+    for batch in dl:
+        lacks = batch["dataset_index"] == 1
+        assert batch[f"{cam}_present"].tolist() == (~lacks).tolist()
+        assert not batch[cam][lacks].any()
+        assert all(frame.any() for frame in batch[cam][~lacks])
+        missing += int(lacks.sum())
+    assert missing > 10

@@ -574,7 +574,11 @@ are independent of the rest.
     Done when: that mixture loads at 0.8x or more of the single dataset's rate, a 70/30 mix of
     pusht and an ALOHA dataset stays within 2 percent of its weights, every sample is normalised
     with its own source's stats, and a `SharedSpaceDataset` mix (M36) gives the same samples as
-    before for the same indices.
+    before for the same indices. (done: `benchmarks/m57_mixture_interleave.py`: 0.97x for RGB
+    batches and 0.98x for raw YUV ones, 811 samples/s against 163 under `block` on the same
+    machine; pusht and ALOHA sim mix at exactly 70/30 over an epoch, 7,680 states checked
+    against their own dataset's stats; `SharedSpaceDataset` samples are compared in
+    `tests/test_spaces.py`, where its default shuffle turned out to crash and is fixed)
 59. **M58 History windows without double decoding.** An open segment covers a run of several
     consecutive chunks, aligned to the chunk grid. Today: a segment is one chunk, so a sample
     that also needs the frame before it decodes the previous chunk again: with a 2-frame history

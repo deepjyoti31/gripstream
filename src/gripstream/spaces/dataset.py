@@ -115,6 +115,40 @@ class SharedSpaceDataset:
         return str(getattr(self.source, "video_decode", "worker"))
 
     @property
+    def ds(self) -> Any:
+        return self.source.ds
+
+    @property
+    def cache_bytes(self) -> int:
+        return int(self.source.cache_bytes)
+
+    def video_segment(self) -> tuple[int, int]:
+        return self.source.video_segment()  # type: ignore[no-any-return]
+
+    def cursor_bytes(self) -> int:
+        return int(self.source.cursor_bytes())
+
+    def use_cursors(self, max_open: int = 32) -> None:
+        self.source.use_cursors(max_open)
+
+    def _out_key(self, key: str) -> str | None:
+        """What samples call a source key that is not mapped, or None if they leave it out."""
+        return self.rename[key] if key in self.rename else key if key in self.keep else None
+
+    def set_image_format(self, image_format: str, streams: Sequence[str] | None = None) -> None:
+        """`GsxFrameDataset.set_image_format`, with cameras under the names samples use."""
+        cams = [k for k in self.source.image_keys if self._out_key(k) is not None]
+        if streams is not None:
+            cams = [k for k in cams if self._out_key(k) in streams]
+        self.source.set_image_format(image_format, cams)
+
+    @property
+    def yuv_streams(self) -> dict[str, tuple[int, int, int, int]]:
+        """Cameras samples hold as raw I420 planes (see `GsxFrameDataset`)."""
+        named = ((self._out_key(k), v) for k, v in self.source.yuv_streams.items())
+        return {k: v for k, v in named if k is not None}
+
+    @property
     def norm_stats(self) -> dict[str, Any]:
         """Shared-layout stats of this dataset (to un-normalise its predictions)."""
         return self.stats

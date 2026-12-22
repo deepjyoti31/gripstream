@@ -93,11 +93,11 @@ tokenizer saved under `action` and the state bounds from `norm_stats.json`.
 
 ```python
 from gripstream.vla import recipe_mixture, RECIPES
-from gripstream.loader import MixtureSampler
+from gripstream.loader import NumpyLoader
 
 roots = {"austin_buds_dataset_converted_externally_to_rlds": "data/buds", "viola": "data/viola"}
 mix = recipe_mixture("oxe_magic_soup", roots, chunk_len=10, language=True)
-sampler = MixtureSampler(mix)
+loader = NumpyLoader(mix, batch_size=32)  # samples each dataset by its weight
 mix.recipe_weights, mix.recipe_missing
 ```
 

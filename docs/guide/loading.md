@@ -58,7 +58,9 @@ so `normalize=True` normalises its samples with its own stats. Keys are renamed 
 zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
 `<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
 exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
-subsampled.
+subsampled. Mixtures load about as fast as one dataset: the default shuffle reads video chunks
+of every source side by side in each worker, so use the loaders below rather than a plain
+`DataLoader` with a `MixtureSampler`, whose workers decode the same chunks again.
 
 ```python
 from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader

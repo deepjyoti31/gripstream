@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import heapq
 import itertools
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -119,7 +119,7 @@ def block_shuffle(
         yield from _ints(ids[max(0, start - begin) : stop - begin])
 
 
-def _segments(
+def cut_segments(
     index: FrameIndex, episodes: Sequence[int] | None, segment_len: int
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]]:
     """(start, stop) sample indices of every episode cut into runs of `segment_len` frames.
@@ -136,7 +136,7 @@ def _segments(
     return starts, stops
 
 
-def _in_turn(lanes: Sequence[Iterator[list[int]]]) -> Iterator[list[int]]:
+def in_turn(lanes: Sequence[Iterator[list[int]]]) -> Iterator[list[int]]:
     """One batch of every lane in turn, the order in which loaders hand batches to their
     workers; lanes that have run out are left out."""
     live = list(lanes)
@@ -171,7 +171,7 @@ def segment_batches(
     limits sampling to these positions of `index` (default: all). Batches are planned as they
     are asked for.
     """
-    starts, stops = _segments(index, episodes, segment_len)
+    starts, stops = cut_segments(index, episodes, segment_len)
     order = rng.permutation(len(starts))
 
     def lane_batches(mine: npt.NDArray[np.int64], seed: int) -> Iterator[list[int]]:
@@ -191,7 +191,7 @@ def segment_batches(
             yield left.tolist()
 
     seeds = _seeds(rng, lanes)
-    return _in_turn([lane_batches(order[lane::lanes], seeds[lane]) for lane in range(lanes)])
+    return in_turn([lane_batches(order[lane::lanes], seeds[lane]) for lane in range(lanes)])
 
 
 def rank_split(
@@ -286,6 +286,48 @@ class BlockSampler:
         return _walk(self._span(), len(index), part)
 
 
+def batched(ids: Iterable[int], batch_size: int, drop_last: bool) -> Iterator[list[int]]:
+    """`ids` in lists of `batch_size`, with the shorter last one unless `drop_last`."""
+    batch: list[int] = []
+    for i in ids:
+        batch.append(int(i))
+        if len(batch) == batch_size:
+            yield batch
+            batch = []
+    if batch and not drop_last:
+        yield batch
+
+
+def interleave_segments(
+    starts: npt.NDArray[np.int64],
+    stops: npt.NDArray[np.int64],
+    order: npt.NDArray[np.int64],
+    open_segments: int,
+    rng: np.random.Generator,
+) -> Iterator[int]:
+    """The samples of segments `order`, read `open_segments` at a time: every next sample is
+    the next frame of a randomly chosen open segment, and a finished segment is replaced by the
+    next one in `order`."""
+    k_open = max(1, int(open_segments))
+    pos, end = starts[order[:k_open]].tolist(), stops[order[:k_open]].tolist()
+    nxt = len(pos)
+    while pos:
+        for u in rng.random(_RUN).tolist():  # one draw per sample, scaled to the open count
+            j = int(u * len(pos))
+            yield pos[j]
+            pos[j] += 1
+            if pos[j] >= end[j]:
+                if nxt < len(order):
+                    pos[j], end[j] = int(starts[order[nxt]]), int(stops[order[nxt]])
+                    nxt += 1
+                else:  # nothing left to open: drop this slot
+                    pos[j], end[j] = pos[-1], end[-1]
+                    pos.pop()
+                    end.pop()
+                    if not pos:
+                        break
+
+
 def interleave_batches(
     index: FrameIndex,
     episodes: Sequence[int] | None,
@@ -308,38 +350,17 @@ def interleave_batches(
     Lane batches are interleaved round-robin, as DataLoader hands batches to its workers.
     Batches are planned as they are asked for.
     """
-    starts, stops = _segments(index, episodes, segment_len)
+    starts, stops = cut_segments(index, episodes, segment_len)
     order = rng.permutation(len(starts))
-    k_open = max(1, int(open_segments))
-
-    def lane_batches(mine: npt.NDArray[np.int64], seed: int) -> Iterator[list[int]]:
-        lane_rng = np.random.default_rng(seed)
-        pos, end = starts[mine[:k_open]].tolist(), stops[mine[:k_open]].tolist()
-        nxt = len(pos)
-        batch: list[int] = []
-        while pos:
-            for u in lane_rng.random(_RUN).tolist():  # one draw per sample, scaled to the count
-                j = int(u * len(pos))
-                batch.append(pos[j])
-                pos[j] += 1
-                if pos[j] >= end[j]:
-                    if nxt < len(mine):
-                        pos[j], end[j] = int(starts[mine[nxt]]), int(stops[mine[nxt]])
-                        nxt += 1
-                    else:  # nothing left to open: drop this slot
-                        pos[j], end[j] = pos[-1], end[-1]
-                        pos.pop()
-                        end.pop()
-                if len(batch) == batch_size:
-                    yield batch
-                    batch = []
-                if not pos:
-                    break
-        if batch and not drop_last:
-            yield batch
-
     seeds = _seeds(rng, lanes)
-    return _in_turn([lane_batches(order[lane::lanes], seeds[lane]) for lane in range(lanes)])
+
+    def lane_batches(lane: int) -> Iterator[list[int]]:
+        ids = interleave_segments(
+            starts, stops, order[lane::lanes], open_segments, np.random.default_rng(seeds[lane])
+        )
+        return batched(ids, batch_size, drop_last)
+
+    return in_turn([lane_batches(lane) for lane in range(lanes)])
 
 
 class ChunkBatchSampler:
@@ -442,7 +463,7 @@ class ChunkBatchSampler:
         if self._counts_key != key:
             self._counts, self._counts_key = {}, key
         if rank not in self._counts:
-            starts, stops = _segments(self.index, self._rank_episodes(rank), self.segment_len)
+            starts, stops = cut_segments(self.index, self._rank_episodes(rank), self.segment_len)
             order = np.random.default_rng(key).permutation(len(starts))
             frames = [
                 int((stops - starts)[order[a :: self.lanes]].sum()) for a in range(self.lanes)

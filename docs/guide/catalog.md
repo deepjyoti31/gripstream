@@ -82,7 +82,7 @@ weighted by frames, episodes or equally:
 
 ```python
 from gripstream.catalog import load_mixture
-from gripstream.loader import MixtureSampler
+from gripstream.loader import make_dataloader
 
 mix = load_mixture(
     "good.json",
@@ -91,9 +91,7 @@ mix = load_mixture(
     normalize=True,
     key_maps=[{"observation.image": "image"}, {"observation.images.top": "image"}],
 )
-loader = torch.utils.data.DataLoader(
-    mix, batch_size=32, sampler=MixtureSampler(mix), num_workers=4, multiprocessing_context="spawn"
-)
+loader = make_dataloader(mix, batch_size=32, num_workers=4)
 ```
 
 Low-dim keys of different widths are padded (see [mixing datasets](loading.md)). Loading

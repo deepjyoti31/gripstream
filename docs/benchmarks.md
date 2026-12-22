@@ -536,3 +536,21 @@ first; an epoch pays that once per episode, about 2% per sample at 125 frames ea
 still shuffles four bytes per frame up front, so its start grows with the frame count. Planning
 an interleaved epoch costs about 0.5 us per sample, spread over the epoch, and uses every sample
 once. Results: `benchmarks/results/m56_many_episodes.json`.
+
+## Interleaved mixtures (M57)
+
+`benchmarks/m57_mixture_interleave.py` splits `lerobot/svla_so101_pickplace` (two 480x640
+cameras) into even and odd episodes, mixes the halves again, and compares that with the same
+data as one dataset (4 workers, batch 16, default shuffle, 4-core VM without a GPU):
+
+| Batches from the workers | One dataset | Mixture | Ratio, median of rounds |
+| --- | --- | --- | --- |
+| RGB, 29.5 MB | 806 samples/s | 811 samples/s | 0.97 (3 rounds, 0.97 to 1.03) |
+| raw YUV, 14.8 MB | 1,544 samples/s | 1,482 samples/s | 0.98 (2 rounds, 0.92 to 1.04) |
+| RGB, `shuffle="block"` (the old default for mixtures) | | 163 samples/s | |
+
+A 70/30 mix of `lerobot/pusht` and 20 episodes of `lerobot/aloha_sim_transfer_cube_human` gives
+pusht 70.0% of an epoch, and 58 to 80% of a batch of 64. Each pusht frame is used at most once
+and each ALOHA frame once or twice, as the weights ask. All 7,680 states of 120 batches equal
+the stored ones normalised with their own dataset's stats. Results:
+`benchmarks/results/m57_mixture_interleave.json`.

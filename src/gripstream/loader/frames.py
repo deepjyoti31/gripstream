@@ -291,9 +291,9 @@ class GsxFrameDataset:
         self.yuv_streams: dict[str, tuple[int, int, int, int]] = {}
         self.set_image_format(image_format)
 
-    def set_image_format(self, image_format: str) -> None:
+    def set_image_format(self, image_format: str, streams: Sequence[str] | None = None) -> None:
         """Switch camera output between "rgb" and "yuv420" (see the class docs); loaders call
-        this before their workers start."""
+        this before their workers start. `streams` limits "yuv420" to these cameras."""
         if image_format not in ("rgb", "yuv420"):
             raise ValueError("image_format must be 'rgb' or 'yuv420'")
         self.image_format = image_format
@@ -302,6 +302,8 @@ class GsxFrameDataset:
             return
         for s in self.streams:
             if self.kinds[s] is not StreamKind.CAMERA or s in self._resize or s in self._norm:
+                continue
+            if streams is not None and s not in streams:
                 continue
             src = self._src.get(s, s)
             coded = self.ds.stream_yuv_shape(src)

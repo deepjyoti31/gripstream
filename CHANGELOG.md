@@ -8,6 +8,15 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- Interleaved mixtures (M57): `make_dataloader` and `NumpyLoader` read a `MixtureDataset` with
+  the default `interleave` shuffle instead of falling back to `block`
+  (`MixtureInterleaveSampler`). No two workers decode the same chunk, and sources share one
+  decoder memory budget by weight. SO-101 split into two sources loads at 0.97x the speed of
+  the same data as one dataset, 811 samples/s against 163 under `block`
+  (`benchmarks/m57_mixture_interleave.py`). The sample order of a mixture for a given seed
+  changes; `shuffle="block"` keeps the old sampler. Mixtures also hand cameras out as raw YUV
+  (`set_image_format`) when every source stores them at one size, which
+  `make_dataloader(device=...)` uses by default off the CPU, as for single datasets.
 - Large episode counts (M56): the cost of a sample and of starting an epoch no longer grows
   with the dataset. Samples do not copy the manifest's episode list, samplers plan batches as
   they are read, and readers keep a shard's episode index packed. At 100,000 episodes and
@@ -21,6 +30,10 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   seed, epoch and rank. The other orders are unchanged.
 - `gripstream.loader.interleave_batches` returns an iterator instead of a list (M56);
   `block_shuffle` takes `start` and `stop`.
+
+### Fixed
+- `SharedSpaceDataset` works with the loaders' default shuffle; on its own it raised an
+  `AttributeError` for `video_segment` (M57).
 
 ### Added
 - Checked reads (M55, shard format v7): shards store a CRC32 for every block a reader fetches

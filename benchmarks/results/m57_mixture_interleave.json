@@ -1,0 +1,48 @@
+{
+  "mix": {
+    "epoch_samples": 33600,
+    "epoch_share_of_first": 0.7,
+    "times_each_sample_is_used": [
+      {
+        "mean": 0.92,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "mean": 1.26,
+        "min": 1,
+        "max": 2
+      }
+    ],
+    "loader_share_of_first": 0.70052,
+    "batch_share_min_max": [
+      0.578,
+      0.797
+    ],
+    "states_checked": 7680
+  },
+  "speed_samples_per_s": {
+    "rgb": {
+      "one_dataset": 806.3,
+      "mixture": 810.8,
+      "ratio": 0.97,
+      "ratio_per_round": [
+        0.965,
+        0.97,
+        1.026
+      ],
+      "mixture_mb_per_batch": 29.5
+    },
+    "yuv420": {
+      "one_dataset": 1543.7,
+      "mixture": 1482.4,
+      "ratio": 0.981,
+      "ratio_per_round": [
+        1.041,
+        0.922
+      ],
+      "mixture_mb_per_batch": 14.8
+    },
+    "mixture_block_rgb": 163.4
+  }
+}

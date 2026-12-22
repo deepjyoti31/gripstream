@@ -22,21 +22,11 @@ from gripstream.loader.sampling import (
     InterleaveBatchSampler,
     RandomSampler,
     SequentialSampler,
+    batched,
 )
 
 Batch = dict[str, Any]
 _POLL_S = 1.0
-
-
-def _batches_from(sampler: Iterable[int], batch_size: int, drop_last: bool) -> Iterator[list[int]]:
-    buf: list[int] = []
-    for i in sampler:
-        buf.append(int(i))
-        if len(buf) == batch_size:
-            yield buf
-            buf = []
-    if buf and not drop_last:
-        yield buf
 
 
 def _worker_loop(
@@ -100,8 +90,8 @@ class NumpyLoader:
     dataset: a `GsxFrameDataset`, `MixtureDataset` or any map-style dataset of numpy samples.
     shuffle: "interleave" (default: many video chunks read side by side per worker, see
         `InterleaveBatchSampler`), "block" (shuffled blocks of episodes), "chunk" (one GOP
-        pool per worker), "global" (uniform random), or None (in order). Mixtures read
-        "interleave" as "block".
+        pool per worker), "global" (uniform random), or None (in order). For mixtures see
+        `MixtureInterleaveSampler` and `MixtureSampler`.
     open_segments: chunks each worker keeps open under "interleave". None (default) opens as
         many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
@@ -169,6 +159,16 @@ class NumpyLoader:
         if batch_sampler is None:
             if sampler is not None:
                 self.sampler = sampler
+            elif shuffle == "interleave" and hasattr(dataset, "interleave_sampler"):
+                self.batch_sampler = dataset.interleave_sampler(
+                    batch_size,
+                    num_workers,
+                    open_segments=open_segments,
+                    seed=seed,
+                    drop_last=drop_last,
+                    num_replicas=num_replicas,
+                    rank=rank,
+                )
             elif hasattr(dataset, "default_sampler"):  # e.g. MixtureDataset
                 self.sampler = dataset.default_sampler(
                     shuffle, seed, block_episodes, num_replicas, rank
@@ -221,7 +221,7 @@ class NumpyLoader:
         if self.batch_sampler is not None:
             return (list(b) for b in self.batch_sampler)
         assert self.sampler is not None
-        return _batches_from(self.sampler, self.batch_size, self.drop_last)
+        return batched(self.sampler, self.batch_size, self.drop_last)
 
     def __len__(self) -> int:
         if self.batch_sampler is not None:
