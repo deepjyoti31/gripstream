@@ -35,5 +35,11 @@ gripstream log data/aloha_clean                  # pack -> subset (filters, sour
 gripstream hash data/old_gsx                     # add hashes to a dataset packed before 0.2
 ```
 
+Reads are checked too: since shard format v7 every stored block has a checksum, so damaged
+bytes stop training with a `CorruptShardError` that names the shard, episode, stream and chunk
+instead of feeding the policy wrong samples. Datasets packed before that are read unchecked;
+copying one with `gripstream subset data/old_gsx -o data/new_gsx` adds checksums and keeps its
+fingerprint.
+
 Equal fingerprints mean the two datasets read back the same samples, so a training run can
 log the fingerprint and be traced back to its exact data.

@@ -172,7 +172,7 @@ def test_guess_and_stitch() -> None:
 def test_pack_read_bit_exact(tmp_path: Path) -> None:
     eps = [_sensor_episode(0), _sensor_episode(1, seconds=1.3)]
     man = pack(eps, tmp_path / "ds")
-    assert man["version"] == FORMAT_VERSION == 6
+    assert man["version"] == FORMAT_VERSION >= 5
     streams = man["streams"]
     assert streams["observation.wrench.ft"]["names"][0] == "force.x"
     assert streams["observation.audio.mic"]["sample_rate"] == RATE

@@ -118,6 +118,10 @@ class _CachedFile:
         os.pwrite(self.map_fd, b"\x01" * (last - first), first)  # data first, then the flag
         self.have.update(range(first, last))
 
+    def forget(self, first: int, last: int) -> None:
+        os.pwrite(self.map_fd, b"\x00" * (last - first + 1), first)
+        self.have.difference_update(range(first, last + 1))
+
     def close(self) -> None:
         os.close(self.fd)
         os.close(self.map_fd)
@@ -303,6 +307,13 @@ class RemoteStore:
             self._ensure(rel, f, first, last)
         self._prefetch(rel, f, last)
         return os.pread(f.fd, length, offset)
+
+    def forget(self, rel: str, offset: int, length: int) -> None:
+        """Drop the cached blocks that hold a range, so the next read fetches them again."""
+        f = self._file(rel)
+        if length > 0:
+            with self._lock:
+                f.forget(offset // f.block, (min(offset + length, f.size) - 1) // f.block)
 
     def warm(self, rel: str | None = None) -> None:
         """Fetch whole shards (all of them by default) into the cache."""

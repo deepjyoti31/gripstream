@@ -24,7 +24,8 @@ In the MVP:
 Next: local review dashboard (scrub video, plot state and action, flag episodes): M7.
 
 Later: see the v0.2 (M9 to M18), v0.3 (M19 to M28), v0.4 (M29 to M38) and v0.5 (M39 to
-M48) roadmaps and the core speed and compression milestones (M49 to M54) below.
+M48) roadmaps, the core speed and compression milestones (M49 to M54) and the core reliability
+and scale milestones (M55 to M61) below.
 
 After v0.1 (done): readers for Zarr (diffusion-policy replay buffers), ROS1 bags and ROS2
 MCAP/SQLite, RLDS (TFDS, without TensorFlow) and plain video folders, plus export to LeRobot
@@ -525,10 +526,109 @@ M51 results.
     (2.05x) on the synthetic set; real ALOHA interleave 349 to 451 (RGB) and 688 to 809
     (raw YUV).
 
+## Core reliability and scale (M55 to M61)
+
+Proposed 2026-12-22 (M55 agreed the same day) after measuring the pack and load path on real data (4 cores, no GPU,
+default AV1 packs of `lerobot/pusht` and `lerobot/svla_so101_pickplace`). The figures under
+"Today" come from short throwaway scripts, so treat throughput as approximate; each milestone
+adds its own check to `benchmarks/` and measures its baseline again first. One PR each, in this
+order: M55 and M56 are small, M57, M58 and M60 build on M56's batch planner, and M59 and M61
+are independent of the rest.
+
+56. **M55 Checked reads.** Every read verifies the bytes it uses. Shards store a CRC32 per chunk
+    and timestamp segment, and one for the footer (format v7); chunks read in part (depth and
+    tactile frames) are checked per packet. The CRCs sit in the footer next to the chunk table,
+    outside the stored segments, so content hashes and fingerprints do not change. A mismatch
+    raises an error that names the shard, episode, stream and chunk. The dataset tools add CRCs
+    when they copy older shards. `docs/FORMAT.md` also gets its version line corrected (it says
+    v3 and v4; the writer is at v6). Today: only `verify` checks content. Of 174 single-bit
+    flips in low-dim chunks of pusht, 92 returned wrong values with no error, as did 5 of 126 in
+    camera chunks. Done when: 2,000 random bit flips across low-dim, timestamp, camera and depth
+    segments never return wrong samples and each error names the right chunk; interleave
+    throughput stays within 3 percent; v0 to v6 shards still read; and an FFV1 re-pack keeps
+    its fingerprint. (done: `benchmarks/m55_checked_reads.py`: all 2,000 flips raise an error
+    that names the right episode and chunk, where 1,040 of them returned wrong samples in v6;
+    checks take 0.2 percent of loading time, and throughput is 1.02x on one core and 0.99x with
+    4 workers, inside the noise; packs written by the code of each version from v1 to v6 read
+    back exactly, v0 has its own test; FFV1 and AV1 re-packs of pusht keep their fingerprint)
+57. **M56 Large episode counts.** The cost of a sample and of starting an epoch stops growing
+    with the dataset. Samples no longer copy the manifest's episode list, and samplers plan
+    batches as they are needed instead of building the whole epoch first, with `len()` computed
+    from episode lengths. Today: a low-dim sample costs 27 us at 200 episodes and 1,394 us at
+    100,000 (24 us with the copy removed), and planning an epoch of 12.5 M frames takes 9 s and
+    about 530 MB. Done when: on a 100,000-episode dataset (pusht's episodes repeated in the
+    manifest) a low-dim sample costs at most 1.5x its cost at 200 episodes, the first batch is
+    planned within 1 s using under 100 MB, and every sample still appears once per epoch in an
+    order fixed by seed, epoch and rank. The order for a given seed may change once; the
+    changelog says so.
+58. **M57 Interleaved mixtures.** `MixtureDataset` gets the default shuffle. Each worker keeps
+    chunks of every source open in proportion to the weights, within one decoder memory budget,
+    and sources that need no resize send raw YUV to the device as single datasets do. Today:
+    mixtures fall back to `block`, where workers decode the same chunks again: about 104
+    samples/s for so101 split into two sources against 576 for the same data as one dataset.
+    Done when: that mixture loads at 0.8x or more of the single dataset's rate, a 70/30 mix of
+    pusht and an ALOHA dataset stays within 2 percent of its weights, every sample is normalised
+    with its own source's stats, and a `SharedSpaceDataset` mix (M36) gives the same samples as
+    before for the same indices.
+59. **M58 History windows without double decoding.** An open segment covers a run of several
+    consecutive chunks, aligned to the chunk grid. Today: a segment is one chunk, so a sample
+    that also needs the frame before it decodes the previous chunk again: with a 2-frame history
+    one core drops from 239 to 114 samples/s on so101 and decodes 1.9 frames per frame
+    delivered. Episodes trimmed in the dashboard pay about 1.5x (calculated for trims that start
+    mid-chunk). Runs of 4 chunks bring the history case to 1.2 by calculation, and a short
+    prototype reached 174 samples/s. Done when: a 2-frame history and mid-chunk trims each
+    decode at most 1.2 frames per frame delivered over an epoch, history loading is at least
+    1.35x faster than today, a batch still spans at least min(K, batch) / 2 episodes on average
+    (M50's bar), and the pusht loss stays as close to LeRobot's shuffled loader as in M50.
+60. **M59 Quality floor for camera streams.** `pack --min-psnr` encodes a few probe chunks of
+    each camera and picks the highest CRF whose worst frame stays above the floor. The choice is
+    recorded per stream in the manifest and reused by append, resume and distributed packing;
+    `--crf` still sets it by hand. Today: the AV1 default (CRF 48) was tuned on ALOHA only. Worst
+    frame and size against H.264 CRF 23, on a few episodes:
+
+    | Dataset | AV1 CRF 48 (default) | H.264 CRF 23 |
+    | --- | --- | --- |
+    | pusht, 96x96, 8 episodes | 30.3 dB, 97 kB | 37.5 dB, 170 kB |
+    | so101, 480x640, 1 episode | 37.7 dB, 260 kB | 40.3 dB, 811 kB |
+
+    On pusht, AV1 needs CRF 26 to match H.264's worst frame and is then larger (188 kB), so the
+    2x saving of M51 does not hold there. Done when: with a 36 dB floor (a starting
+    value) packs of pusht, so101 and ALOHA keep 200 random frames per camera, none of them
+    probed, within 0.5 dB of the floor or above it; each pack is no larger than its H.264
+    CRF 23 pack; packing takes at most 1.15x as long; and the default floor is chosen from
+    training runs on pusht, where the held-out loss on the default pack is within 1.5 percent of
+    a lossless pack over 3 seeds. M40 found that CPU-trained runs can be too noisy to separate
+    arms: if CRF 48 and lossless cannot be told apart either, keep the floor and repeat on a GPU.
+61. **M60 Resume inside an epoch.** Every loader gets `state_dict()` and `load_state_dict()`:
+    seed, epoch, shuffle settings, dataset fingerprint and the number of batches handed to the
+    training loop (not those prefetched). Loading refuses a different dataset, worker count or
+    number of ranks. The planner skips to the saved batch without decoding the ones before it,
+    and the `examples/` save the state with their checkpoints. Today: nothing records the
+    position, and `examples/train_diffusion.py` restores its weights but starts its data order
+    again from the first batch. Done when: for every shuffle, for a mixture and for 2 ranks, a
+    run stopped mid-epoch and resumed gives the remaining batches byte for byte as an
+    uninterrupted run does; the first batch after a resume comes within 2 s of a fresh start's;
+    and a resumed `train_diffusion.py` run on CPU repeats the uninterrupted loss curve.
+62. **M61 Long episodes in bounded memory.** Readers hand camera and depth streams out in
+    windows, and the writer, renditions, quality checks and blurring work through them chunk by
+    chunk, so peak memory depends on the window and not on the episode. Low-dim streams stay
+    whole. LeRobot, HDF5, video folders and ROS come first; RLDS keeps reading whole episodes,
+    since each one is a single record. Today: an episode is decoded into memory before it is
+    packed, so 10 minutes of 4 cameras at 480x640 and 30 fps needs 66 GB. Done when: that
+    episode packs from a LeRobot source under 4 GB peak, the peak for HDF5 is the same for a 1
+    and a 4 minute episode, FFV1 packs of so101 and ALOHA keep the fingerprint they have when
+    packed from memory, and packing them is no slower than today.
+
+Not covered: GPU decoding was not measured (M34 is still open), and `benchmarks/results/` has no
+results from the Jetson board yet (M30 to M32).
+
 ## Risks
 
 - Video decode speed can make the loader slower than raw HDF5: short-GOP profile and decoded cache.
-- Lossy video may hurt policies: lossless profile and a small ACT or Diffusion Policy comparison.
+- Lossy video may hurt policies: lossless profile and a small ACT or Diffusion Policy comparison
+  (M59 runs it for the AV1 default, which came after the earlier loss parity runs).
+- Longer runs of chunks (M58) keep an episode in the shuffle for longer, so neighbouring batches
+  are more alike: check the loss as well as the speed.
 - LeRobot format churn: pin tested versions, keep the reader thin.
 - HDF5 layouts vary: mapping config plus presets.
 - Licensing undecided (Apache-2.0 or closed); codec terms differ (H.264 patents, AV1 royalty-free).

@@ -488,3 +488,25 @@ So the retraining part of the target is **not met**. Two findings explain it:
 The practical reading: use the lowest scores as a review queue in the dashboard (sort by
 influence, look at the episodes, then cut), not as an automatic filter, and check any cut with
 `--confirm`. Results: `benchmarks/results/m40_influence_real.json`.
+
+## Checked reads (M55)
+
+`benchmarks/m55_checked_reads.py` flips one stored bit at a time, reads the segment and undoes
+the flip: 500 flips each in low-dim chunks, timestamps and camera chunks of `lerobot/pusht` and
+`lerobot/svla_so101_pickplace` (AV1), and in a synthetic uint16 depth stream read one frame at
+a time. The same flips run on copies in format v6, which has no checksums:
+
+| 500 flips in | v7: error naming the chunk | v6: wrong samples, no error | v6: some error | v6: no effect |
+| --- | --- | --- | --- | --- |
+| low-dim chunks | 500 | 333 | 167 | 0 |
+| timestamps | 500 | 245 | 228 | 27 |
+| camera chunks | 500 | 16 | 441 | 43 |
+| depth frames | 500 | 446 | 40 | 14 |
+
+All 200 flips in the header, footer and trailer raise an error in v7 (61 in v6; the other 139
+did not change the stream that was read).
+
+Cost on SO-101 (two 480x640 cameras, interleave shuffle, 4-core VM): 0.07% more bytes, and
+0.2% of one core's loading time goes to the checks. Throughput with and without them is the
+same to within the noise: a ratio of 1.02 on one core and 0.99 with 4 workers (medians of 5
+rounds that ranged from 0.90 to 1.08). Results: `benchmarks/results/m55_checked_reads.json`.

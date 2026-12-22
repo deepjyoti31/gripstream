@@ -28,13 +28,14 @@ from typing import Any
 from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.evals.sidecar import remap_evals
 from gripstream.format.reader import GsxDataset
-from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
+from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_parts
 from gripstream.influence.sidecar import remap_influence
 from gripstream.schema import StreamKind
 from gripstream.stats import STAT_KINDS, StatsAccumulator
 from gripstream.versioning import (
     HASH_ALGO,
     StreamHasher,
+    check_older_episode,
     episode_hash,
     fingerprint,
     lineage_entry,
@@ -337,6 +338,7 @@ def write_episodes(
         info = ds.manifest["episodes"][pos]
         footer = ds._episode_footer(pos)
         src_shard = int(info["shard"])
+        check_older_episode(ds, pos)
         if shard is None:
             shard = ShardFileWriter(out / "shards" / f"shard-{len(shards):05d}.gsx")
             shard_eps = []
@@ -367,7 +369,7 @@ def write_episodes(
                 got_b = chunk_hook(pos, src_name, None, ci) if chunk_hook else None
                 data = ds._pread(src_shard, off, ln) if got_b is None else got_b
                 hasher.update(data)
-                new_off, new_len = shard.append(data)
+                new_off, new_len = shard.append(data, read_parts(m["kind"], m, data))
                 chunks.append([new_off, new_len, start, count])
             m["chunks"] = chunks
             keep_r = spec[out_name].get("renditions") or {}
@@ -381,7 +383,7 @@ def write_episodes(
                     got_b = chunk_hook(pos, src_name, key, ci) if chunk_hook else None
                     data = ds._pread(src_shard, off, ln) if got_b is None else got_b
                     rh.update(data)
-                    new_off, new_len = shard.append(data)
+                    new_off, new_len = shard.append(data, read_parts(m["kind"], r, data))
                     rchunks.append([new_off, new_len, start, count])
                 copied[key] = {**r, "chunks": rchunks}
                 rhashes[f"{out_name}@{key}"] = rh.hexdigest()
@@ -590,7 +592,7 @@ def _cut_chunks(
         else:
             data = _encode_like(ds.read(pos, read_name, a, b), meta, pack, fps)
         hasher.update(data)
-        new_off, new_len = shard.append(data)
+        new_off, new_len = shard.append(data, read_parts(meta["kind"], meta, data))
         out.append([new_off, new_len, a - lo, b - a])
     return out
 
