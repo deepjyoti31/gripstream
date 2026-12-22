@@ -208,6 +208,12 @@ class Preprocessor:
         if getattr(ds, "point_clouds", None):
             raise NotImplementedError("point clouds built by the loader are not supported yet")
         meta = ds.ds.manifest["streams"]
+        audio = [n for n in ds.streams if meta[n]["kind"] == StreamKind.AUDIO.value]
+        if audio:
+            raise NotImplementedError(
+                f"audio windows built by the loader are not supported yet ({audio}); "
+                "load the training dataset with streams=[...] without them"
+            )
         streams: dict[str, Any] = {}
         for name in ds.streams:
             m = meta[name]
@@ -221,6 +227,10 @@ class Preprocessor:
                 "depth_unit": m.get("depth_unit"),
                 "names": m.get("names"),
             }
+            if m["kind"] == StreamKind.TACTILE.value:
+                # uint8 tactile frames are scaled per item, not per batch (they are not
+                # camera keys), so follow the items' dtype
+                streams[name]["scale"] = ds.image_dtype == "float"
         norm = {}
         for name, mode in ds.norm_modes.items():
             stats = ds.stats_override.get(name) or ds.ds.norm_stats.get(name)
@@ -324,6 +334,17 @@ class Preprocessor:
         if kind is StreamKind.POINTS:
             pts: npt.NDArray[Any] = np.nan_to_num(np.asarray(arr, dtype=np.float32), copy=False)
             return pts
+        if kind is StreamKind.TACTILE:  # as `GsxFrameDataset.convert`
+            info = self.streams[name]
+            arr = arr.astype(info["dtype"]) if info.get("dtype") else arr
+            if len(info["shape"]) == 2:  # stored (H, W): one channel is added
+                arr = arr[..., None]
+            if self.image_layout == "chw":
+                arr = np.moveaxis(arr, -1, -3)
+            arr = np.ascontiguousarray(arr)
+            if arr.dtype == np.uint8:
+                return arr.astype(np.float32) / _INV_255 if info.get("scale") else arr
+            return arr.astype(np.float32)
         dtype = self.streams[name].get("dtype")
         arr = arr.astype(dtype) if dtype else arr
         if name in self.norm:
@@ -508,6 +529,12 @@ class Preprocessor:
                     dtype = "uint8"
                 else:
                     dtype = "float32"
+            elif kind is StreamKind.TACTILE:
+                h, w = shape[:2]
+                c = shape[2] if len(shape) > 2 else 1
+                shape = (c, h, w) if self.image_layout == "chw" else (h, w, c)
+                uint8 = m.get("dtype") == "uint8" and not m.get("scale")
+                dtype = "uint8" if uint8 else "float32"
             elif kind is StreamKind.POINTS or name in self.norm:
                 dtype = "float32"
             else:

@@ -9,7 +9,8 @@ Status: v4, implemented in `gripstream.format`. Any change bumps `FORMAT_VERSION
 dataset/
   manifest.json      name, streams (kind, shape, dtype, rate), pack options, episodes
                      (index, shard, local position, length, duration, task), shards, totals
-  norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact)
+  norm_stats.json    per state/action stream: count, mean, std, min, max, p01, p99 (exact, over
+                     finite values: NaN and inf samples are left out of each dimension)
   annotations.json   optional: human review (rating, tags, notes, marks); see below
   quality.json       optional: automatic quality-check report, read by the review dashboard
   labels.json        optional: model captions, steps and success guesses (gripstream label)
@@ -219,8 +220,10 @@ bytes:
   stored column-major as its first value then the differences of consecutive bit patterns,
   as unsigned integers of the value's width with wrap-around (so floats come back
   bit-exact; decode is a wrapping cumulative sum). Mode 1 then byte-shuffles the values as
-  above, mode 2 bit-shuffles them (all bit 0s of every value packed together, then all bit
-  1s, ...; packed MSB first per byte as `numpy.packbits`, padded to whole bytes per bit).
+  above, mode 2 bit-shuffles them: for each of a value's 8k bits in storage order (its
+  first little-endian byte from bit 7 down to bit 0, then the next byte the same way), that
+  bit of every value, packed MSB first per byte as `numpy.packbits` and zero-padded to whole
+  bytes; that is `packbits(unpackbits(values_as_bytes.reshape(n, k), axis=1).T, axis=1)`.
 
 Camera chunk layout (`"container": "packets"`), all integers u32 little-endian:
 

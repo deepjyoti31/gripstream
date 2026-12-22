@@ -96,3 +96,15 @@ def test_ring_layout_from_first_sample(packed: Path) -> None:
     assert out[CAM].shape == (3, 3, 160, 192) and ring.fallbacks == 1
     out = ring.unpack(ring.collate([ds[i] for i in range(4)]))
     assert np.array_equal(out[CAM][2].numpy(), ds[2][CAM].numpy())
+
+
+def test_mismatched_samples_skip_the_ring() -> None:
+    layout = {"img": (0, (2, 3, 4), torch.uint8)}
+    ring = BatchRing(layout, 64, 2, wait=0.01)
+    good = {"img": torch.ones(3, 4, dtype=torch.uint8), "x": torch.zeros(2)}
+    odd = {"img": torch.ones(1, 4, dtype=torch.uint8), "x": torch.zeros(2)}  # broadcastable
+    with pytest.raises(RuntimeError):  # collated the ordinary way, which refuses the shapes
+        ring.collate([good, odd])
+    assert ring.fallbacks == 1
+    batch = ring.unpack(ring.collate([good, good]))
+    assert torch.equal(batch["img"], torch.ones(2, 3, 4, dtype=torch.uint8))

@@ -31,7 +31,7 @@ from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter
 from gripstream.influence.sidecar import remap_influence
 from gripstream.schema import StreamKind
-from gripstream.stats import StatsAccumulator
+from gripstream.stats import STAT_KINDS, StatsAccumulator
 from gripstream.versioning import (
     HASH_ALGO,
     StreamHasher,
@@ -313,9 +313,8 @@ def write_episodes(
         renumber = len(set(seen)) != len(seen)
 
     stats = StatsAccumulator()
-    stat_streams = [
-        n for n, s in spec.items() if StreamKind(s["kind"]) in (StreamKind.STATE, StreamKind.ACTION)
-    ]
+    # the stream kinds `pack` writes stats for
+    stat_streams = [n for n, s in spec.items() if StreamKind(s["kind"]) in STAT_KINDS]
     shards: list[dict[str, Any]] = []
     episodes: list[dict[str, Any]] = []
     shard: ShardFileWriter | None = None
@@ -403,7 +402,9 @@ def write_episodes(
             index = piece.index
         else:
             index = k if renumber else int(info["index"])
-        length = max((int(m["length"]) for m in metas.values()), default=0)
+        # frames as the packer counts them: audio only when it is the only stream
+        framed = [m for m in metas.values() if m["kind"] != StreamKind.AUDIO.value]
+        length = max((int(m["length"]) for m in framed or metas.values()), default=0)
         duration = info.get("duration_s")
         if piece is not None and piece.ranges is not None:
             ends = [
@@ -528,7 +529,20 @@ def _encode_like(frames: Any, meta: dict[str, Any], pack: dict[str, Any], fps: f
 
     if meta.get("codec") == "zstd-shuffle" or meta.get("container") != "packets":
         return encode_array(np.ascontiguousarray(frames), int(pack.get("zstd_level", 9)))
-    if StreamKind(meta["kind"]) is StreamKind.DEPTH:
+    kind = StreamKind(meta["kind"])
+    if kind is StreamKind.TACTILE and meta.get("pix_fmt"):  # FFV1 keyframes, bit-exact
+        from gripstream.sensors import encode_tactile
+
+        return encode_tactile(np.ascontiguousarray(frames), str(meta["pix_fmt"]), fps)
+    if kind is StreamKind.AUDIO:
+        from gripstream.sensors import encode_audio
+
+        rate = float(meta.get("sample_rate") or 0.0) or fps
+        blob = encode_audio(np.ascontiguousarray(frames), rate, str(meta["codec"]))
+        if blob is None:
+            raise ValueError(f"cannot store the cut audio chunk exactly with {meta['codec']}")
+        return blob
+    if kind is StreamKind.DEPTH:
         from gripstream.depth import fits_uint16
         from gripstream.format.writer import _depth_chunk, _DepthPlan
         from gripstream.renditions import depth_plan
@@ -603,7 +617,16 @@ def _cut_stream(
     pack = ds.manifest.get("pack", {})
     hasher = StreamHasher()
     ts = ds.timestamps(pos, src_name)[lo:hi].astype(np.float64)
-    data = encode_array(ts, int(pack.get("zstd_level", 9)))
+    m.pop("timestamp_runs", None)
+    runs = None
+    if src_meta.get("timestamp_runs"):  # evenly spaced audio: store the cut as runs too
+        from gripstream.sensors import timestamp_runs
+
+        rate = float(src_meta.get("sample_rate") or 0.0)
+        runs = timestamp_runs(ts, rate) if rate > 0 else None
+    if runs is not None:
+        m["timestamp_runs"] = int(runs.shape[0])
+    data = encode_array(ts if runs is None else runs, int(pack.get("zstd_level", 9)))
     hasher.update(data)
     m["timestamps"] = list(shard.append(data))
     m["length"] = hi - lo

@@ -144,6 +144,26 @@ def test_loader_honours_edits(packed: Path) -> None:
     assert ds[last]["action_is_pad"][1:].all()
 
 
+def test_loader_edits_count_anchor_frames(tmp_path: Path) -> None:
+    """A piece has one sample per anchor frame even when a camera runs faster than it."""
+    from gripstream.schema import Stream
+
+    eps = []
+    for i in range(2):
+        ep = make_episode(i, num_frames=60, fps=30.0, image_size=(24, 32))
+        for k in ("observation.state", "action"):  # 10 Hz next to the 30 Hz camera
+            s = ep.streams[k]
+            ep.streams[k] = Stream(k, s.kind, s.data[::3].copy(), s.timestamps[::3].copy())
+        eps.append(ep)
+    pack(eps, tmp_path / "ds", PackOptions(codec="ffv1"))
+    assert len(GsxFrameDataset(tmp_path / "ds")) == 40
+    _edit(tmp_path / "ds", 0, start=0.5)
+    ds = GsxFrameDataset(tmp_path / "ds")
+    assert len(ds) == 15 + 20
+    stamps = [float(ds[i]["timestamp"]) for i in range(15)]
+    np.testing.assert_allclose(stamps, 0.5 + np.arange(15) / 10, atol=1e-6)
+
+
 def test_apply_edits_matches_loader(packed: Path, tmp_path: Path) -> None:
     _edit(packed, 0, start=_t(4), end=_t(33))
     _edit(packed, 2, cuts=[(_t(11), _t(19))], splits=[_t(28)])

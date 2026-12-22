@@ -881,8 +881,8 @@ def export(
     if to == "lerobot":
         if skipped:
             console.print(
-                f"[yellow]note[/yellow]: left out {', '.join(skipped)} (LeRobot has no depth or "
-                "point cloud features)"
+                f"[yellow]note[/yellow]: left out {', '.join(skipped)} (LeRobot has no depth, "
+                "point cloud or audio features)"
             )
         console.print(
             f"[green]exported[/green] {result['total_episodes']} episodes, "
@@ -1125,20 +1125,29 @@ def bench(
         num_workers=num_workers,
         shuffle=None if shuffle == "none" else shuffle,
     )
+    if len(dl) == 0:
+        raise typer.BadParameter(
+            f"{len(ds)} samples make no full batch of {batch_size}: lower --batch-size"
+        )
     it = iter(dl)
+
+    def step() -> None:
+        nonlocal it
+        try:
+            next(it)
+        except StopIteration:  # an epoch ended: start the next one
+            it = iter(dl)
+            next(it)
+
     warm = min(5, max(1, batches // 10))
     for _ in range(warm):
-        next(it)
+        step()
     waits = []
     t0 = time.perf_counter()
     done = 0
     for _ in range(batches):
         t = time.perf_counter()
-        try:
-            next(it)
-        except StopIteration:
-            it = iter(dl)
-            next(it)
+        step()
         waits.append(time.perf_counter() - t)
         done += 1
     total = time.perf_counter() - t0

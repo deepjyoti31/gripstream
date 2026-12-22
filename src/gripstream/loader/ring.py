@@ -152,11 +152,12 @@ class BatchRing:
 
     def collate(self, items: Sequence[dict[str, Any]]) -> Any:
         """Collate in a worker: large keys into a free slot, the rest the ordinary way."""
-        first = items[0]
+        # every sample must match the slot exactly: copy_ would broadcast or cast silently
         fits = len(items) == next(iter(self.layout.values()))[1][0] and all(
-            isinstance(first.get(k), torch.Tensor)
-            and tuple(first[k].shape) == shape[1:]
-            and first[k].dtype == dt
+            isinstance(it.get(k), torch.Tensor)
+            and tuple(it[k].shape) == shape[1:]
+            and it[k].dtype == dt
+            for it in items
             for k, (_, shape, dt) in self.layout.items()
         )
         slot = None
@@ -168,15 +169,19 @@ class BatchRing:
         if slot is None:
             self.fallbacks += 1
             return default_collate(list(items))
-        buf = self.buffers[slot]
-        for k, (off, shape, dt) in self.layout.items():
-            n = int(np.prod(shape)) * torch.empty((), dtype=dt).element_size()
-            out = buf[off : off + n].view(dt).view(shape)
-            for i, it in enumerate(items):
-                out[i].copy_(it[k])
-        small = default_collate(
-            [{k: v for k, v in it.items() if k not in self.layout} for it in items]
-        )
+        try:
+            buf = self.buffers[slot]
+            for k, (off, shape, dt) in self.layout.items():
+                n = int(np.prod(shape)) * torch.empty((), dtype=dt).element_size()
+                out = buf[off : off + n].view(dt).view(shape)
+                for i, it in enumerate(items):
+                    out[i].copy_(it[k])
+            small = default_collate(
+                [{k: v for k, v in it.items() if k not in self.layout} for it in items]
+            )
+        except BaseException:
+            self.release(slot)  # the batch never leaves this worker: its slot is free again
+            raise
         return _RingBatch(self.id, slot, self.layout, small)
 
     # -- training process side -------------------------------------------------------------------

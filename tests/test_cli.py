@@ -66,6 +66,22 @@ def test_end_to_end_lerobot(tmp_path: Path) -> None:
     assert "samples/s" in r.output
 
 
+def test_bench_on_a_few_batches(tmp_path: Path) -> None:
+    pytest.importorskip("av")
+    from gripstream.format import PackOptions, pack
+    from gripstream.testing import make_episode
+
+    out = tmp_path / "packed"
+    pack([make_episode(i, num_frames=20) for i in range(2)], out, PackOptions(codec="ffv1"))
+    base = ["bench", str(out), "--num-workers", "0", "--chunk-len", "0"]
+    # 40 samples: 2 batches of 16, fewer than the warm-up and timed batches together
+    r = runner.invoke(app, [*base, "--batch-size", "16", "--batches", "50"])
+    assert r.exit_code == 0, r.output
+    assert "samples/s over 50 batches" in r.output
+    r = runner.invoke(app, [*base, "--batch-size", "64"])
+    assert r.exit_code != 0 and "no full batch" in r.output
+
+
 def test_pack_and_export_zarr(tmp_path: Path) -> None:
     pytest.importorskip("zarr")
     pytest.importorskip("av")

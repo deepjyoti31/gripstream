@@ -103,6 +103,25 @@ def test_norm_stats(tmp_path: Path) -> None:
     assert "observation.images.cam0" not in stats
 
 
+def test_norm_stats_leave_out_non_finite_values() -> None:
+    from gripstream.stats import StatsAccumulator
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(200, 3)).astype(np.float32)
+    bad = x.copy()
+    bad[5, 0], bad[9, 0], bad[:, 2] = np.inf, np.nan, np.nan
+    acc = StatsAccumulator()
+    acc.add_array("a", bad)
+    s = acc.compute()["a"]
+    assert s["count"] == 200
+    good = x[:, 0][np.isfinite(bad[:, 0])].astype(np.float64)
+    np.testing.assert_allclose(s["mean"][:2], [good.mean(), x[:, 1].astype(np.float64).mean()])
+    np.testing.assert_allclose(s["std"][0], good.std())
+    np.testing.assert_allclose([s["p01"][0], s["p99"][0]], np.percentile(good, [1, 99]))
+    assert [s[k][2] for k in ("mean", "std", "min", "max", "p01", "p99")] == [0.0] * 6
+    assert all(np.isfinite(s[k]).all() for k in ("mean", "std", "min", "max", "p01", "p99"))
+
+
 def test_dataset_pickles(tmp_path: Path) -> None:
     pack(_episodes(1), tmp_path / "o")
     ds = GsxDataset(tmp_path / "o")
@@ -232,6 +251,20 @@ def test_delta_coded_arrays_round_trip_bit_exact() -> None:
         if a.ndim == 1:
             assert decode_array(data, str(a.dtype), (-1,)).tobytes() == a.tobytes()
     assert encode_array(smooth)[:4] == DELTA_MAGIC  # smooth signals pick the delta layout
+
+
+def test_bitshuffle_layout_follows_the_spec() -> None:
+    """Mode 2 segments lay bits out as docs/FORMAT.md says: numpy's packbits formula."""
+    from gripstream.format.codecs import _bitshuffle, _unbitshuffle
+
+    rng = np.random.default_rng(5)
+    for n in (1, 7, 8, 9, 65):
+        for k in (1, 2, 4, 8):
+            b = rng.integers(0, 256, n * k, dtype=np.uint8)
+            spec = np.packbits(np.unpackbits(b.reshape(n, k), axis=1).T, axis=1).tobytes()
+            assert _bitshuffle(b, k) == spec
+            back = _unbitshuffle(np.frombuffer(spec, np.uint8), k, n)
+            assert back.tobytes() == b.tobytes()
 
 
 def test_plain_shuffle_segments_still_read() -> None:
