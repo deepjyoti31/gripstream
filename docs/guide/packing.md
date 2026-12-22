@@ -47,6 +47,9 @@ quality floor 35 dB: observation.image crf 35 (worst frame 35.0 dB)
 - 4:2:0 video cannot hold every image: sharp edges between saturated colours lose detail at any
   CRF. Such frames are asked to come within 1 dB of what the format can do. Use
   `--codec ffv1` where every pixel counts.
+- 35 dB is a cautious default. In short training runs on pusht, neither 35 dB nor plain CRF 48
+  could be told apart from lossless video ([numbers](../benchmarks.md#quality-floor-m59)), so
+  `--crf 48` is worth a try where size matters most.
 - `--append`, `--resume`, `--distributed`, renditions and the dataset tools keep a dataset's
   floor. Live recording has none, because the check would take time from the recording.
 

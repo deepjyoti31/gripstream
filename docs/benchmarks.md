@@ -586,3 +586,42 @@ LeRobot ends at 0.0683. As in M50 the interleaved runs learn faster between step
 which is most of the gap. A 100-step mean varies by about 2.7% from batch noise alone, so one
 seed cannot tell runs of 5 chunks from single ones. Results:
 `benchmarks/results/m58_history_windows.json` and `m58_loss_parity.json`.
+
+## Quality floor (M59)
+
+`benchmarks/m59_quality_floor.py` packs three datasets with the default settings (AV1 with a
+35 dB floor), with plain CRF 48 (the default before M59) and with H.264 CRF 23, then compares 200
+random frames per camera with the source. None come from the first episode, which chooses the CRF.
+
+| | pusht, 206 episodes | SO-101, 16 episodes, 2 cameras | ALOHA coffee, 4 episodes, 4 cameras |
+| --- | --- | --- | --- |
+| CRF chosen | 35 | 48 for both | 48 for all |
+| worst random frame, 35 dB floor | 35.2 dB | 36.8 dB | 35.3 dB |
+| worst random frame, CRF 48 | 30.7 dB | 36.8 dB | 35.3 dB |
+| worst random frame, H.264 | 36.6 dB | 39.5 dB | 36.0 dB |
+| size, 35 dB floor | 3.25 MB | 3.40 MB | 10.37 MB |
+| size, CRF 48 | 2.30 MB | 3.40 MB | 10.36 MB |
+| size, H.264 | 3.93 MB | 10.26 MB | 24.44 MB |
+| packing time against CRF 48 | 1.10x | 1.07x | 1.14x |
+
+All chunks are checked, not only the ones that choose the CRF. In frames larger than 256x256 pixels
+that is every second frame. The plan started from 36 dB; there up to 27% of the chunks of ALOHA's
+wrist cameras are encoded twice, which takes longer than the 1.15x allowed.
+
+`benchmarks/m59_quality_training.py` trains the diffusion example on pusht packed at four quality
+levels (1200 steps, batch 32, CPU, 20 episodes held out). Runs of one seed differ in their pixels
+only. The held-out loss is measured on the original frames and averaged over steps 900 to 1200:
+
+| Pack | Size | Loss against lossless, seeds 0, 1, 2 | Mean | Standard error |
+| --- | --- | --- | --- | --- |
+| lossless (FFV1) | 54.9 MB | | | |
+| 38 dB floor | 4.5 MB | +1.5%, +0.9%, +0.5% | +1.0% | 0.3 |
+| 35 dB floor (default) | 3.2 MB | +1.3%, -0.6%, -0.1% | +0.2% | 0.6 |
+| CRF 48, 30.7 dB at worst | 2.3 MB | +1.2%, +1.1%, 0.0% | +0.8% | 0.4 |
+
+The default is within the 1.5% that M59 asks for, but these runs do not show that a floor helps
+training. CRF 48 is within 1.5% too, no level can be told apart from lossless with three seeds (the
+95% interval of the default's mean is -2.2% to +2.7%), and 38 dB scoring worse than 35 dB is noise.
+So 35 dB is a cautious choice by size and packing time, and longer runs on a GPU have to show
+whether a lower floor would do. Results: `benchmarks/results/m59_quality_floor.json` and
+`m59_quality_training.json`.

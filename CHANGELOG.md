@@ -8,6 +8,16 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- **AV1 packs have a quality floor by default** (M59): every video chunk is compared with its
+  source while packing, and no checked frame is stored below 35 dB, except where 4:2:0 video
+  cannot hold it at any setting (`docs/guide/packing.md`). Each camera starts at the
+  highest CRF up to 48 that suits it, and chunks that fall short are encoded again at a lower
+  one. CRF 48 alone, the default before, left pusht's 96x96 frames at 30.7 dB at worst; they now
+  hold 35.2, for a pack of 3.2 MB instead of 2.3 (H.264: 3.9). SO-101 and ALOHA packs change by
+  about 0.1 percent at most, since they held 35 dB already. Packing takes 1.07 to 1.14x as long
+  (`benchmarks/m59_quality_floor.py`). New packs of footage that needs the floor get other
+  fingerprints than before; `--crf 48` packs as before. In 12 training runs on pusht no quality
+  level could be told apart from lossless (`benchmarks/m59_quality_training.py`).
 - History windows and trimmed episodes without decoding frames twice (M58): under the default
   `interleave` shuffle, samples that hold camera frames of neighbouring video chunks
   (`delta_timestamps`) are read in runs of several consecutive chunks, and segments of edited
@@ -48,6 +58,11 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   `AttributeError` for `video_segment` (M57).
 
 ### Added
+- `gripstream pack --min-psnr` and `PackOptions.min_psnr` (M59) set the quality floor in dB, for
+  AV1, H.264 and H.265; 0 turns it off. The manifest records the floor and, per camera, the CRF
+  chosen and the worst frame checked, which `pack` and `info` print. `--append`, `--resume`,
+  `--distributed`, renditions, blurring and the dataset tools keep a dataset's floor. Live
+  recording has none, and the Jetson encoder does not support one.
 - Checked reads (M55, shard format v7): shards store a CRC32 for every block a reader fetches
   and for their footer, and every read is checked. Damaged bytes raise
   `gripstream.format.CorruptShardError`, which names the shard, episode, stream and chunk,
