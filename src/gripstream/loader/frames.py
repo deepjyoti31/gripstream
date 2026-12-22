@@ -224,8 +224,17 @@ class GsxFrameDataset:
         if self.plan is None:
             self.index = FrameIndex(self._anchor_lengths(meta), episodes)
         else:
+            # one sample per anchor frame of each piece (a piece's own length counts its
+            # longest stream, which may run faster than the anchor)
             pieces = self.plan.pieces
-            self.index = FrameIndex.from_pieces([p.pos for p in pieces], [p.length for p in pieces])
+            full = self._anchor_lengths(meta)
+            lengths = [
+                full[p.pos]
+                if p.ranges is None
+                else p.ranges[self.anchor][1] - p.ranges[self.anchor][0]
+                for p in pieces
+            ]
+            self.index = FrameIndex.from_pieces([p.pos for p in pieces], lengths)
         rates = [
             float(meta[s]["rate_hz"])
             for s in meta

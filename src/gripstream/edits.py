@@ -308,6 +308,9 @@ class EditPlan:
         self.dropped: list[dict[str, Any]] = []
         eps = ds.manifest["episodes"]
         streams = list(ds.manifest["streams"])
+        # a piece's length counts frames as a manifest episode's does: audio (a sample per
+        # PCM sample) only when it is all there is
+        framed = [s for s in streams if ds.manifest["streams"][s]["kind"] != "audio"] or streams
         for pos in self.positions:
             info = eps[pos]
             e = self.edits.episodes.get(pos)
@@ -329,7 +332,7 @@ class EditPlan:
                             {"pos": pos, "t_start": a, "t_end": b, "missing": empty}
                         )
                     continue
-                length = max(hi - lo for lo, hi in ranges.values())
+                length = max(ranges[s][1] - ranges[s][0] for s in framed)
                 self.pieces.append(Piece(pos, part, a, b, ranges, length, int(info["index"])))
                 part += 1
         seen = [p.index for p in self.pieces]

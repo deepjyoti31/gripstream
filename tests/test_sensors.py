@@ -371,3 +371,77 @@ def test_review_sensors(tmp_path: Path) -> None:
     for cam in ("observation.tactile.gel", "observation.tactile.taxels", "observation.tactile.raw"):
         mp4 = app.video_path(ds_id, 0, cam)
         assert mp4.stat().st_size > 0
+
+
+# -- dataset tools and deploy ------------------------------------------------------------------
+
+
+def test_tools_keep_frame_lengths_and_wrench_stats(tmp_path: Path) -> None:
+    from gripstream.loader import GsxFrameDataset
+    from gripstream.tools import subset
+
+    pack([_sensor_episode(0), _sensor_episode(1)], tmp_path / "ds")
+    subset(tmp_path / "ds", tmp_path / "sub", [1, 0])
+    src, sub = GsxDataset(tmp_path / "ds"), GsxDataset(tmp_path / "sub")
+    # an episode's length counts frames, not PCM samples, as `pack` writes it
+    assert [e["length"] for e in sub.episodes] == [e["length"] for e in reversed(src.episodes)]
+    assert len(GsxFrameDataset(tmp_path / "sub")) == len(GsxFrameDataset(tmp_path / "ds"))
+    assert set(sub.norm_stats) == set(src.norm_stats)
+    assert "observation.wrench.ft" in sub.norm_stats
+
+
+@pytest.mark.parametrize("start", [None, 0.53])
+def test_apply_edits_cuts_sensor_streams(tmp_path: Path, start: float | None) -> None:
+    from gripstream.edits import Edits, EpisodeEdits
+    from gripstream.tools import apply_edits
+
+    pack([_sensor_episode(0)], tmp_path / "ds")
+    Edits(tmp_path / "ds").set(0, EpisodeEdits(start=start, end=1.47))
+    apply_edits(tmp_path / "ds", tmp_path / "out")
+    src, out = GsxDataset(tmp_path / "ds"), GsxDataset(tmp_path / "out")
+    lo_t = -1.0 if start is None else start
+    for name in src.stream_names:
+        ts = src.timestamps(0, name)
+        keep = np.flatnonzero((ts >= lo_t) & (ts < 1.47))
+        np.testing.assert_array_equal(out.timestamps(0, name), ts[keep], err_msg=name)
+        np.testing.assert_array_equal(
+            out.read(0, name), src.read(0, name, int(keep[0]), int(keep[-1]) + 1), err_msg=name
+        )
+    footer = out._episode_footer(0)["streams"]
+    assert footer["observation.tactile.gel"]["codec"] == "ffv1"
+    assert footer["observation.audio.mic"]["codec"] == "flac"
+    if start is None:  # still evenly spaced from the first sample: stored as runs again
+        assert footer["observation.audio.mic"]["timestamp_runs"] == 1
+
+
+@pytest.mark.parametrize("image_dtype", [None, "float"])
+@pytest.mark.parametrize("layout", ["chw", "hwc"])
+def test_deploy_tactile_matches_loader(
+    tmp_path: Path, image_dtype: str | None, layout: str
+) -> None:
+    from gripstream.deploy import Preprocessor
+    from gripstream.deploy.preprocess import replay_inputs
+    from gripstream.loader import GsxFrameDataset
+
+    pack([_sensor_episode(0)], tmp_path / "ds")
+    with pytest.raises(NotImplementedError, match="audio"):
+        Preprocessor.from_dataset(tmp_path / "ds")
+    g = GsxDataset(tmp_path / "ds")
+    streams = [s for s in g.stream_names if "audio" not in s]
+    fd = GsxFrameDataset(
+        tmp_path / "ds",
+        streams=streams,
+        anchor="action",
+        image_dtype=image_dtype,
+        image_layout=layout,
+    )
+    pre = Preprocessor.from_loader(fd)
+    ep = {n: (g.timestamps(0, n), g.read(0, n)) for n in streams if n != "action"}
+    got = replay_inputs(pre, ep)
+    spec = pre.input_spec(batch=None)
+    for i in (0, 7, len(fd) - 1):
+        want = fd[i]
+        for k in ep:
+            assert spec[k] == (got[i][k].shape, str(got[i][k].dtype)), k
+            assert got[i][k].dtype == want[k].dtype, k
+            np.testing.assert_array_equal(got[i][k], want[k], err_msg=k)
