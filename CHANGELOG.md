@@ -3,9 +3,52 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
-## Unreleased (v0.5)
+## 0.5.0
 
-Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
+Everything since 0.3.0, released 2026-12-23: the v0.4 and v0.5 roadmaps and the core work after them
+(M31 to M61 in `docs/PLAN.md`, except M34). 0.4 was not released on its own. The shard format is
+v7; 0.3 datasets (v3) read as before.
+
+### Highlights
+- **Open source**: gripstream is now licensed under the Apache License 2.0. Material from other
+  projects is listed in `THIRD_PARTY_NOTICES.md`.
+- **Smaller packs, faster loading**: cameras are stored as AV1, on ALOHA about 2x smaller than H.264
+  at the same quality, and checked against a quality floor of 35 dB. The new default shuffle reads
+  ALOHA 16x faster than a global shuffle and mixes nearly as many episodes per batch.
+- **Safe reads**: checksums on everything a reader fetches; damaged files raise an error instead of
+  returning wrong samples.
+- **Scale**: a sample costs about the same with 100,000 episodes as with 200, a 10-minute episode
+  with 4 cameras packs in 1.7 GB of memory, and packing spreads over many machines (Slurm, Ray).
+- **Training resumes inside an epoch**, with the batches an unbroken run would have had.
+- **More of the robot's data**: force-torque, tactile and audio streams, object masks, face
+  blurring, shared action spaces and VLA inputs.
+- **Around training**: a recording service and operator app, a dataset catalog, policy evaluation
+  tracking, episode influence, and a server with single sign-on.
+
+### Upgrading from 0.3
+- 0.5 reads, checks, copies and appends to every dataset 0.3 wrote (tested with packs made by the
+  0.3.0 code). Shards 0.5 writes are format v7, and 0.3 refuses them ("format version 7 is newer
+  than this gripstream"). A 0.3 dataset that 0.5 has appended to still opens in 0.3, which fails at
+  the first new episode. Upgrade every machine that reads a dataset before writing to it.
+- `gripstream pack` stores cameras as AV1 with a 1 s GOP (0.3: H.264, 4 s). Use `--codec h264
+  --profile compact` for the old kind of pack, for example where AV1 decodes slowly: a Jetson Xavier
+  has no AV1 hardware decoder. Appending keeps the codec a dataset has.
+- The same source packs to another fingerprint than with 0.3, with every codec: low-dim streams are
+  stored smaller too. Existing datasets keep theirs.
+- `make_dataloader` and `NumpyLoader` shuffle with "interleave" (0.3: "block"). Sample orders for a
+  given seed differ from 0.3, and so does the noise of a training step, since the loaders no longer
+  draw from torch's global generator: runs do not repeat 0.3's step by step.
+- Items of `GsxFrameDataset` and `GsxTorchDataset` hold uint8 camera frames (0.3: float32 in
+  [0, 1]). Batches from the loaders are float32 as before; pass `image_dtype="float"` to a dataset
+  whose items you use yourself.
+- New extras: `s3`, `gcs`, `azure`, `cloud`, `vla`, `masks` and `blur`.
+
+### Not measured yet
+- Decoding on an NVIDIA GPU (`video_decode="device"`) and the Jetson's hardware encoder
+  (`--encoder jetson`) have no results from real hardware in `benchmarks/results/`. Run
+  `benchmarks/gpu_check.py` or `benchmarks/jetson_video_check.py` on yours first.
+- Whether the 35 dB quality floor helps training: on a CPU no quality level could be told apart from
+  lossless video.
 
 ### Changed
 - Long episodes pack in bounded memory (M61): camera and depth frames are read and encoded in
@@ -31,7 +74,7 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   source while packing, and no checked frame is stored below 35 dB, except where 4:2:0 video
   cannot hold it at any setting (`docs/guide/packing.md`). Each camera starts at the
   highest CRF up to 48 that suits it, and chunks that fall short are encoded again at a lower
-  one. CRF 48 alone, the default before, left pusht's 96x96 frames at 30.7 dB at worst; they now
+  one. CRF 48 alone left pusht's 96x96 frames at 30.7 dB at worst; they now
   hold 35.2, for a pack of 3.2 MB instead of 2.3 (H.264: 3.9). SO-101 and ALOHA packs change by
   about 0.1 percent at most, since they held 35 dB already. Packing takes 1.07 to 1.14x as long
   (`benchmarks/m59_quality_floor.py`). New packs of footage that needs the floor get other
@@ -71,6 +114,21 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   seed, epoch and rank. The other orders are unchanged.
 - `gripstream.loader.interleave_batches` returns an iterator instead of a list (M56);
   `block_shuffle` takes `start` and `stop`.
+- The loader counts frames of the anchor stream when another stream runs faster than it, so
+  an episode no longer yields repeated last frames (or fails) when a faster stream sets the
+  manifest's episode length.
+- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
+  `max(std, 1e-8)`; values differ only in the last bits.
+- `gripstream pack` and `PackOptions()` default to AV1 with the `balanced` profile (was h264
+  `compact`); existing packs read as before. AV1 frames tagged limited range convert to RGB
+  through the fast path (same pixels, 2x faster). Interleave sizes AV1 open segments 4x
+  smaller (many dav1d contexts side by side decode slower).
+- The default `shuffle` is "interleave" (was "block").
+- `GsxFrameDataset` and `GsxTorchDataset` items hold uint8 camera frames by default (was
+  float32 in [0, 1]); `make_dataloader`, `NumpyLoader` and the LeRobot adapter still hand
+  the model float32 in [0, 1]. Pass `image_dtype="float"` to the dataset for the old items,
+  and `device=` to `make_dataloader` (or take `image_dtype="uint8"` batches) for the speedup.
+  A `DeviceLoader` built by hand now returns uint8 unless given `scale_keys`.
 
 ### Fixed
 - Packing the same frames twice gives the same bytes, and so the same fingerprint, with H.264 at
@@ -85,6 +143,10 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   pool when several encoders run in one process: on ARM, encoding 84x84 frames failed within 1,700
   chunks in every run, and it was seen on x86 as well. Chunks are now encoded without the pool, as
   fast as before; without a failure in 110,000 chunks on ARM.
+- The operator app no longer notes a warning for an episode when the fault was over before it
+  started: a frozen camera or a silent stream could be blamed on the next episode too, in
+  `operators.json` and the operators' stats. Entries of `LiveMonitor.warnings()` say so with
+  `in_episode`. Recorded data was not affected.
 - `SharedSpaceDataset` works with the loaders' default shuffle; on its own it raised an
   `AttributeError` for `video_segment` (M57).
 
@@ -179,7 +241,6 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   stored as runs. The loader returns an `audio_window` of samples ending at each frame with
   a pad mask; the dashboard plays tactile streams as videos and audio as a waveform with
   sound. Real-data check: `benchmarks/m46_sensors_real.py`.
-
 - Face and person blurring (M44): `gripstream blur` finds faces (YuNet) and optionally whole
   people (YOLOX-S) in camera streams, blurs them (gaussian, pixelate or fill) and writes a
   copy that encodes again only the chunks with a detection; every other chunk and stream is
@@ -190,7 +251,6 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   blurs at record time. Models (MIT and Apache-2.0) download once with checksums. Real check
   on DROID-100: 65 of 66 visible faces blurred on 200 hand-checked frames
   (`benchmarks/m44/`, `benchmarks/m44_bitexact.py`).
-
 - Play to ROS 2 (M47): `gripstream play` publishes packed episodes to ROS 2 topics with
   their original message types (Image, CompressedImage as PNG, depth with CameraInfo,
   PointCloud2, JointState, WrenchStamped, audio, and any other message of numbers), with
@@ -200,7 +260,6 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   does the timing. `gripstream.play.Player` is the Python API for hardware-in-the-loop
   tests. Real check: `benchmarks/m47_play_record.py` (TUM RGB-D, recording a play gives the
   same fingerprint).
-
 - Policy evaluation tracking (M39): `gripstream eval run` runs a checkpoint in any
   Gymnasium simulator through a policy factory and records every rollout as a packed
   dataset; `EvalSession` does the same on a real robot through the live recorder, and
@@ -227,23 +286,13 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   score low too, so the scores are a review queue rather than an automatic filter.
 - `examples/train_diffusion.py --resume-every N` writes a resume file next to `--save` and a
   restarted run continues from it.
-
-### Changed
-- The loader counts frames of the anchor stream when another stream runs faster than it, so
-  an episode no longer yields repeated last frames (or fails) when a faster stream sets the
-  manifest's episode length.
-
-## Unreleased (v0.4)
-
-Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
-
-### Added
 - AV1 is the default camera codec (M51): `gripstream pack` with no `--codec` writes AV1
   (SVT-AV1 preset 8, CRF 48) with the `balanced` profile (1 s GOP); decode uses dav1d with
   `max_frame_delay=1`. On 6 real ALOHA episodes (4 cameras 480x640): 2.38x smaller than
   h264 `compact` at equal PSNR (38.91 vs 38.85 dB), 1.12x the pack time, 2.6x faster global
   shuffle (`benchmarks/core_speed.py --check m51`). Recording still writes h264; pass
-  `--codec h264` where AV1 decode is slow or missing (Jetson has no AV1 hardware decode).
+  `--codec h264` where AV1 decode is slow or missing (a Jetson Xavier has no AV1 hardware
+  decoder).
 - Interleaved GOP shuffle (M50), the new default `shuffle` of `make_dataloader` and
   `NumpyLoader`: each worker reads `open_segments` video chunks side by side with
   forward-only decoders (`ChunkCursor`, `GsxDataset.set_video_access("cursor")`) and draws
@@ -323,22 +372,6 @@ Roadmap v0.4 (M29 to M38 in `docs/PLAN.md`); M30 and M37 shipped in 0.3.0.
   forward kinematics from URDF or MJCF with built-in SO-101 and ALOHA arms, homogeneous
   matrices; absolute or delta actions) and `SharedSpaceDataset` (masks, absolute, relative
   or delta actions, per-robot normalisation) for `MixtureDataset`.
-
-### Changed
-- `normalize=True` now divides by `std + 1e-8` (LeRobot's formula) instead of
-  `max(std, 1e-8)`; values differ only in the last bits.
-
-### Changed
-- `gripstream pack` and `PackOptions()` default to AV1 with the `balanced` profile (was h264
-  `compact`); existing packs read as before. AV1 frames tagged limited range convert to RGB
-  through the fast path (same pixels, 2x faster). Interleave sizes AV1 open segments 4x
-  smaller (many dav1d contexts side by side decode slower).
-- The default `shuffle` is "interleave" (was "block"); mixtures read it as "block".
-- `GsxFrameDataset` and `GsxTorchDataset` items hold uint8 camera frames by default (was
-  float32 in [0, 1]); `make_dataloader`, `NumpyLoader` and the LeRobot adapter still hand
-  the model float32 in [0, 1]. Pass `image_dtype="float"` to the dataset for the old items,
-  and `device=` to `make_dataloader` (or take `image_dtype="uint8"` batches) for the speedup.
-  A `DeviceLoader` built by hand now returns uint8 unless given `scale_keys`.
 
 ## 0.3.0
 

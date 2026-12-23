@@ -678,7 +678,8 @@ same way.
 
 | Profile | GOP | Use |
 | --- | --- | --- |
-| `compact` | 4 s | smallest files; fast with the `chunk` or `block` loader shuffle, slow with a global shuffle of large frames |
+| `balanced` | 1 s | default with AV1, where ALOHA packs are more than 2x smaller than H.264 `compact` ones at the same quality; a random read decodes 4x fewer frames |
+| `compact` | 4 s | default with the other codecs: smallest files; fast with the `chunk` or `block` loader shuffle, slow with a global shuffle of large frames |
 | `random_access` | 0.5 s | shuffled training on large or many cameras; about 5x faster than `compact` under a global or block shuffle on 480x640 ALOHA data, for 17% more bytes |
 
 `gop_seconds`, `codec`, `crf` and `min_psnr` can be set directly in `PackOptions`.

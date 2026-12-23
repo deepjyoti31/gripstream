@@ -21,7 +21,7 @@ from gripstream.loader import (
 info = init_distributed()  # NCCL on GPUs, gloo on CPU; no-op in a single process
 device = f"cuda:{info.local_rank}"
 ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8")
-loader = make_dataloader(ds, batch_size=8, shuffle="chunk", num_workers=4, device=device)
+loader = make_dataloader(ds, batch_size=8, num_workers=4, device=device)
 model = DDP(policy.to(device), device_ids=[info.local_rank])
 
 for epoch in range(epochs):
@@ -36,7 +36,7 @@ torchrun --nproc-per-node 8 train.py              # one machine, 8 GPUs
 torchrun --nnodes 2 --nproc-per-node 8 --rdzv-backend c10d --rdzv-endpoint host0:29500 train.py
 ```
 
-What the split guarantees, for every shuffle (`block`, `chunk`, `global`, `None`):
+What the split guarantees, for every shuffle (`interleave`, `block`, `chunk`, `global`, `None`):
 
 - Every rank yields the same number of batches. DDP hangs if one rank runs out of batches
   while the others wait for its gradients, so this matters more than it looks.
@@ -48,7 +48,7 @@ What the split guarantees, for every shuffle (`block`, `chunk`, `global`, `None`
   ranks are a few samples repeated, at most one per rank. With `drop_last=True` (the
   default) fewer than `ranks x batch_size` samples are skipped per epoch, a different few
   each time.
-- `shuffle="chunk"` splits whole episodes, balanced by frame count, so each rank decodes
+- `interleave` and `chunk` split whole episodes, balanced by frame count, so each rank decodes
   only its own video chunks. It needs at least one episode per rank.
 
 `batch_size` is per process. Pass `num_replicas=1` to give every process the whole dataset

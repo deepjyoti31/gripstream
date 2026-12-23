@@ -1128,7 +1128,7 @@ def bench(
     num_workers: int = typer.Option(4),
     batches: int = typer.Option(100, help="Batches to time after warm-up."),
     chunk_len: int | None = typer.Option(16, help="Action chunk length (0 to disable)."),
-    shuffle: str = typer.Option("block", help="block, chunk, global or none."),
+    shuffle: str = typer.Option("block", help="interleave, block, chunk, global or none."),
     image_size: str | None = typer.Option(
         None, help="Resize cameras and depth to height x width (uses a stored rendition)."
     ),

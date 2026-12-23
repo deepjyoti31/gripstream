@@ -80,7 +80,7 @@ ds = GsxTorchDataset(
         )
     },
 )
-loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
+loader = make_dataloader(ds, batch_size=64, num_workers=4)
 # batch["observation.pointcloud"] (B, 1024, 6), batch["observation.pointcloud_valid"] (B, 1024)
 ```
 

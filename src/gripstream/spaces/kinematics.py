@@ -11,8 +11,8 @@ their numbers come from the robots' own description files:
 - `so101`: TheRobotStudio SO-ARM100 `Simulation/SO101/so101_new_calib.urdf` (Apache-2.0),
   base_link to gripper_frame_link, joints shoulder_pan to wrist_roll in radians.
 - `aloha_left`, `aloha_right`: the ViperX 300 6DOF arms of gym-aloha's MuJoCo scene
-  (`vx300s_left.xml`, `vx300s_right.xml`, MIT), world frame to the gripper's calibration
-  site 0.15 m past `gripper_link`.
+  (`vx300s_left.xml`, `vx300s_right.xml`, Apache-2.0, from the ACT repository, MIT), world
+  frame to the gripper's calibration site 0.15 m past `gripper_link`.
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ depth, zstd for state and action), and streams them into PyTorch training with a
 dataloader. Everything runs on your
 own machines.
 
-Status: v0.3.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
+Status: v0.5.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
 [docs/PLAN.md](docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
 `uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
 
@@ -16,7 +16,7 @@ Releases are built by CI: download the wheel from the GitHub release and install
 extras you need, for example
 
 ```bash
-pip install "gripstream-0.3.0-py3-none-any.whl[lerobot,video,compress,torch]"
+pip install "gripstream-0.5.0-py3-none-any.whl[lerobot,video,compress,torch]"
 ```
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
@@ -39,7 +39,7 @@ gripstream inspect lerobot/pusht                  # Hub repo id or local folder,
 gripstream pack lerobot/pusht --out data/pusht_gsx
 gripstream info data/pusht_gsx
 gripstream verify data/pusht_gsx
-gripstream bench data/pusht_gsx --shuffle chunk
+gripstream bench data/pusht_gsx --shuffle interleave
 gripstream check data/pusht_gsx                   # quality flags -> data/pusht_gsx/quality.json
 gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
 gripstream export data/pusht_gsx --to zarr --out data/pusht.zarr   # or hdf5, rlds
@@ -67,7 +67,7 @@ no TensorFlow needed), depth and point clouds included.
 from gripstream.loader import GsxTorchDataset, make_dataloader
 
 ds = GsxTorchDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8")
-loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
+loader = make_dataloader(ds, batch_size=64, num_workers=4)
 for batch in loader:
     ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
 ```
@@ -82,7 +82,7 @@ from gripstream.loader import GsxFrameDataset, NumpyLoader
 from gripstream.loader.jax import prefetch_to_device
 
 ds = GsxFrameDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8", image_layout="hwc")
-with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
+with NumpyLoader(ds, batch_size=64, num_workers=4) as loader:
     for epoch in range(10):
         loader.set_epoch(epoch)
         for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
@@ -177,7 +177,7 @@ workers, with a fallback to software decoding:
 ```python
 info = init_distributed()  # from gripstream.loader; no-op without torchrun
 ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8", video_decode="device")
-loader = make_dataloader(ds, batch_size=8, shuffle="chunk", device=f"cuda:{info.local_rank}")
+loader = make_dataloader(ds, batch_size=8, device=f"cuda:{info.local_rank}")
 ```
 
 Details in [docs/guide/multi-gpu.md](docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
@@ -219,10 +219,10 @@ keep = Annotations.load("data/pusht_gsx").select(exclude_bad=True, num_episodes=
 ds = GsxTorchDataset("data/pusht_gsx", episodes=keep, chunk_len=16)
 ```
 
-The defaults suit small and large cameras alike: packs store cameras as AV1 with a 0.5 s GOP
+The defaults suit small and large cameras alike: packs store cameras as AV1 with a 1 s GOP
 (about 2x smaller than H.264 at the same quality), workers send uint8 frames that are scaled
 on the device (`make_dataloader(..., device="cuda")`), and the default `shuffle="interleave"`
-has every worker read 32 video chunks side by side and draw each sample from a random one.
+has every worker read many video chunks side by side and draw each sample from a random one.
 Every decoded frame is used, as in a sequential read, while a batch mixes about as many
 episodes as a global shuffle: on 20 ALOHA episodes (4 cameras, 480x640) it loads 16x faster
 than `shuffle="global"` with 6.3 against 7.0 episodes per batch of 8. See
@@ -656,3 +656,9 @@ What the first run exposed, and what changed:
 - **Long GOPs and big frames starve a global shuffle** (23 samples/s vs LeRobot's 159). The
   `random_access` profile gets 116, and the new `chunk` shuffle 414 (2.6x LeRobot) while the
   files stay 4.3x smaller.
+
+## Licence
+
+Copyright 2026 the gripstream authors. gripstream is open source under the
+[Apache License 2.0](LICENSE). Material from other projects is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
