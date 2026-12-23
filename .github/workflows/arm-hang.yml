@@ -1,28 +1,25 @@
 name: ARM hang (temporary, M61)
-# Repeats the tests in which the ARM job of PR 64 hung, until one hangs again and prints the stack
-# of every thread. To be removed before the pull request is merged.
+# Which x265 settings hang on ARM. To be removed before the pull request is merged.
 on: pull_request
 jobs:
-  repeat:
+  x265:
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
-        copy: [1, 2]
-        tests:
-          - tests/test_video.py
-          - tests/test_tools.py tests/test_versioning.py tests/test_spaces.py tests/test_windows.py
-          - tests/test_server.py tests/test_team.py tests/test_vla.py tests/test_video_folder.py
+        case:
+          - "now 84 84 pools=1"
+          - "now 240 320 pools=1"
+          - "now 480 640 pools=1"
+          - "frame1 84 84 pools=1:frame-threads=1"
+          - "nowpp 84 84 pools=1:wpp=0"
+          - "nopool 84 84 pools=none"
+          - "nopool-frame1 84 84 pools=none:frame-threads=1"
+          - "pools2 84 84 pools=2"
+          - "pools4 84 84 pools=4"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --python 3.10 --extra hdf5 --extra lerobot --extra video --extra compress --extra zarr --extra ros --extra rlds --extra jax --extra remote --extra hub --extra vla
-      - run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - timeout-minutes: 30
-        run: |
-          end=$((SECONDS + 1200)); n=0
-          while [ $SECONDS -lt $end ]; do
-            n=$((n + 1)); echo "round $n"
-            uv run --no-sync pytest -v -x -p no:cacheprovider -o faulthandler_timeout=100 -o faulthandler_exit_on_timeout=true ${{ matrix.tests }} > round.log 2>&1 || { tail -n 400 round.log; exit 1; }
-          done
-          echo "$n rounds without a hang"
+      - run: uv sync --python 3.10 --extra video
+      - timeout-minutes: 12
+        run: uv run --no-sync python .github/x265_hang.py ${{ matrix.case }}
