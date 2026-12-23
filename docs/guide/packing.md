@@ -81,9 +81,9 @@ writes one manifest with the episodes in source order and recomputes the norm st
 
 - **Same result as one process.** Settings that the first episode decides (stream table,
   depth units and steps) are fixed in the plan, so every worker stores each episode exactly as
-  a single-process pack would, and the fingerprint is the same whenever the codec is
-  deterministic (FFV1, AV1 and low-dim zstd; x264 is not bit-reproducible from run to run,
-  even on one process). Shards end at unit boundaries, so there may be a few more of them.
+  a single-process pack would, and the fingerprint is the same: every codec gives the same bytes
+  for the same frames (H.265 only on one type of CPU, since its chunks name the CPU features
+  used). Shards end at unit boundaries, so there may be a few more of them.
 - **Losing a worker loses only its unit.** A claim held by a dead process on the same host
   is taken over at once (the local backend also restarts the worker); a claim whose heartbeat
   stopped two minutes ago is taken over from any host. A unit that fails three times is left

@@ -107,10 +107,12 @@ While a pack runs, the manifest is rewritten (atomically) after every closed sha
 readable and `pack --resume` continues it. A `pack` or `append` lineage step records `source`,
 `first` (first source episode position) and `episodes` (how many it added).
 
-H.264 encoding (x264 with mb-tree rate control) is not bit-reproducible: packing the same
-frames twice can give slightly different bytes, so two separate packs of one source can
-differ in fingerprint. FFV1 is reproducible. Copies made by the dataset tools always keep
-their hashes.
+Packing the same frames twice on one machine gives the same bytes, and so the same fingerprint,
+with every codec on the CPU encoders (the Jetson's hardware encoder has not been checked). H.265
+chunks also name the CPU features x265 used, so they differ between CPU types. Before v0.5, two
+H.264 packs, or two H.265 packs of frames up to 64 pixels wide, could differ in fingerprint,
+because x264 and x265 read unset memory. Copies made by the dataset tools always keep their
+hashes.
 
 A stream hash is sha256 over its stored segments in footer order (timestamps, then chunks),
 each prefixed by its length as u64 little-endian. An episode hash is sha256 over its stream

@@ -73,6 +73,15 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   `block_shuffle` takes `start` and `stop`.
 
 ### Fixed
+- Packing the same frames twice gives the same bytes, and so the same fingerprint, with H.264 at
+  every size and H.265 at widths up to 64 pixels too. The cause was memory that x264 (on CPUs with
+  AVX-512, at widths that are not a multiple of 128 pixels) and x265 read without setting it. They
+  now run with other settings (`cpu-independent` for x264, 16-pixel coding units for x265 at these
+  widths), at the same speed and quality for H.264. **New H.264 packs of any size**, and new H.265
+  packs up to 64 pixels wide, get other fingerprints than before. AV1, FFV1 and wider H.265 packs
+  are stored as before.
+- H.265 encoding of frames up to 48 pixels wide no longer writes past a buffer inside x265, which
+  could crash the process.
 - `SharedSpaceDataset` works with the loaders' default shuffle; on its own it raised an
   `AttributeError` for `video_segment` (M57).
 
