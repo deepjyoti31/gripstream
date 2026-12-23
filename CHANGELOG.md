@@ -10,6 +10,8 @@ Everything since 0.3.0, released 2026-12-23: the v0.4 and v0.5 roadmaps and the 
 v7; 0.3 datasets (v3) read as before.
 
 ### Highlights
+- **Open source**: gripstream is now licensed under the Apache License 2.0. Material from other
+  projects is listed in `THIRD_PARTY_NOTICES.md`.
 - **Smaller packs, faster loading**: cameras are stored as AV1, on ALOHA about 2x smaller than H.264
   at the same quality, and checked against a quality floor of 35 dB. The new default shuffle reads
   ALOHA 16x faster than a global shuffle and mixes nearly as many episodes per batch.

@@ -36,3 +36,8 @@ uv run gripstream --help
 - [Auto-labelling](guide/labelling.md) and [training examples](guide/training.md)
 - [CLI reference](reference/cli.md) and [Python API](reference/api/format.md)
 - [Shard format](FORMAT.md) and [roadmap](PLAN.md)
+
+## Licence
+
+gripstream is open source under the
+[Apache License 2.0](https://github.com/deepjyoti31/gripstream/blob/main/LICENSE).

@@ -656,3 +656,9 @@ What the first run exposed, and what changed:
 - **Long GOPs and big frames starve a global shuffle** (23 samples/s vs LeRobot's 159). The
   `random_access` profile gets 116, and the new `chunk` shuffle 414 (2.6x LeRobot) while the
   files stay 4.3x smaller.
+
+## Licence
+
+Copyright 2026 the gripstream authors. gripstream is open source under the
+[Apache License 2.0](LICENSE). Material from other projects is listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
