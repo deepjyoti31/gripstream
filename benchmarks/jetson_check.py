@@ -357,7 +357,7 @@ def main() -> int:
             )
             log(f"{name}: pack with H.264 (default settings)")
             run = run_pack(src, args.work / f"{name}_h264", *limit)
-            run.pop("stream_hashes")  # x264 output is not reproducible run to run
+            run.pop("stream_hashes")  # x264 is not checked to match across machines
             workers = args.workers or min(os.cpu_count() or 1, 4)
             log(f"{name}: loader throughput ({workers} workers)")
             run["load"] = load_rate(args.work / f"{name}_h264", workers)

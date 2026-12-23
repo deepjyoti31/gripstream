@@ -53,22 +53,6 @@ quality floor 35 dB: observation.image crf 35 (worst frame 35.0 dB)
 - `--append`, `--resume`, `--distributed`, renditions and the dataset tools keep a dataset's
   floor. Live recording has none, because the check would take time from the recording.
 
-## Same bytes every time
-
-Whether packing the same frames again on the same machine gives the same bytes, and so the
-same fingerprint (`gripstream info`), depends on the codec:
-
-| Codec | Same bytes |
-|---|---|
-| AV1 (default), FFV1, H.265, low-dim zstd | always |
-| H.264, a side below 96 pixels | always |
-| H.264, 96x96 and larger | if the width is a multiple of 128 pixels, such as 640 or 1280 |
-
-At other widths (96, 224, 320) x264 reads unset memory on CPUs with AVX-512, so a few chunks can
-differ from one pack to the next. The video is fine, but the fingerprint changes: use AV1 or FFV1
-where that matters. For packs made on different machines, see
-[Same bytes on every machine](jetson.md#same-bytes-on-every-machine).
-
 ## Distributed packing
 
 `--distributed local|slurm|ray` packs a source on many worker processes that share the
@@ -94,9 +78,9 @@ writes one manifest with the episodes in source order and recomputes the norm st
 
 - **Same result as one process.** Settings that the first episode decides (stream table,
   depth units and steps) are fixed in the plan, so every worker stores each episode exactly as
-  a single-process pack would, and the fingerprint is the same whenever the codec is
-  [reproducible](#same-bytes-every-time). Shards end at unit boundaries, so there may be a few
-  more of them.
+  a single-process pack would, and the fingerprint is the same: every codec gives the same bytes
+  for the same frames (H.265 only on one type of CPU, since its chunks name the CPU features
+  used). Shards end at unit boundaries, so there may be a few more of them.
 - **Losing a worker loses only its unit.** A claim held by a dead process on the same host
   is taken over at once (the local backend also restarts the worker); a claim whose heartbeat
   stopped two minutes ago is taken over from any host. A unit that fails three times is left

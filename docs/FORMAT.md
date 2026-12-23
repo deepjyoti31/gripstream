@@ -108,13 +108,11 @@ readable and `pack --resume` continues it. A `pack` or `append` lineage step rec
 `first` (first source episode position) and `episodes` (how many it added).
 
 Packing the same frames twice on one machine gives the same bytes, and so the same fingerprint,
-with AV1, FFV1 and H.265, and with H.264 for frames with a side below 96 pixels. Larger H.264
-frames are only reproducible if their width is a multiple of 128 pixels (640 or 1280, but not
-96, 224 or 320): at other widths x264's macroblock tree reads unset memory on CPUs with AVX-512,
-and two packs of one source can differ in fingerprint. Use AV1 or FFV1 there. H.265 chunks also
-name the CPU features x265 used, so they differ between CPU types. Before v0.5, H.264 and H.265
-packs of small frames were not reproducible either. Copies made by the dataset tools always
-keep their hashes.
+with every codec on the CPU encoders (the Jetson's hardware encoder has not been checked). H.265
+chunks also name the CPU features x265 used, so they differ between CPU types. Before v0.5, two
+H.264 packs, or two H.265 packs of frames up to 64 pixels wide, could differ in fingerprint,
+because x264 and x265 read unset memory. Copies made by the dataset tools always keep their
+hashes.
 
 A stream hash is sha256 over its stored segments in footer order (timestamps, then chunks),
 each prefixed by its length as u64 little-endian. An episode hash is sha256 over its stream

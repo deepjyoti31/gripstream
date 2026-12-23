@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("av")
 
-from gripstream.video import CODECS, _small_frame_params, encode_packets  # noqa: E402
+from gripstream.video import CODECS, _repeatable_params, encode_packets  # noqa: E402
 
 # x264 used to give other bytes in a few percent of the runs only, and it is fast.
 RUNS = {"h264": 100, "h265": 32, "av1": 32, "ffv1": 32}
@@ -27,9 +27,11 @@ def _panning(h: int, w: int, step: int, n: int = 12) -> np.ndarray:
 
 @pytest.mark.parametrize("codec", sorted(CODECS))
 @pytest.mark.parametrize(
-    "size", [(16, 16), (24, 32), (48, 64), (64, 48), (64, 64), (84, 84), (128, 64)]
+    "size",
+    [(16, 16), (24, 32), (48, 64), (64, 48), (64, 64), (84, 84), (128, 64)]
+    + [(96, 96), (224, 224), (240, 320)],
 )
-def test_small_frames_encode_to_the_same_bytes(codec: str, size: tuple[int, int]) -> None:
+def test_same_frames_encode_to_the_same_bytes(codec: str, size: tuple[int, int]) -> None:
     def encode(frames: np.ndarray, seed: int) -> bytes:
         # Leave other data in freed memory: x264 and x265 used to read some of it.
         rng = np.random.default_rng(seed)
@@ -44,8 +46,7 @@ def test_small_frames_encode_to_the_same_bytes(codec: str, size: tuple[int, int]
             assert len(outputs) == 1, f"panning by {step}"
 
 
-def test_only_small_frames_get_other_encoder_settings() -> None:
-    for encoder in ("libx264", "libx265"):
-        assert _small_frame_params(encoder, 64, 64)
-        for size in [(96, 96), (96, 640), (640, 96), (480, 640)]:
-            assert _small_frame_params(encoder, *size) == ""
+def test_x265_settings_change_for_narrow_frames_only() -> None:
+    assert _repeatable_params("libx265", 64)
+    for width in (66, 96, 640):
+        assert _repeatable_params("libx265", width) == ""
