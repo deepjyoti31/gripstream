@@ -7,6 +7,7 @@ import os
 import struct
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -689,6 +690,11 @@ class GsxDataset:
         lo, hi = int(np.min(indices)), int(np.max(indices)) + 1
         block = self.read(ep, name, lo, hi)
         return block[indices - lo]
+
+    def windows(self, ep: int, name: str) -> Iterator[npt.NDArray[Any]]:
+        """All samples of a stream in order, one stored chunk at a time."""
+        for _, _, start, count in self._stream(ep, name).chunks:
+            yield self.read(ep, name, start, start + count)
 
     def episode(self, ep: int) -> Episode:
         """Decode a whole episode back into the in-memory schema."""

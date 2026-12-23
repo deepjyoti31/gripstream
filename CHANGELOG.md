@@ -8,6 +8,16 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- Long episodes pack in bounded memory (M61): camera and depth frames are read and encoded in
+  windows of one video chunk instead of as whole episodes, for LeRobot, HDF5, ROS and video folder
+  sources. Ten minutes of four 480x640 cameras, 66 GB of pixels, pack with a 1.7 GB peak on
+  4 cores, and an ALOHA dataset with 2.4 GB instead of 6.7
+  (`benchmarks/m61_long_episodes.py`). Packs are byte for byte the same as before. Packing
+  takes about as long, plus a few seconds once per dataset where a quality floor is chosen, since
+  parts of the first episode are decoded twice.
+  Quality checks run on the windows as they pass; adding renditions, `gripstream verify` and
+  blurring while recording no longer hold whole episodes either. Zarr and RLDS episodes are still
+  read whole.
 - Loaders made by `make_dataloader` no longer draw a number from torch's global generator every
   epoch (M60), so the noise of a training step no longer depends on where epochs end. A training
   run with a given seed draws other noise than before from its first step. The seeds of
@@ -67,15 +77,23 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   every size and H.265 at widths up to 64 pixels too. The cause was memory that x264 (on CPUs with
   AVX-512, at widths that are not a multiple of 128 pixels) and x265 read without setting it. They
   now run with other settings (`cpu-independent` for x264, 16-pixel coding units for x265 at these
-  widths), at the same speed and quality for H.264. **New H.264 packs of any size**, and new H.265
-  packs up to 64 pixels wide, get other fingerprints than before. AV1, FFV1 and wider H.265 packs
-  are stored as before.
+  widths), at the same speed and quality for H.264. **New H.264 and H.265 packs get other
+  fingerprints than before.** AV1 and FFV1 packs are stored as before.
 - H.265 encoding of frames up to 48 pixels wide no longer writes past a buffer inside x265, which
   could crash the process.
+- Packing with `--codec h265` no longer hangs or crashes now and then. The cause is x265's thread
+  pool when several encoders run in one process: on ARM, encoding 84x84 frames failed within 1,700
+  chunks in every run, and it was seen on x86 as well. Chunks are now encoded without the pool, as
+  fast as before; without a failure in 110,000 chunks on ARM.
 - `SharedSpaceDataset` works with the loaders' default shuffle; on its own it raised an
   `AttributeError` for `video_segment` (M57).
 
 ### Added
+- `Reader.open_episode` (M61) gives an episode whose camera and depth streams are
+  `gripstream.frames.Frames`: they have the shape and dtype of an array and read their frames when
+  asked, by index, slice or window. Readers of your own keep working without it.
+  `DatasetWriter.add` takes such episodes, `pack_reader` a `collector` for quality checks, and
+  `GsxDataset.windows` reads a packed stream one stored chunk at a time.
 - Resuming inside an epoch (M60): every loader has `state_dict()` and `load_state_dict()`. A run
   that stopped anywhere in an epoch gets the remaining batches byte for byte as an unbroken run
   does, for every shuffle, for mixtures and on several ranks. The batches before are not read,

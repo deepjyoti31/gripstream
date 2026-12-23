@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.depth import as_depth
+from gripstream.frames import Frames
 from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
 from gripstream.schema import Episode, Stream, StreamKind
 from gripstream.sensors import (
@@ -49,6 +51,58 @@ def _decode_jpeg_rows(rows: npt.NDArray[np.uint8]) -> npt.NDArray[np.uint8]:
         raise ImportError("compressed HDF5 images need Pillow: pip install pillow") from e
     frames = [np.asarray(Image.open(io.BytesIO(r.tobytes())).convert("RGB")) for r in rows]
     return np.stack(frames)
+
+
+# HDF5 decompresses whole chunks, which may hold more frames than a window: keep them for the
+# windows that follow, up to this size.
+CHUNK_CACHE_BYTES = 256 * 1024 * 1024
+
+
+class HDF5Frames(Frames):
+    """The images of one HDF5 dataset. Rows of encoded images (T, bytes) are decoded; `convert`
+    turns the rows read into what the stream holds."""
+
+    def __init__(
+        self, ds: Any, convert: Callable[[npt.NDArray[Any]], npt.NDArray[Any]] | None = None
+    ) -> None:
+        self.file = str(ds.file.filename)
+        self.path = str(ds.name)
+        self.convert = convert or _pixels
+        first = self.convert(ds[:1])
+        super().__init__((int(ds.shape[0]), *first.shape[1:]), first.dtype)
+        frame = int(np.prod(ds.shape[1:], dtype=np.int64)) * int(ds.dtype.itemsize)
+        per_chunk = int(ds.chunks[0]) if ds.chunks else 1
+        self._cache = min(CHUNK_CACHE_BYTES, per_chunk * frame) if per_chunk > 1 else 0
+
+    def _open(self) -> Any:
+        kw = {"rdcc_nbytes": self._cache, "rdcc_nslots": 100_003} if self._cache else {}
+        return _h5py().File(self.file, "r", **kw)
+
+    def read(self, start: int, stop: int) -> npt.NDArray[Any]:
+        if start == stop:
+            return np.empty((0, *self.shape[1:]), dtype=self.dtype)
+        with self._open() as f:
+            return self.convert(f[self.path][start:stop])
+
+    def windows(self, size: int) -> Iterator[npt.NDArray[Any]]:
+        with self._open() as f:
+            ds = f[self.path]
+            for start in range(0, len(self), size):
+                yield self.convert(ds[start : start + size])
+
+
+def _pixels(raw: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Camera rows as frames: rows of encoded images are decoded."""
+    return _decode_jpeg_rows(raw) if raw.ndim == 2 else np.asarray(raw)
+
+
+def _images(
+    ds: Any, whole: bool, convert: Callable[[npt.NDArray[Any]], npt.NDArray[Any]] | None = None
+) -> Any:
+    """The images of dataset `ds`: all of them as an array, or read in windows."""
+    if whole or ds.shape[0] == 0:
+        return (convert or _pixels)(ds[()])
+    return HDF5Frames(ds, convert)
 
 
 def _is_image(ds: Any) -> bool:
@@ -232,42 +286,51 @@ class HDF5Reader(Reader):
     # -- reading -----------------------------------------------------------------------------
 
     def read_episode(self, index: int) -> Episode:
+        return self._read(index, whole=True)
+
+    def open_episode(self, index: int) -> Episode:
+        return self._read(index, whole=False)
+
+    def _read(self, index: int, whole: bool) -> Episode:
         ref = self._refs[index]
         h5py = _h5py()
         with h5py.File(ref.file, "r") as f:
             g = f[ref.group]
             if self._export is not None:
-                ep = self._read_exported(f, g, index, self._export)
+                ep = self._read_exported(f, g, index, self._export, whole)
             elif self.layout == "aloha":
-                ep = self._read_aloha(f, g, index)
+                ep = self._read_aloha(f, g, index, whole)
             elif self.layout == "robomimic":
-                ep = self._read_robomimic(f, g, index)
+                ep = self._read_robomimic(f, g, index, whole)
             else:
-                ep = self._read_mapping(g, index)
+                ep = self._read_mapping(g, index, whole)
         ep.metadata.update({"source_file": str(ref.file), "source_group": ref.group})
         return ep
 
-    def _read_exported(self, f: Any, g: Any, index: int, m: ExportMap) -> Episode:
+    def _read_exported(self, f: Any, g: Any, index: int, m: ExportMap, whole: bool) -> Episode:
         fps = self.fps or m.fps or (ROBOMIMIC_FPS if self.layout == "robomimic" else 50.0)
         streams: dict[str, Stream] = {}
         for name, spec in m.streams.items():
             key = str(spec["key"])
             if key not in g:
                 raise KeyError(f"episode {index}: missing dataset {key!r} for stream {name!r}")
-            raw = g[key][()]
             kind = m.kind(name)
-            if kind is StreamKind.CAMERA and raw.ndim == 2:
-                raw = _decode_jpeg_rows(raw)
-            data = m.restore(name, raw)
+            data: Any
+            if kind is StreamKind.CAMERA:
+                data = _images(g[key], whole, lambda raw, n=name: m.restore(n, _pixels(raw)))  # type: ignore[misc]
+            elif kind is StreamKind.DEPTH:
+                data = _images(g[key], whole, lambda raw, n=name: m.restore(n, raw))  # type: ignore[misc]
+            else:
+                data = m.restore(name, g[key][()])
             streams[name] = Stream(name, kind, data, _uniform_timestamps(data.shape[0], fps))
         task = _as_str(g.attrs.get("task"))
         if task is None:
             task = m.task(index)
         return Episode(index=index, streams=streams, task=task, metadata=m.metadata())
 
-    def _read_aloha(self, f: Any, g: Any, index: int) -> Episode:
+    def _read_aloha(self, f: Any, g: Any, index: int, whole: bool) -> Episode:
         fps = self.fps or ALOHA_MAPPING_FPS
-        compressed = bool(f.attrs.get("compress", False))
+        encoded = _decode_jpeg_rows if bool(f.attrs.get("compress", False)) else None
         action = np.asarray(g["action"][()], dtype=np.float32)
         t = _uniform_timestamps(action.shape[0], fps)
         streams: dict[str, Stream] = {"action": Stream("action", StreamKind.ACTION, action, t)}
@@ -279,10 +342,9 @@ class HDF5Reader(Reader):
                 streams[name] = Stream(name, StreamKind.STATE, data, t.copy())
         if "images" in obs:
             for cam in sorted(obs["images"].keys()):
-                raw = obs["images"][cam][()]
-                frames = _decode_jpeg_rows(raw) if compressed or raw.ndim == 2 else raw
+                frames = _images(obs["images"][cam], whole, encoded)
                 name = f"observation.images.{cam}"
-                streams[name] = Stream(name, StreamKind.CAMERA, np.asarray(frames), t.copy())
+                streams[name] = Stream(name, StreamKind.CAMERA, frames, t.copy())
         task = f.attrs.get("task") or f.attrs.get("language_instruction")
         names = {
             n: list(ALOHA_JOINT_NAMES)
@@ -291,7 +353,7 @@ class HDF5Reader(Reader):
         }
         return Episode(index=index, streams=streams, task=_as_str(task), metadata={"names": names})
 
-    def _read_robomimic(self, f: Any, g: Any, index: int) -> Episode:
+    def _read_robomimic(self, f: Any, g: Any, index: int, whole: bool) -> Episode:
         fps = self.fps or ROBOMIMIC_FPS
         action = np.asarray(g["actions"][()], dtype=np.float32)
         t = _uniform_timestamps(action.shape[0], fps)
@@ -309,10 +371,11 @@ class HDF5Reader(Reader):
                     streams[name] = Stream(name, sensor, arr, ts)
                 elif _is_image(ds):
                     name = f"observation.images.{key}"
-                    streams[name] = Stream(name, StreamKind.CAMERA, ds[()], t.copy())
+                    streams[name] = Stream(name, StreamKind.CAMERA, _images(ds, whole), t.copy())
                 elif _is_depth(key, ds):
                     name = f"observation.depth.{key}"
-                    streams[name] = Stream(name, StreamKind.DEPTH, as_depth(ds[()]), t.copy())
+                    depth = _images(ds, whole, as_depth)
+                    streams[name] = Stream(name, StreamKind.DEPTH, depth, t.copy())
                 elif _is_points(key, ds):
                     name = f"observation.points.{key}"
                     data = np.asarray(ds[()], dtype=np.float32)
@@ -338,7 +401,7 @@ class HDF5Reader(Reader):
             meta["sample_rates"] = rates
         return Episode(index=index, streams=streams, task=task, metadata=meta)
 
-    def _read_mapping(self, g: Any, index: int) -> Episode:
+    def _read_mapping(self, g: Any, index: int, whole: bool) -> Episode:
         m = self.mapping
         assert m is not None
         fps = self.fps or m.fps
@@ -347,19 +410,17 @@ class HDF5Reader(Reader):
         for name, sm in m.streams.items():
             if sm.path not in g:
                 raise KeyError(f"episode {index}: missing dataset {sm.path!r} for stream {name!r}")
-            raw = g[sm.path][()]
-            if sm.kind is StreamKind.CAMERA and raw.ndim == 2:
-                data: npt.NDArray[Any] = _decode_jpeg_rows(raw)
-            elif sm.kind is StreamKind.CAMERA:
-                data = np.asarray(raw)
+            data: Any
+            if sm.kind is StreamKind.CAMERA:
+                data = _images(g[sm.path], whole)
             elif sm.kind is StreamKind.DEPTH:
-                data = as_depth(raw)
+                data = _images(g[sm.path], whole, as_depth)
             elif sm.kind in (StreamKind.TACTILE, StreamKind.AUDIO):
-                data = np.asarray(raw)  # stored as they are: lossless codecs per dtype
+                data = np.asarray(g[sm.path][()])  # as they are: lossless codecs per dtype
                 if sm.kind is StreamKind.AUDIO and data.ndim == 1:
                     data = data.reshape(-1, 1)
             else:
-                data = np.asarray(raw, dtype=np.float32)
+                data = np.asarray(g[sm.path][()], dtype=np.float32)
             if sm.timestamps is not None:
                 ts = np.asarray(g[sm.timestamps][()], dtype=np.float64)
                 ts = ts - ts[0] if ts.size else ts

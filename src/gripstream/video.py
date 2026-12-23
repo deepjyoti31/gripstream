@@ -7,13 +7,15 @@ import io
 import os
 import struct
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
+
+from gripstream.frames import FrameCountError, Frames
 
 # codec name -> (encoder, pixel format, quality option)
 CODECS: dict[str, tuple[str, str, str]] = {
@@ -189,22 +191,15 @@ def decode_frames(
     return out.result()
 
 
-def decode_time_range(
-    path: str | Path,
-    start_s: float,
-    end_s: float | None,
-    threads: int = 0,
-    expected: int | None = None,
-) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float64]]:
-    """Decode frames with presentation time in [start_s, end_s) from a file, seeking first.
+_EPS_S = 1e-4  # tolerance on presentation times in seconds
+ONE_THREAD_PIXELS = 256 * 256  # frames up to this size decode fastest on a single thread
 
-    Returns frames and their timestamps in seconds. `expected` (frame count) lets the output
-    array be allocated once, which halves peak memory for long episodes.
-    """
+
+def _frames_between(
+    path: str | Path, start_s: float, end_s: float | None, threads: int = 0
+) -> Iterator[tuple[Any, float]]:
+    """(decoded frame, time in seconds) of the frames in [start_s, end_s), seeking first."""
     av = _av()
-    frames = _FrameBuffer(expected)
-    times: list[float] = []
-    eps = 1e-4
     with av.open(str(path)) as container:
         stream = container.streams.video[0]
         stream.codec_context.thread_type = "AUTO"
@@ -217,12 +212,159 @@ def decode_time_range(
             if frame.pts is None:
                 continue
             ts = float(frame.pts * tb)
-            if ts < start_s - eps:
+            if ts < start_s - _EPS_S:
                 continue
-            if end_s is not None and ts >= end_s - eps:
+            if end_s is not None and ts >= end_s - _EPS_S:
                 break
-            frames.append(to_rgb(frame))
-            times.append(ts)
+            yield frame, ts
+
+
+class VideoFrames(Frames):
+    """The frames of a video file in [start_s, end_s), decoded in windows: the frames, in the
+    same RGB, that `decode_time_range` gives.
+
+    count: how many there are, if known. A file may then hold up to `slack` frames more, which
+        are left out, or fewer, for which the last one is repeated. By default they are counted
+        from the file's packets, without decoding.
+
+    Reading raises `FrameCountError` if the file decodes to another number of frames.
+    """
+
+    def __init__(
+        self,
+        path: str | Path,
+        start_s: float = 0.0,
+        end_s: float | None = None,
+        count: int | None = None,
+        slack: int = 0,
+    ) -> None:
+        self.path = Path(path)
+        self.start_s = start_s
+        self.end_s = end_s
+        self.slack = slack
+        self._lock = threading.Lock()
+        self._times: tuple[npt.NDArray[np.int64], Fraction] | None = None
+        with _av().open(str(path)) as container:
+            ctx = container.streams.video[0].codec_context
+            h, w = int(ctx.height), int(ctx.width)
+        super().__init__((len(self._pts()[0]) if count is None else count, h, w, 3), np.uint8)
+        self._threads = 1 if h * w <= ONE_THREAD_PIXELS else 0  # 0: FFmpeg decides
+
+    def _pts(self) -> tuple[npt.NDArray[np.int64], Fraction]:
+        """Presentation time of every frame, in order, and the unit in seconds."""
+        with self._lock:
+            if self._times is not None:
+                return self._times
+            found: list[int] = []
+            with _av().open(str(self.path)) as container:
+                stream = container.streams.video[0]
+                tb = stream.time_base
+                if self.start_s > 0:
+                    at = int(self.start_s / tb)
+                    container.seek(at, stream=stream, backward=True, any_frame=False)
+                for packet in container.demux(stream):
+                    if packet.pts is None or getattr(packet, "is_discard", False):
+                        continue
+                    ts = float(packet.pts * tb)
+                    if self.end_s is not None and ts >= self.end_s - _EPS_S:
+                        # later frames can still come before the end: packets are in decoding order
+                        if packet.dts is not None and float(packet.dts * tb) >= self.end_s:
+                            break
+                        continue
+                    if ts >= self.start_s - _EPS_S:
+                        found.append(int(packet.pts))
+            self._times = (np.sort(np.asarray(found, dtype=np.int64)), Fraction(tb))
+            return self._times
+
+    @property
+    def times(self) -> npt.NDArray[np.float64]:
+        """Presentation time of every frame in seconds."""
+        pts, tb = self._pts()
+        return np.asarray([float(int(p) * tb) for p in pts], dtype=np.float64)
+
+    def windows(self, size: int) -> Iterator[npt.NDArray[Any]]:
+        total, shape = len(self), self.shape[1:]
+        # `room` holds the window being filled, and lets go of it when it is handed out
+        room: list[npt.NDArray[np.uint8]] = []
+        got = 0
+        for frame, _ in _frames_between(self.path, self.start_s, self.end_s, self._threads):
+            got += 1
+            if got > total:
+                if got > total + self.slack:
+                    raise FrameCountError(f"{self.path}: more than the {total} frames expected")
+                continue
+            if not room:
+                room.append(np.empty((min(size, total - got + 1), *shape), dtype=np.uint8))
+            at = (got - 1) % size
+            rgb = to_rgb(frame)
+            if rgb.shape != shape:
+                raise FrameCountError(f"{self.path}: a frame of {rgb.shape}, not {shape}")
+            room[0][at] = rgb
+            if at + 1 == len(room[0]):
+                yield room.pop()
+        if got >= total:
+            return
+        if got == 0 or total - got > self.slack:
+            raise FrameCountError(f"{self.path}: decoded {got} frames, expected {total}")
+        for k in range(got, total):  # repeat the last frame, `rgb`
+            if not room:
+                room.append(np.empty((min(size, total - k), *shape), dtype=np.uint8))
+            room[0][k % size] = rgb
+            if k % size + 1 == len(room[0]):
+                yield room.pop()
+
+    def read(self, start: int, stop: int) -> npt.NDArray[Any]:
+        out = np.empty((stop - start, *self.shape[1:]), dtype=np.uint8)
+        if start == stop:
+            return out
+        pts, tb = self._pts()
+        want = pts[np.minimum(np.arange(start, stop), len(pts) - 1)] if len(pts) else pts
+        got = 0
+        with _av().open(str(self.path)) as container:
+            stream = container.streams.video[0]
+            stream.codec_context.thread_count = 1  # callers read several parts at once
+            if len(want) and int(want[0]) > 0:
+                container.seek(int(want[0]), stream=stream, backward=True, any_frame=False)
+            for frame in container.decode(stream) if len(want) else ():
+                if frame.pts is None or frame.pts < want[got]:
+                    continue
+                if frame.pts != want[got]:
+                    break  # not the frames the packets promised
+                rgb = to_rgb(frame)
+                while got < len(want) and want[got] == frame.pts:
+                    out[got] = rgb
+                    got += 1
+                if got == len(want):
+                    return out
+        # Seeking did not lead there: go through the frames from the start.
+        at = 0
+        for window in self.windows(32):
+            a, b = max(start, at), min(stop, at + len(window))
+            if a < b:
+                out[a - start : b - start] = window[a - at : b - at]
+            at += len(window)
+            if at >= stop:
+                break
+        return out
+
+
+def decode_time_range(
+    path: str | Path,
+    start_s: float,
+    end_s: float | None,
+    threads: int = 0,
+    expected: int | None = None,
+) -> tuple[npt.NDArray[np.uint8], npt.NDArray[np.float64]]:
+    """Decode frames with presentation time in [start_s, end_s) from a file, seeking first.
+
+    Returns frames and their timestamps in seconds. `expected` (frame count) lets the output
+    array be allocated once, which halves peak memory for long episodes.
+    """
+    frames = _FrameBuffer(expected)
+    times: list[float] = []
+    for frame, ts in _frames_between(path, start_s, end_s, threads):
+        frames.append(to_rgb(frame))
+        times.append(ts)
     if not len(frames):
         return np.zeros((0, 0, 0, 3), dtype=np.uint8), np.zeros(0)
     return frames.result(), np.asarray(times, dtype=np.float64)
@@ -315,7 +457,11 @@ def _options(encoder: str, crf: int, gop: int, threads: int, width: int) -> dict
     elif encoder == "libx265":
         options.update({"crf": str(crf), "preset": "veryfast"})
         params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=error"
-        params += f":pools={threads}" if threads else ""
+        if threads:
+            # No thread pool for one thread: with several encoders in a process, as the shard
+            # writer runs them, x265's pools now and then hang or crash (often on ARM). The
+            # chunks are encoded in parallel anyway.
+            params += f":pools={threads if threads > 1 else 'none'}"
         options["x265-params"] = params + (f":{extra}" if extra else "")
     return options
 

@@ -647,7 +647,12 @@ are independent of the rest.
     packed, so 10 minutes of 4 cameras at 480x640 and 30 fps needs 66 GB. Done when: that
     episode packs from a LeRobot source under 4 GB peak, the peak for HDF5 is the same for a 1
     and a 4 minute episode, FFV1 packs of so101 and ALOHA keep the fingerprint they have when
-    packed from memory, and packing them is no slower than today.
+    packed from memory, and packing them is no slower than today. (done but for 2 s once per
+    dataset, `benchmarks/m61_long_episodes.py`: that episode packs with a 1.68 GB peak; HDF5
+    episodes of 1 and 4 minutes both peak at 1.44 GB; FFV1 and AV1 packs keep not only their
+    fingerprint but every byte. SO-101 takes 0.94x (FFV1) and 1.00x (AV1) as long, ALOHA 0.96x with
+    FFV1 and 1.03x with AV1 over 6 episodes, where the chunks that choose the CRF are decoded
+    twice. ALOHA peaks at 2.4 GB instead of 6.7. Zarr and RLDS episodes are still read whole)
 
 Not covered: GPU decoding was not measured (M34 is still open), and `benchmarks/results/` has no
 results from the Jetson board yet (M30 to M32).

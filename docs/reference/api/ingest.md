@@ -9,3 +9,11 @@ Open any supported source as a `Reader` of episodes.
 ::: gripstream.ingest.detect_format
 
 ::: gripstream.ingest.base.Reader
+
+::: gripstream.frames
+    options:
+      members: false
+
+::: gripstream.frames.Frames
+
+::: gripstream.frames.MappedFrames

@@ -6,9 +6,10 @@ import json
 import math
 import os
 import struct
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,16 @@ from gripstream.format.floor import (
     encode_above,
     probe_starts,
 )
+from gripstream.format.pipeline import Budget, EpisodeJobs, Job, Piece, Track, read_frames
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_parts
+from gripstream.frames import (
+    FrameCountError,
+    Frames,
+    MappedFrames,
+    frame_bytes,
+    held_bytes,
+    iter_windows,
+)
 from gripstream.renditions import rendition_meta, rendition_shape
 from gripstream.schema import IMAGE_KINDS, DatasetSpec, Episode, StreamKind
 from gripstream.stats import StatsAccumulator
@@ -200,20 +210,15 @@ def _depth_chunk(
     return _U32.pack(len(head)) + head + packets, err, int(table is not None)
 
 
-def _encode_depth(
-    data: np.ndarray[Any, Any],
-    plan: _DepthPlan,
-    fps: float,
-    opts: PackOptions,
-    pool: ThreadPoolExecutor,
-) -> list[tuple[Future[Any], int, int]]:
-    """Split depth into GOP-sized chunks of keyframes, encoded in parallel on `pool`."""
-    gop = opts.gop_frames(fps)
-    out: list[tuple[Future[Any], int, int]] = []
-    for start in range(0, data.shape[0], gop):
-        chunk = data[start : start + gop]
-        out.append((pool.submit(_depth_chunk, chunk, plan, fps), start, len(chunk)))
-    return out
+def _depth_job(plan: _DepthPlan, fps: float) -> Job:
+    """One GOP-sized chunk of depth keyframes."""
+
+    def job(frames: np.ndarray[Any, Any], start: int) -> Piece:
+        data, error, tables = _depth_chunk(frames, plan, fps)
+        nan = frames.dtype.kind == "f" and bool(np.isnan(frames).any())
+        return Piece(data, error=error, tables=tables, nan=nan)
+
+    return job
 
 
 def _even(frames: np.ndarray[Any, Any], codec: str) -> np.ndarray[Any, Any]:
@@ -224,40 +229,41 @@ def _even(frames: np.ndarray[Any, Any], codec: str) -> np.ndarray[Any, Any]:
     return frames
 
 
-def _encode_camera(
-    frames: np.ndarray[Any, Any],
-    fps: float,
-    opts: PackOptions,
-    pool: ThreadPoolExecutor,
-    crf: int | None = None,
-    done: dict[int, Encoded] | None = None,
-) -> list[tuple[Future[Any], int, int]]:
-    """Split frames into GOP-sized chunks, each encoded on its own from a keyframe.
+def _checksum(frames: np.ndarray[Any, Any]) -> tuple[int, ...]:
+    """Tells the frames of a chunk from others: the sum of the 64-bit words of each frame, five
+    times as fast as a CRC."""
+    out = []
+    for frame in np.ascontiguousarray(frames):
+        raw = frame.reshape(-1).view(np.uint8)
+        words = raw.size - raw.size % 8
+        out.append(int(raw[:words].view(np.uint64).sum()) + int(raw[words:].sum()))
+    return tuple(out)
 
-    Chunks are encoded in parallel on `pool`, one single-threaded encoder each: FFmpeg
-    releases the GIL, and chunk-level parallelism scales better than x264's own threads on
-    short GOPs. With the Jetson encoder one hardware session encodes the whole stream (an
-    IDR every GOP) on a pool thread and hands out its chunks; if it fails, those chunks are
-    encoded on the CPU. `crf` replaces `opts.crf` for this stream; `done` holds chunks encoded
-    at it already, by first frame. The futures give a chunk's bytes, or an `Encoded`.
+
+# chunks encoded early: {first frame: (checksum of the frames, chunk)}
+_Done = dict[int, tuple[tuple[int, ...], Encoded]]
+
+
+def _camera_job(fps: float, opts: PackOptions, crf: int, done: _Done | None = None) -> Job:
+    """One GOP-sized chunk of a camera, encoded on its own from a keyframe.
+
+    Chunks are encoded in parallel, one single-threaded encoder each: FFmpeg releases the GIL,
+    and chunk-level parallelism scales better than x264's own threads on short GOPs. `done`
+    holds chunks encoded at `crf` already, by first frame, with the checksum of their frames.
     """
-    t, h, w, _ = frames.shape
-    frames = _even(frames, opts.codec)
-    gop = opts.gop_frames(fps)
-    if _use_hw(opts):
-        return _encode_camera_hw(frames, fps, opts, gop, pool)
-    crf = opts.crf if crf is None else crf
-    out: list[tuple[Future[Any], int, int]] = []
-    for start in range(0, t, gop):
-        chunk = frames[start : start + gop]
-        if done and start in done:
-            fut: Future[Any] = Future()
-            fut.set_result(done[start])
+    gop, floor = opts.gop_frames(fps), opts.min_psnr or 0.0
+
+    def job(frames: np.ndarray[Any, Any], start: int) -> Piece:
+        known = done.pop(start, None) if done else None
+        if known is not None and known[0] == _checksum(frames):
+            got = known[1]
         else:
-            floor = opts.min_psnr or 0.0
-            fut = pool.submit(encode_above, chunk, fps, opts.codec, crf, gop, floor, (h, w))
-        out.append((fut, start, len(chunk)))
-    return out
+            h, w = frames.shape[1:3]
+            coded = _even(frames, opts.codec)
+            got = encode_above(coded, fps, opts.codec, crf, gop, floor, (int(h), int(w)))
+        return Piece(got.data, worst=got.worst)
+
+    return job
 
 
 def _use_hw(opts: PackOptions) -> bool:
@@ -278,57 +284,114 @@ def _use_hw(opts: PackOptions) -> bool:
 hw_fallbacks: list[str] = []
 
 
-def _encode_camera_hw(
-    frames: np.ndarray[Any, Any], fps: float, opts: PackOptions, gop: int, pool: ThreadPoolExecutor
-) -> list[tuple[Future[bytes], int, int]]:
+def _encode_on_board(
+    jobs: EpisodeJobs, track: Track, data: Any, fps: float, opts: PackOptions
+) -> None:
+    """Encode a camera with the Jetson encoder: one hardware session takes the whole stream (an
+    IDR every GOP) and hands out its chunks. If it fails, they are encoded on the CPU."""
     from gripstream.hwvideo import HwVideoError, encode_chunks
-    from gripstream.video import encode_packets
 
-    t = frames.shape[0]
-    spans = [(start, min(gop, t - start)) for start in range(0, t, gop)]
-    futs: list[Future[bytes]] = [Future() for _ in spans]
+    gop, total = opts.gop_frames(fps), int(data.shape[0])
+    h, w = (int(d) for d in data.shape[1:3])
+    if h % 2 or w % 2:
+        even = (total, h + h % 2, w + w % 2, *data.shape[3:])
+        frames: Any = MappedFrames(data, lambda f, _: _even(f, opts.codec), even)
+    else:
+        frames = data
 
     def run() -> None:
+        starts = range(0, total, gop)
         try:
             chunks = encode_chunks(frames, fps, opts.codec, opts.crf, gop)
-            if len(chunks) != len(spans):
-                raise HwVideoError(f"{len(chunks)} chunks for {len(spans)} GOPs")
+            if len(chunks) != len(starts):
+                raise HwVideoError(f"{len(chunks)} chunks for {len(starts)} GOPs")
         except Exception as e:  # noqa: BLE001  any failure: encode on the CPU instead
             hw_fallbacks.append(f"{type(e).__name__}: {e}")
-            chunks = []
-            for start, n in spans:
-                chunk = frames[start : start + n]
-                try:
-                    chunks.append(encode_packets(chunk, fps, opts.codec, opts.crf, gop, 1))
-                except Exception as e2:  # noqa: BLE001
-                    for f in futs:
-                        if not f.done():
-                            f.set_exception(e2)
-                    return
-        for f, c in zip(futs, chunks, strict=True):
-            f.set_result(c)
+            jobs.encode(data, gop, {track: _camera_job(fps, opts, opts.crf)})
+            return
+        for i, (start, chunk) in enumerate(zip(starts, chunks, strict=True)):
+            track.put(i, Piece(chunk), start, min(gop, total - start))
 
-    pool.submit(run)
-    return [(f, start, n) for f, (start, n) in zip(futs, spans, strict=True)]
+    jobs.run(run)
 
 
-def _encoded_camera(
-    data: Any, fps: float, opts: PackOptions
-) -> list[tuple[Future[bytes], int, int]] | None:
-    """Chunks of live-encoded frames (`hwvideo.EncodedFrames`) to store as they are, or None
-    if they have to be encoded again (another codec, or a raw tail)."""
+def _store_encoded(track: Track, data: Any, opts: PackOptions) -> bool:
+    """Take over the chunks of live-encoded frames (`hwvideo.EncodedFrames`) as they are.
+    False if they have to be encoded again (another codec, or a raw tail)."""
     from gripstream.hwvideo import EncodedFrames
 
     if not isinstance(data, EncodedFrames) or not data.passthrough or data.codec != opts.codec:
-        return None
-    out: list[tuple[Future[bytes], int, int]] = []
+        return False
     start = 0
-    for chunk, n in zip(data.chunks, data.counts, strict=True):
-        f: Future[bytes] = Future()
-        f.set_result(chunk)
-        out.append((f, start, n))
+    for i, (chunk, n) in enumerate(zip(data.chunks, data.counts, strict=True)):
+        track.put(i, Piece(chunk), start, n)
         start += n
-    return out
+    return True
+
+
+# Decoded probe chunks (`probe_starts`) kept in memory for one camera: enough for 480x640 frames
+# at 50 fps in 1 s chunks. More are read again each time they are needed.
+PROBE_BYTES = 1024 * 1024 * 1024
+
+
+class _Probes(Sequence[Any]):
+    """The chunks that choose a camera's CRF: frames [start, start + gop) of `data` for each of
+    `starts`, as `prepare` (resizing, padding) makes them. Loaded on `run`'s threads, and kept if
+    they take up to `limit` bytes."""
+
+    def __init__(
+        self,
+        data: Any,
+        starts: Sequence[int],
+        gop: int,
+        run: Callable[..., Iterable[Any]],
+        limit: int,
+    ) -> None:
+        n = int(data.shape[0])
+        self.data = data
+        self.spans = [(a, min(a + gop, n)) for a in starts]
+        self.checksums: dict[
+            int, tuple[int, ...]
+        ] = {}  # of the chunks read so far, before `prepare`
+        size = sum(b - a for a, b in self.spans) * frame_bytes(data)
+        self.kept: list[Any] | None = None
+        if size <= limit or not isinstance(data, Frames):
+            self.kept = list(run(self._load, range(len(self.spans))))
+        self.prepare: Callable[[Any], Any] = lambda frames: frames
+
+    def _load(self, i: int) -> np.ndarray[Any, Any]:
+        a, b = self.spans[i]
+        frames = np.asarray(self.data[a:b])
+        if i not in self.checksums:
+            self.checksums[i] = _checksum(frames)
+        return frames
+
+    def prepared(self, fn: Callable[[Any], Any]) -> _Probes:
+        import copy
+
+        out = copy.copy(self)
+        out.prepare = fn
+        if self.kept is not None:
+            out.kept = [fn(c) for c in self.kept]
+            out.prepare = lambda frames: frames
+        return out
+
+    def __len__(self) -> int:
+        return len(self.spans)
+
+    def __getitem__(self, i: Any) -> Any:
+        return self.prepare(self._load(i)) if self.kept is None else self.kept[i]
+
+
+@dataclass
+class _Started:
+    """An episode on its way into the shard: `DatasetWriter.begin` to `finish`."""
+
+    episode: Episode
+    jobs: EpisodeJobs
+    tracks: dict[str, Track] = field(default_factory=dict)
+    meta: dict[str, dict[str, Any]] = field(default_factory=dict)  # of image streams
+    renditions: dict[str, dict[str, tuple[str, Track]]] = field(default_factory=dict)
 
 
 class DatasetWriter:
@@ -362,7 +425,13 @@ class DatasetWriter:
         self._closed = False
         self.read_ahead: int | None = None  # set by pack_reader, for reporting
         self._depth_steps: dict[str, float] = {}  # float depth: step fixed by the first episode
-        self._probed: dict[str, dict[int, Encoded]] = {}  # chunks of the next episode done early
+        # chunks of the next episode done early: {stream: {first frame: (checksum, chunk)}}
+        self._probed: dict[str, _Done] = {}
+        self.memory_budget: int | None = None  # bytes to stay under; bounds the decoded windows
+        self._budget = Budget(0)
+        self._active: list[_Started] = []  # episodes begun and not finished
+        self._begun = 0
+        self.windowed = False  # whether the last episode's images are read in windows
         self._preset = False  # stream table given by `preset` rather than the first episode
 
     @classmethod
@@ -520,9 +589,8 @@ class DatasetWriter:
             self._probed.clear()  # `add` may be called with another episode
             for name, s in episode.streams.items():
                 if s.kind is StreamKind.DEPTH and s.num_samples:
-                    data = np.asarray(s.data)
-                    if self._plan_depth(episode, name, data, s.rate_hz or 30.0) is None:
-                        self._depth_unit(episode, name, data)
+                    if self._plan_depth(episode, name, s.data, s.rate_hz or 30.0) is None:
+                        self._depth_unit(episode, name, s.data)
         return {
             "streams": copy.deepcopy(self._streams),
             "depth_steps": dict(self._depth_steps),
@@ -561,23 +629,31 @@ class DatasetWriter:
                 continue
             fps = s.rate_hz or 30.0
             gop = self.opts.gop_frames(fps)
-            data = np.asarray(s.data)
+            run = self._threads().map
             starts = probe_starts(s.num_samples, gop)
-            chunks = [data[a : a + gop] for a in starts]
+            chunks = _Probes(s.data, starts, gop, run, self._spare(PROBE_BYTES))
             for key, r in todo:
-                shown = (
-                    chunks
-                    if key is None
-                    else [resize_frames(c, key, r["mode"], s.kind) for c in chunks]
-                )
-                h, w = shown[0].shape[1:3]
-                coded = [np.ascontiguousarray(_even(c, codec)) for c in shown]
-                run = self._threads().map
+
+                def coded(frames: Any, key: str | None = key, r: Any = r) -> Any:
+                    if key is not None:
+                        frames = resize_frames(frames, key, r["mode"], StreamKind.CAMERA)
+                    return np.ascontiguousarray(_even(frames, codec))
+
+                h, w = (s.data.shape[1:] if key is None else r["shape"])[:2]
                 r["crf"], done = choose_crf(
-                    coded, fps, codec, self.opts.crf, gop, floor, (int(h), int(w)), run
+                    chunks.prepared(coded),
+                    fps,
+                    codec,
+                    self.opts.crf,
+                    gop,
+                    floor,
+                    (int(h), int(w)),
+                    run,
                 )
                 if key is None:
-                    self._probed[name] = {starts[i]: e for i, e in done.items()}
+                    self._probed[name] = {
+                        starts[i]: (chunks.checksums[i], e) for i, e in done.items()
+                    }
 
     def _crf(self, name: str, rendition: str | None = None) -> int:
         """The CRF a camera (or a rendition of it) is encoded at."""
@@ -587,13 +663,120 @@ class DatasetWriter:
             spec = spec["renditions"][rendition]
         return int(spec.get("crf", self.opts.crf)) if self.opts.min_psnr else self.opts.crf
 
-    def add(self, episode: Episode) -> None:
+    def add(
+        self,
+        episode: Episode,
+        watch: Callable[[str, np.ndarray[Any, Any]], None] | None = None,
+    ) -> None:
+        """Encode an episode and write it. Image streams may be `Frames` (`Reader.open_episode`),
+        which are read in windows of one video chunk; memory then does not depend on the
+        episode's length. `watch(stream, frames)` sees every window of every image stream, in
+        order within a stream, on the threads that read them."""
+        self.finish(self.begin(episode, watch))
+
+    def begin(
+        self,
+        episode: Episode,
+        watch: Callable[[str, np.ndarray[Any, Any]], None] | None = None,
+    ) -> _Started:
+        """Start reading and encoding an episode's image streams. Episodes may be begun before
+        the ones ahead of them are finished; `finish` them in the same order."""
         if self._streams is None:
             self._init_streams(episode)
-        elif self._episodes or self._shard_eps or self._preset:
+        elif self._episodes or self._shard_eps or self._preset or self._begun:
             self._check_streams(episode)
-        assert self._streams is not None
         self._choose_quality(episode)
+        self._begun += 1
+        images = [s.data for s in episode.streams.values() if s.kind in IMAGE_KINDS]
+        self.windowed = bool(images) and all(isinstance(d, Frames) for d in images)
+        jobs = EpisodeJobs(self._threads(), self._budget, self.out / "shards", self._begun)
+        started = _Started(episode, jobs)
+        self._active.append(started)
+        try:
+            planned = [
+                (name, s, *self._plan_images(started, name, s))
+                for name, s in episode.streams.items()
+                if s.kind in IMAGE_KINDS and s.num_samples
+            ]
+        except BaseException:
+            self._active.remove(started)
+            jobs.close()
+            raise
+        self._widen_budget([(s.data, step) for _, s, step, _ in planned])
+        for name, s, step, todo in planned:
+            see = None if watch is None else _seen_as(name, watch)
+            if todo or see is not None:
+                jobs.encode(s.data, step, todo, see)
+        return started
+
+    def _widen_budget(self, streams: list[tuple[Any, int]]) -> None:
+        """Let enough decoded frames be held to keep every encoder busy: a chunk being encoded
+        and one waiting for each, and what is being read of each stream (`streams`: data and
+        frames per chunk) and of one more, of the next episode."""
+        if not streams:
+            return
+        chunk = max(step * frame_bytes(data) for data, step in streams)
+        read = max(read_frames(data, step) * frame_bytes(data) for data, step in streams)
+        encoders = self.opts.workers or os.cpu_count() or 1
+        limit = 2 * encoders * chunk + (len(streams) + 1) * read
+        self._budget.limit = max(self._budget.limit, self._spare(limit))
+
+    def _spare(self, n: int) -> int:
+        """`n` bytes, or half of the memory budget if that is less."""
+        if self.memory_budget is None:
+            return n
+        return min(n, max(0, self.memory_budget - BASE_MEMORY) // 2)
+
+    def _plan_images(self, started: _Started, name: str, s: Any) -> tuple[int, dict[Track, Job]]:
+        """How a camera or depth stream of an episode is encoded: the frames per chunk, and what
+        makes each chunk of the stream and of its renditions."""
+        assert self._streams is not None
+        opts, jobs, data = self.opts, started.jobs, s.data
+        rate = s.rate_hz or 30.0
+        track = started.tracks[name] = jobs.track()
+        todo: dict[Track, Job] = {}
+        plan = None
+        if s.kind is StreamKind.CAMERA:
+            codec, step = opts.codec, opts.gop_frames(rate)
+            started.meta[name] = {"codec": codec}
+            if _store_encoded(track, data, opts):
+                pass
+            elif _use_hw(opts):
+                _encode_on_board(jobs, track, data, rate, opts)
+            else:
+                probed = self._probed.pop(name, None)
+                todo[track] = _camera_job(rate, opts, self._crf(name), probed)
+        else:
+            planned = self._plan_depth(started.episode, name, data, rate)
+            if planned is not None:
+                codec, step = "ffv1", opts.gop_frames(rate)
+                plan, started.meta[name] = planned
+                todo[track] = _depth_job(plan, rate)
+            else:
+                codec = "zstd-shuffle"
+                step = lowdim_step(tuple(data.shape[1:]), data.dtype, opts.lowdim_chunk)
+                unit = self._depth_unit(started.episode, name, data)
+                started.meta[name] = {"depth_unit": unit, "codec": codec}
+                todo[track] = lambda frames, _: Piece(encode_array(frames, opts.zstd_level))
+        for key, r in (self._streams[name].get("renditions") or {}).items():
+            small = jobs.track()
+            started.renditions.setdefault(name, {})[key] = (str(r["mode"]), small)
+            crf = self._crf(name, key) if s.kind is StreamKind.CAMERA else opts.crf
+            todo[small] = _rendition_job(s.kind, codec, key, r["mode"], rate, crf, opts, plan)
+        return step, todo
+
+    def finish(self, started: _Started) -> None:
+        """Write a begun episode to the shard once all of it is encoded."""
+        try:
+            started.jobs.wait()
+            self._store(started)
+        finally:
+            self._active.remove(started)
+            started.jobs.close()
+
+    def _store(self, started: _Started) -> None:
+        episode = started.episode
+        assert self._streams is not None
         if self._op is None:
             self._op = {
                 "op": "append" if self._episodes else "pack",
@@ -603,30 +786,7 @@ class DatasetWriter:
                 "episodes": 0,
             }
         shard = self._open_shard()
-        pool = self._threads()
         encoded: dict[str, list[tuple[Future[Any], int, int]]] = {}
-        for name, s in episode.streams.items():  # every camera at once: all cores stay busy
-            if s.kind is StreamKind.CAMERA and s.num_samples:
-                rate = s.rate_hz or 30.0
-                encoded[name] = _encoded_camera(s.data, rate, self.opts) or _encode_camera(
-                    np.asarray(s.data),
-                    rate,
-                    self.opts,
-                    pool,
-                    self._crf(name),
-                    self._probed.pop(name, None),
-                )
-        depth_meta: dict[str, dict[str, Any]] = {}
-        depth_plans: dict[str, _DepthPlan] = {}
-        for name, s in episode.streams.items():
-            if s.kind is StreamKind.DEPTH and s.num_samples:
-                data = np.asarray(s.data)
-                rate = s.rate_hz or 30.0
-                planned = self._plan_depth(episode, name, data, rate)
-                if planned is not None:
-                    plan, depth_meta[name] = planned
-                    depth_plans[name] = plan
-                    encoded[name] = _encode_depth(data, plan, rate, self.opts, pool)
         sensor_meta: dict[str, dict[str, Any]] = {}
         for name, s in episode.streams.items():
             if s.kind is StreamKind.TACTILE and s.num_samples:
@@ -637,11 +797,6 @@ class DatasetWriter:
                 got = self._encode_audio(name, np.asarray(s.data))
                 if got is not None:
                     sensor_meta[name], encoded[name] = got
-        renditions = {
-            name: self._encode_renditions(name, s, depth_plans.get(name))
-            for name, s in episode.streams.items()
-            if s.num_samples and self._streams[name].get("renditions")
-        }
         streams_meta: dict[str, Any] = {}
         hashes: dict[str, str] = {}
         rendition_hashes: dict[str, str] = {}
@@ -681,55 +836,49 @@ class DatasetWriter:
             if runs is not None:
                 meta["timestamp_runs"] = int(runs.shape[0])
                 meta["sample_rate"] = rate
-            if name in encoded:
+            if name in started.tracks:
+                track, coded = started.tracks[name], started.meta[name]
+                if math.isfinite(track.worst):
+                    spec = self._streams[name]
+                    worst = math.floor(track.worst * 100) / 100
+                    spec["worst_psnr"] = min(worst, spec.get("worst_psnr", worst))
+                if s.kind is StreamKind.DEPTH and coded["codec"] == "ffv1":
+                    if "depth_step" in coded:
+                        coded["depth_invalid"] = "nan" if track.nan else "zero"
+                        coded["depth_max_error"] = track.error * float(coded["depth_unit"])
+                    coded["depth_tables"] = track.tables
+                meta.update(coded)
+                if coded["codec"] != "zstd-shuffle":
+                    meta["container"] = "packets"
+                meta["chunks"] = [
+                    [*put(data, read_parts(s.kind.value, coded, data)), start, count]
+                    for data, start, count in track
+                ]
+            elif name in encoded:
                 chunks = []
-                err, tables = 0.0, 0
-                coded = sensor_meta.get(name) or depth_meta.get(name) or {}
                 for fut, start, count in encoded[name]:
-                    res = fut.result()
-                    if isinstance(res, tuple):  # depth: (bytes, error, table used)
-                        res, e, t = res
-                        err, tables = max(err, e), tables + t
-                    elif isinstance(res, Encoded):
-                        if math.isfinite(res.worst):
-                            spec = self._streams[name]
-                            worst = math.floor(res.worst * 100) / 100
-                            spec["worst_psnr"] = min(worst, spec.get("worst_psnr", worst))
-                        res = res.data
-                    off, ln = put(res, read_parts(s.kind.value, coded, res))
+                    data = fut.result()
+                    off, ln = put(data, read_parts(s.kind.value, sensor_meta[name], data))
                     chunks.append([off, ln, start, count])
-                if name in sensor_meta:
-                    meta.update(sensor_meta[name])
-                elif name in depth_meta:
-                    dm = depth_meta[name]
-                    if "depth_step" in dm:
-                        dm["depth_max_error"] = err * float(dm["depth_unit"])
-                    dm["depth_tables"] = tables
-                    meta.update(dm)
-                else:
-                    meta["codec"] = self.opts.codec
-                meta.update({"container": "packets", "chunks": chunks})
+                meta.update({**sensor_meta[name], "container": "packets", "chunks": chunks})
             else:
                 chunks = []
                 per = self.opts.lowdim_chunk
                 if s.kind is StreamKind.AUDIO:  # about a second of audio per chunk
                     per = max(per, int(self._streams[name].get("sample_rate") or 0))
                 step = lowdim_step(tuple(s.data.shape[1:]), s.data.dtype, per)
-                if s.kind is StreamKind.DEPTH:
-                    meta["depth_unit"] = self._depth_unit(episode, name, np.asarray(s.data))
                 for start in range(0, s.num_samples, step):
                     part = np.asarray(s.data[start : start + step])
                     off, ln = put(encode_array(part, self.opts.zstd_level))
                     chunks.append([off, ln, start, int(part.shape[0])])
                 meta.update({"codec": "zstd-shuffle", "chunks": chunks})
-            if name in renditions:
+            if name in started.renditions:
                 meta["renditions"] = {}
-                for key, (mode, futs) in renditions[name].items():
+                for key, (mode, small) in started.renditions[name].items():
                     rh = StreamHasher()
                     rchunks = []
                     rmeta = rendition_meta(meta, key, mode)
-                    for fut, start, count in futs:
-                        blob = fut.result()
+                    for blob, start, count in small:
                         rh.update(blob)
                         off, ln = shard.append(blob, read_parts(s.kind.value, rmeta, blob))
                         rchunks.append([off, ln, start, count])
@@ -767,44 +916,6 @@ class DatasetWriter:
         if shard.size >= self.opts.shard_bytes:
             self._close_shard()
             self._write(in_progress=True)
-
-    def _encode_renditions(
-        self, name: str, s: Any, plan: _DepthPlan | None
-    ) -> dict[str, tuple[str, list[tuple[Future[Any], int, int]]]]:
-        """Start encoding every rendition of one stream, chunk for chunk with the full one."""
-        from gripstream.renditions import encode_chunk
-
-        assert self._streams is not None and self._pool is not None
-        data = np.asarray(s.data)
-        rate = s.rate_hz or 30.0
-        if s.kind is StreamKind.CAMERA:
-            codec, step = self.opts.codec, self.opts.gop_frames(rate)
-        elif plan is not None:
-            codec, step = "ffv1", self.opts.gop_frames(rate)
-        else:
-            codec = "zstd-shuffle"
-            step = lowdim_step(tuple(data.shape[1:]), data.dtype, self.opts.lowdim_chunk)
-        out = {}
-        for key, r in self._streams[name]["renditions"].items():
-            futs: list[tuple[Future[Any], int, int]] = []
-            for start in range(0, data.shape[0], step):
-                chunk = data[start : start + step]
-                fut = self._pool.submit(
-                    encode_chunk,
-                    chunk,
-                    s.kind,
-                    codec,
-                    key,
-                    r["mode"],
-                    rate,
-                    crf=self._crf(name, key) if s.kind is StreamKind.CAMERA else self.opts.crf,
-                    min_psnr=self.opts.min_psnr or 0.0,
-                    plan=plan,
-                    zstd_level=self.opts.zstd_level,
-                )
-                futs.append((fut, start, len(chunk)))
-            out[key] = (str(r["mode"]), futs)
-        return out
 
     def _encode_tactile(
         self, data: np.ndarray[Any, Any], rate: float
@@ -862,7 +973,7 @@ class DatasetWriter:
             futs.append((done, i, n))
         return {"codec": codec, "sample_rate": rate}, futs
 
-    def _depth_unit(self, episode: Episode, name: str, data: np.ndarray[Any, Any]) -> float:
+    def _depth_unit(self, episode: Episode, name: str, data: Any) -> float:
         """Metres per depth value: from the reader, else the dataset, else the pack option,
         else 1 mm for integers and a guess for floats. Recorded in the manifest stream."""
         from gripstream.depth import guess_unit
@@ -879,9 +990,10 @@ class DatasetWriter:
         return float(unit)
 
     def _plan_depth(
-        self, episode: Episode, name: str, data: np.ndarray[Any, Any], fps: float
+        self, episode: Episode, name: str, data: Any, fps: float
     ) -> tuple[_DepthPlan, dict[str, Any]] | None:
-        """How to store a depth stream with FFV1 and its footer fields, or None for zstd."""
+        """How to store a depth stream with FFV1 and its footer fields, or None for zstd.
+        Whether float depth has NaN (`depth_invalid`) is known once it has been read."""
         from gripstream.depth import (
             DEFAULT_RESOLUTION,
             MAX_TABLE,
@@ -898,11 +1010,13 @@ class DatasetWriter:
         if self.opts.depth_codec == "zstd" or data.dtype.kind not in "iuf":
             return None
         gop = self.opts.gop_frames(fps)
-        if data.dtype.kind in "iu" and not fits_uint16(data):
+        narrow = data.dtype in (np.uint8, np.uint16) or (
+            data.dtype.kind in "iu" and all(fits_uint16(w) for w in iter_windows(data, gop))
+        )
+        if data.dtype.kind in "iu" and not narrow:
             # wide integers fit 16 bits only through value tables; else zstd keeps them exact
-            for start in range(0, data.shape[0], gop):
-                if distinct_count(data[start : start + gop]) > MAX_TABLE:
-                    return None
+            if any(distinct_count(w) > MAX_TABLE for w in iter_windows(data, gop)):
+                return None
         unit = self._depth_unit(episode, name, data)
         meta: dict[str, Any] = {
             "codec": "ffv1",
@@ -911,8 +1025,7 @@ class DatasetWriter:
             "depth_unit": unit,
         }
         if data.dtype.kind in "iu":
-            return _DepthPlan("int" if fits_uint16(data) else "table"), meta
-        nan = any(bool(np.isnan(data[i : i + 32]).any()) for i in range(0, data.shape[0], 32))
+            return _DepthPlan("int" if narrow else "table"), meta
         step = self._depth_steps.get(name)
         if self.opts.depth_resolution is not None:
             mode = "step"
@@ -925,9 +1038,8 @@ class DatasetWriter:
         self._depth_steps.setdefault(name, step)
         assert self._streams is not None
         self._streams[name].setdefault("depth_step", step)
-        invalid = "nan" if nan else "zero"
-        meta.update({"depth_step": step, "depth_invalid": invalid})
-        return _DepthPlan(mode, step, invalid), meta
+        meta.update({"depth_step": step, "depth_invalid": "zero"})
+        return _DepthPlan(mode, step), meta
 
     def _manifest(self, in_progress: bool) -> dict[str, Any]:
         # episodes still in an open shard are not on disk yet: leave them out of a checkpoint
@@ -986,18 +1098,61 @@ class DatasetWriter:
             return
         self._closed = True
         self._close_shard()  # the footer lists only finished episodes
+        self._budget.stop()
         if self._pool is not None:
             self._pool.shutdown(cancel_futures=True)
             self._pool = None
+        while self._active:
+            self._active.pop().jobs.close()
         self._write(in_progress=True)
 
     def close(self) -> dict[str, Any]:
+        while self._active:
+            self.finish(self._active[0])
         self._closed = True
         self._close_shard()
         if self._pool is not None:
             self._pool.shutdown()
             self._pool = None
         return self._write(in_progress=False)
+
+
+def _seen_as(
+    name: str, watch: Callable[[str, np.ndarray[Any, Any]], None]
+) -> Callable[[np.ndarray[Any, Any]], None]:
+    return lambda frames: watch(name, frames)
+
+
+def _rendition_job(
+    kind: StreamKind,
+    codec: str,
+    size: str,
+    mode: str,
+    fps: float,
+    crf: int,
+    opts: PackOptions,
+    plan: _DepthPlan | None,
+) -> Job:
+    """One chunk of a rendition, from the same frames as the full stream's chunk."""
+    from gripstream.renditions import encode_chunk
+
+    def job(frames: np.ndarray[Any, Any], start: int) -> Piece:
+        return Piece(
+            encode_chunk(
+                frames,
+                kind,
+                codec,
+                size,
+                mode,
+                fps,
+                crf=crf,
+                min_psnr=opts.min_psnr or 0.0,
+                plan=plan,
+                zstd_level=opts.zstd_level,
+            )
+        )
+
+    return job
 
 
 def _pack_dict(opts: PackOptions) -> dict[str, Any]:
@@ -1098,9 +1253,8 @@ def pack(
     return writer.close()
 
 
-# Peak resident memory of a pack is about MEMORY_FACTOR times the decoded bytes of the episodes
-# held at once, plus BASE_MEMORY. Measured on lerobot/aloha_static_coffee (3.8 GB per decoded
-# episode): 4.1 GB peak with no read-ahead, 7.9 GB with one episode read ahead.
+# What a pack holds in memory: MEMORY_FACTOR times the bytes of the episodes read ahead (image
+# streams that are read in windows do not count), the decoded windows (`Budget`), and BASE_MEMORY.
 MEMORY_FACTOR = 1.1
 BASE_MEMORY = 512 * 1024**2  # interpreter, codecs, arrow tables, encoder lookahead
 
@@ -1115,7 +1269,8 @@ def parse_bytes(text: str) -> int:
 
 
 def plan_read_ahead(episode_bytes: int, memory_budget: int | None, max_workers: int) -> int:
-    """How many episodes to read ahead while one is encoded, within `memory_budget`.
+    """How many episodes to read ahead while one is encoded, within `memory_budget`, when each
+    takes `episode_bytes` of memory before its image streams are read in windows.
 
     0 means read and encode one at a time (peak about one episode); k means up to k reads in
     flight plus the episode being encoded.
@@ -1125,6 +1280,99 @@ def plan_read_ahead(episode_bytes: int, memory_budget: int | None, max_workers: 
     per = max(1, int(episode_bytes * MEMORY_FACTOR))
     fits = (memory_budget - BASE_MEMORY) // per  # episodes that fit at once
     return int(max(0, min(max_workers, fits - 1)))
+
+
+def pack_episodes(
+    writer: DatasetWriter,
+    reader: Any,
+    positions: Sequence[int],
+    ahead: int | Callable[[Episode], int] = 0,
+    *,
+    collector: Any = None,
+    after: Callable[[int, Episode], None] | None = None,
+) -> None:
+    """Add episodes `positions` of `reader` to `writer`, in order.
+
+    ahead:     episodes to open, and to begin as far as the encoders have room for them, before
+               the one ahead of them is finished; or what decides it from the first episode
+    collector: a `QualityCollector` that gets the signals of every episode
+    after:     called with (number in `positions`, episode) once an episode is written
+
+    A damaged video can decode to other frames than its container lists (`FrameCountError`). Its
+    episode is then read whole, which takes the frames as they come.
+    """
+    if not positions:
+        return
+    windowed = getattr(reader, "open_episode", None) or reader.read_episode
+
+    def open_episode(i: int) -> Episode:
+        try:
+            ep: Episode = windowed(positions[i])
+        except FrameCountError:
+            return read_whole(i)
+        return ep
+
+    def read_whole(i: int) -> Episode:
+        ep: Episode = reader.read_episode(positions[i])
+        return ep
+
+    def begin(ep: Episode) -> tuple[Episode, Any, _Started]:
+        tap = collector.tap(ep) if collector is not None else None
+        return ep, tap, writer.begin(ep, None if tap is None else tap.watch)
+
+    def whole(i: int) -> tuple[Episode, Any, _Started]:
+        return begin(read_whole(i))
+
+    opening: deque[Future[Episode]] = deque()  # read or being read, not begun
+    begun: deque[tuple[Episode, Any, _Started] | Exception] = deque()
+    opening.append(Future())
+    first = open_episode(0)
+    if callable(ahead):
+        ahead = ahead(first)
+    opening[0].set_result(first)
+    del first
+    asked, started = 1, 0  # episodes asked for, and begun
+    failed = False
+    pool = ThreadPoolExecutor(ahead, thread_name_prefix="gs-read") if ahead else None
+    try:
+        for i in range(len(positions)):
+            while pool is not None and asked < len(positions) and asked <= i + ahead:
+                opening.append(pool.submit(open_episode, asked))
+                asked += 1
+            if pool is None and started == i and not opening:
+                opening.append(Future())
+                opening[0].set_result(open_episode(i))
+            # Begin the next ones too as soon as they are open. That takes a moment when images
+            # are read in windows, and as long as reading the episode when they are not.
+            while opening and not failed:
+                if started > i and not writer.windowed and not opening[0].done():
+                    break
+                try:
+                    try:
+                        begun.append(begin(opening.popleft().result()))
+                    except FrameCountError:
+                        begun.append(whole(started))
+                except Exception as e:  # noqa: BLE001  raised once the ones before are written
+                    begun.append(e)
+                    failed = True
+                started += 1
+            this = begun.popleft()
+            if isinstance(this, Exception):
+                raise this
+            try:
+                writer.finish(this[2])
+            except FrameCountError:
+                this = whole(i)
+                writer.finish(this[2])
+            ep, tap, _ = this
+            if tap is not None:
+                collector.add_tap(tap)
+            if after is not None:
+                after(i, ep)
+            del this, ep, tap, _  # the frames they hold
+    finally:
+        if pool is not None:
+            pool.shutdown(cancel_futures=True)
 
 
 def pack_reader(
@@ -1143,11 +1391,15 @@ def pack_reader(
     shard_bytes: int | None = None,
     on_plan: Callable[[int, int], None] | None = None,
     encoder: str | None = None,
+    collector: Any = None,
 ) -> dict[str, Any]:
     """Pack episodes of a `Reader`, reading ahead on threads while the encoders work.
 
+    Camera and depth streams are read and encoded in windows where the reader can
+    (`Reader.open_episode`), so an episode may be larger than memory.
+
     read_workers:  episodes read in parallel ahead of the encoder, or "auto" to fit as many as
-                   `memory_budget` (bytes) allows, judged from the first episode's size
+                   `memory_budget` (bytes) allows, judged from what the first episode takes
     append:        add the episodes after the existing ones in `out_dir`
     resume:        continue an interrupted pack of the same source (no-op if it finished)
     shard_bytes:   shard size when `options` is None (append and resume reuse the dataset's
@@ -1155,11 +1407,11 @@ def pack_reader(
     on_plan:       called once with (episodes read ahead, decoded bytes of the first episode)
     encoder:       "auto", "jetson" or "cpu" for cameras (overrides `options.encoder`; also
                    applies to append and resume, which otherwise reuse the dataset's options)
+    collector:     a `gripstream.quality.QualityCollector` to check the episodes with as they
+                   are packed
     progress:      called with (episodes done, episodes total) for this run
     Returns the manifest. If interrupted, finished shards stay and `resume=True` continues.
     """
-    from collections import deque
-
     out = Path(out_dir)
     todo = list(range(reader.num_episodes)) if positions is None else list(positions)
     existing = out / "manifest.json"
@@ -1201,49 +1453,31 @@ def pack_reader(
         writer.first_source_position = todo[0]
     total = len(todo)
     cpu = os.cpu_count() or 1
-    pool: ThreadPoolExecutor | None = None
-    try:
-        if not todo:
-            return writer.close()
-        first_ep = reader.read_episode(todo[0])
-        ep_bytes = sum(s.data.nbytes for s in first_ep.streams.values())
+    writer.memory_budget = memory_budget
+
+    def after(i: int, ep: Episode) -> None:
+        if on_episode is not None:
+            on_episode(ep)
+        if progress:
+            progress(i + 1, total)
+
+    def plan(first: Episode) -> int:
+        data = [s.data for s in first.streams.values()]
         if read_workers == "auto":
-            ahead = plan_read_ahead(ep_bytes, memory_budget, max_workers=max(1, cpu // 2))
+            held = sum(held_bytes(d) for d in data)
+            ahead = plan_read_ahead(held, memory_budget, max_workers=max(1, cpu // 2))
         else:
             ahead = int(read_workers)
         writer.read_ahead = ahead
         if on_plan is not None:
-            on_plan(ahead, ep_bytes)
-        pending: deque[Future[Episode]] = deque()
-        nxt = 1
-        if ahead:
-            pool = ThreadPoolExecutor(ahead, thread_name_prefix="gs-read")
-        ep: Episode | None = first_ep
-        del first_ep
-        for done in range(total):
-            if pool is not None:
-                while nxt < total and len(pending) < ahead:
-                    pending.append(pool.submit(reader.read_episode, todo[nxt]))
-                    nxt += 1
-            if ep is None:
-                ep = (
-                    pending.popleft().result()
-                    if pool is not None
-                    else reader.read_episode(todo[done])
-                )
-            writer.add(ep)
-            if on_episode is not None:
-                on_episode(ep)
-            ep = None  # drop the decoded frames before the next one arrives
-            if progress:
-                progress(done + 1, total)
+            on_plan(ahead, sum(int(d.nbytes) for d in data))
+        return ahead
+
+    try:
+        pack_episodes(writer, reader, todo, plan, collector=collector, after=after)
     except BaseException:
-        if pool is not None:
-            pool.shutdown(cancel_futures=True)
         writer.abort()
         raise
-    if pool is not None:
-        pool.shutdown()
     return writer.close()
 
 

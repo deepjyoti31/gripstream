@@ -22,6 +22,7 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync mypy
       - run: uv run --no-sync pytest -q
+        timeout-minutes: 20
       - run: uv run --no-sync gripstream --help
 
   arch-reference:
@@ -57,6 +58,7 @@ jobs:
       - run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: uv run --no-sync python -c "import platform; assert platform.machine() == 'aarch64'"
       - run: uv run --no-sync pytest -q
+        timeout-minutes: 20
       - run: uv run --no-sync gripstream system
       - uses: actions/download-artifact@v4
         with:

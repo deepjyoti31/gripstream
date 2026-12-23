@@ -50,12 +50,12 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gripstream.format.writer import DatasetWriter, PackOptions
+from gripstream.format.writer import DatasetWriter, PackOptions, pack_episodes
+from gripstream.frames import FrameCountError
 
 PLAN_DIR = ".gripstream-pack"
 PLAN_KIND = "gripstream-distributed-pack"
@@ -229,7 +229,10 @@ def create_plan(
         (pdir / sub).mkdir(parents=True, exist_ok=True)
     probe = DatasetWriter(pdir / "probe", opts, reader.name)
     probe.source_format = getattr(reader, "format_name", None)
-    prepared = probe.prepare(reader.read_episode(todo[0]))
+    try:
+        prepared = probe.prepare(reader.open_episode(todo[0]))
+    except FrameCountError:  # a damaged video: see `pack_episodes`
+        prepared = probe.prepare(reader.read_episode(todo[0]))
     shutil.rmtree(pdir / "probe", ignore_errors=True)
     hint = getattr(reader, "unit_boundaries", None)
     boundaries = hint() if callable(hint) else None
@@ -398,30 +401,13 @@ def pack_unit(
     w.preset(plan["prepared"])
     todo = unit_positions(plan, u)
     ahead = max(0, int(plan.get("read_ahead", 1)))
-    pool = ThreadPoolExecutor(ahead, thread_name_prefix="gs-read") if ahead else None
-    pending: list[Future[Any]] = []
     try:
-        nxt = 0
-        for i in range(len(todo)):
-            if pool is not None:
-                while nxt < len(todo) and len(pending) < ahead + 1:
-                    pending.append(pool.submit(reader.read_episode, todo[nxt]))
-                    nxt += 1
-                ep = pending.pop(0).result()
-            else:
-                ep = reader.read_episode(todo[i])
-            w.add(ep)
-            del ep
-            _fault(u, i + 1, out)
+        pack_episodes(w, reader, todo, ahead, after=lambda i, _: _fault(u, i + 1, out))
         w.close()
     except BaseException:
-        if pool is not None:
-            pool.shutdown(cancel_futures=True)
         w.abort()
         shutil.rmtree(attempt, ignore_errors=True)
         raise
-    if pool is not None:
-        pool.shutdown()
     try:
         os.rename(attempt, _unit_dir(out, u))
     except OSError:  # another worker committed this unit first (it was thought lost)

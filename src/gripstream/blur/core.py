@@ -270,19 +270,28 @@ class Blurrer:
     def hold_frames(self, fps: float) -> int:
         return int(round(self.options.hold_s * fps))
 
-    def blur_frames(
-        self, frames: npt.NDArray[np.uint8], fps: float
-    ) -> tuple[npt.NDArray[np.uint8], list[Boxes]]:
-        """Blur a whole clip in memory (record time). Returns the frames (the input itself if
-        nothing was found) and the boxes blurred in each frame."""
-        found = [self.detect(f) for f in frames]
+    def blur_frames(self, frames: Any, fps: float) -> tuple[Any, list[Boxes]]:
+        """Blur a clip (record time): an array, or `Frames`. Goes through all of it, a window at a
+        time, to find what to blur. Returns `Frames` that are blurred as they are read (the
+        input itself if nothing was found) and the boxes blurred in each frame."""
+        from gripstream.frames import MappedFrames, iter_windows, window_frames
+
+        size = window_frames(frames)
+        found = [self.detect(f) for window in iter_windows(frames, size) for f in window]
         boxes = hold_boxes(found, self.hold_frames(fps))
         if not any(len(b) for b in boxes):
             return frames, boxes
-        out = np.empty_like(frames)
-        for i, (f, b) in enumerate(zip(frames, boxes, strict=True)):
-            out[i] = blur_boxes(f, b, self.options.method) if len(b) else f
-        return out, boxes
+
+        def blurred(window: npt.NDArray[Any], start: int) -> npt.NDArray[Any]:
+            here = boxes[start : start + len(window)]
+            if not any(len(b) for b in here):
+                return window
+            out = np.empty_like(window)
+            for i, (f, b) in enumerate(zip(window, here, strict=True)):
+                out[i] = blur_boxes(f, b, self.options.method) if len(b) else f
+            return out
+
+        return MappedFrames(frames, blurred), boxes
 
 
 # -- blur.json ---------------------------------------------------------------------------------

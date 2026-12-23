@@ -129,7 +129,7 @@ def inspect(
     """Show what a source dataset contains (reads the first episode)."""
     reader = _open(source, fmt, layout, mapping, fps)
     spec = reader.spec()
-    ep = reader.read_episode(0)
+    ep = reader.open_episode(0)
     table = Table(title=f"{spec.name}: {spec.num_episodes} episodes ({reader.format_name})")
     for col in ("stream", "kind", "shape", "dtype", "rate Hz"):
         table.add_column(col)
@@ -357,8 +357,6 @@ def pack(
     def seen(ep: Any) -> None:
         nonlocal source_bytes
         source_bytes += sum(s.data.nbytes for s in ep.streams.values())
-        if collector is not None:
-            collector.add(ep)
 
     with _progress() as prog:
         task = prog.add_task("packing", total=None)
@@ -389,6 +387,7 @@ def pack(
                 shard_bytes=shard_mb * 1024 * 1024,
                 on_plan=plan,
                 encoder=encoder,
+                collector=collector,
             )
         except (ValueError, FileNotFoundError) as e:
             console.print(f"[red]error[/red]: {escape(str(e))}")
@@ -1023,11 +1022,15 @@ def verify(
             task = prog.add_task("decoding", total=ds.num_episodes)
             for e in range(ds.num_episodes):
                 try:
-                    ep = ds.episode(e)
-                    for name, s in ep.streams.items():
-                        if s.data.shape[0] != s.timestamps.shape[0]:
+                    for name in ds._episode_footer(e)["streams"]:
+                        read, finite = 0, True
+                        for data in ds.windows(e, name):
+                            read += int(data.shape[0])
+                            if data.dtype.kind == "f" and finite:
+                                finite = bool(np.isfinite(data).all())
+                        if read != ds.timestamps(e, name).shape[0]:
                             problems.append(f"episode {e} {name}: length mismatch")
-                        if s.data.dtype.kind == "f" and not np.isfinite(s.data).all():
+                        if not finite:
                             problems.append(f"episode {e} {name}: NaN or inf values")
                 except Exception as exc:  # noqa: BLE001
                     problems.append(f"episode {e}: {exc}")

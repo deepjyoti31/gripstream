@@ -32,7 +32,10 @@ SENSOR_KINDS = (StreamKind.WRENCH, StreamKind.TACTILE, StreamKind.AUDIO)
 
 @dataclass
 class Stream:
-    """One time series inside an episode, with its own timestamps."""
+    """One time series inside an episode, with its own timestamps.
+
+    `data` is an array; for camera and depth streams it can be a `gripstream.frames.Frames`, which
+    has the shape and dtype of one and reads the frames when asked."""
 
     name: str
     kind: StreamKind

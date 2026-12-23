@@ -34,8 +34,10 @@ recording time, in seconds from the earliest message of the episode.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -43,8 +45,9 @@ from typing import Any, cast
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.frames import FrameCountError, Frames
 from gripstream.ingest.base import Reader
-from gripstream.schema import Episode, Stream, StreamKind
+from gripstream.schema import IMAGE_KINDS, Episode, Stream, StreamKind
 
 _IMAGE_TYPES = {"sensor_msgs/msg/Image", "sensor_msgs/Image"}
 _COMPRESSED_TYPES = {"sensor_msgs/msg/CompressedImage", "sensor_msgs/CompressedImage"}
@@ -294,14 +297,25 @@ def decode_tactile_msg(msg: Any) -> npt.NDArray[Any]:
     return decode_image_msg(msg)
 
 
+# bytes per pixel of the encodings that are colour images
+COLOUR_CHANNELS = {
+    "rgb8": 3,
+    "bgr8": 3,
+    "rgba8": 4,
+    "bgra8": 4,
+    "mono8": 1,
+    "8uc1": 1,
+    "8uc3": 3,
+}
+
+
 def decode_image_msg(msg: Any) -> npt.NDArray[np.uint8]:
     """sensor_msgs/Image to (H, W, 3) uint8 RGB."""
     h, w, enc = int(msg.height), int(msg.width), str(msg.encoding).lower()
     raw = np.asarray(msg.data, dtype=np.uint8)
     step = int(msg.step) if msg.step else 0
-    channels = {"rgb8": 3, "bgr8": 3, "rgba8": 4, "bgra8": 4, "mono8": 1, "8uc1": 1, "8uc3": 3}
-    if enc in channels:
-        c = channels[enc]
+    if enc in COLOUR_CHANNELS:
+        c = COLOUR_CHANNELS[enc]
         rows = raw.reshape(h, step or w * c)[:, : w * c]
         img: npt.NDArray[np.uint8] = rows.reshape(h, w, c)
     else:
@@ -607,6 +621,14 @@ class ROSReader(Reader):
         return self._plans
 
     def read_episode(self, index: int) -> Episode:
+        return self._read(index, whole=True)
+
+    def open_episode(self, index: int) -> Episode:
+        return self._read(index, whole=False)
+
+    def _read(self, index: int, whole: bool) -> Episode:
+        """`whole`: with all images. Else a first pass takes the other messages and the times
+        and sizes of the images, which `_BagFrames` then reads topic by topic."""
         rec = self._recordings[index]
         plans = self.plans()
         by_topic: dict[str, list[_Plan]] = {}
@@ -615,6 +637,7 @@ class ROSReader(Reader):
         values: dict[str, list[Any]] = {p.name: [] for p in plans}
         skipped: dict[str, str] = {}
         times: dict[str, list[int]] = {p.name: [] for p in plans}
+        logged: dict[str, list[int]] = {p.name: [] for p in plans}
         intrinsics: dict[str, dict[str, Any]] = {}
         units: dict[str, float] = {}
         audio: dict[str, Any] | None = None
@@ -646,7 +669,8 @@ class ROSReader(Reader):
                     if p.name not in origin:
                         origin[p.name] = ros_origin(p, msg, conn.msgtype)
                     try:
-                        v = self._convert(p, msg, conn.msgtype)
+                        in_windows = not whole and p.kind in IMAGE_KINDS
+                        v = (self._describe if in_windows else self._convert)(p, msg, conn.msgtype)
                         if p.kind is StreamKind.DEPTH and p.name not in units:
                             enc_unit = DEPTH_ENCODINGS[str(msg.encoding).lower()][1]
                             if enc_unit is not None:
@@ -655,9 +679,11 @@ class ROSReader(Reader):
                         skipped[p.name] = str(e)
                         values[p.name].clear()
                         times[p.name].clear()
+                        logged[p.name].clear()
                         continue
                     values[p.name].append(v)
                     times[p.name].append(ns)
+                    logged[p.name].append(int(log_ns))
         if not any(times.values()):
             raise ValueError(f"{rec}: no messages on the selected topics")
         t0 = min(min(ts) for ts in times.values() if ts)
@@ -679,12 +705,16 @@ class ROSReader(Reader):
                 rates[p.name] = float(audio["sample_rate"])
                 streams[p.name] = Stream(p.name, p.kind, pcm, t)
                 continue
+            data: Any
             if p.kind in (StreamKind.CAMERA, StreamKind.DEPTH, StreamKind.TACTILE):
                 shapes = {v.shape for v in vals}
                 if len(shapes) != 1:
                     skipped[p.name] = f"image size changes: {sorted(shapes)}"
                     continue
-                data: npt.NDArray[Any] = np.stack(vals)[order]
+                if not whole and p.kind in IMAGE_KINDS:
+                    data = _BagFrames(self, rec, p, vals, order, logged[p.name])
+                else:
+                    data = np.stack(vals)[order]
             elif p.kind is StreamKind.POINTS:
                 if p.num_points is not None:
                     vals = [resample_points(v, p.num_points) for v in vals]
@@ -741,6 +771,22 @@ class ROSReader(Reader):
         return None
 
     @staticmethod
+    def _describe(p: _Plan, msg: Any, msgtype: str) -> _Image:
+        """Shape and dtype of the image `_convert` makes of a message, without decoding it.
+        Raises UnsupportedImage where that does."""
+        img = _get(msg, p.field)
+        if p.kind is StreamKind.DEPTH:
+            enc = str(img.encoding).lower()
+            if enc not in DEPTH_ENCODINGS:
+                raise UnsupportedImage(f"image encoding {img.encoding!r} is not a depth encoding")
+            return _Image((int(img.height), int(img.width)), np.dtype(DEPTH_ENCODINGS[enc][0]).str)
+        if _is_compressed(p, msgtype):
+            return _Image((*_compressed_size(img), 3), "|u1")
+        if str(img.encoding).lower() not in COLOUR_CHANNELS:
+            raise UnsupportedImage(f"image encoding {img.encoding!r} is not a colour image")
+        return _Image((int(img.height), int(img.width), 3), "|u1")
+
+    @staticmethod
     def _convert(p: _Plan, msg: Any, msgtype: str) -> Any:
         if p.kind is StreamKind.AUDIO:
             m = _get(msg, p.field)
@@ -756,10 +802,90 @@ class ROSReader(Reader):
         if p.kind is StreamKind.POINTS:
             return decode_pointcloud_msg(_get(msg, p.field))
         if p.kind is StreamKind.CAMERA:
-            t = _norm_type(msgtype)
-            if p.convert == "compressed" or (
-                p.convert == "auto" and t in {_norm_type(x) for x in _COMPRESSED_TYPES}
-            ):
+            if _is_compressed(p, msgtype):
                 return decode_compressed_msg(_get(msg, p.field))
             return decode_image_msg(_get(msg, p.field))
         return flatten_numeric(_get(msg, p.field))
+
+
+def _is_compressed(p: _Plan, msgtype: str) -> bool:
+    """Whether a camera topic holds compressed images."""
+    compressed = _norm_type(msgtype) in {_norm_type(x) for x in _COMPRESSED_TYPES}
+    return p.convert == "compressed" or (p.convert == "auto" and compressed)
+
+
+def _compressed_size(msg: Any) -> tuple[int, int]:
+    """(height, width) from the header of a compressed image."""
+    from PIL import Image
+
+    w, h = Image.open(io.BytesIO(np.asarray(msg.data, dtype=np.uint8).tobytes())).size
+    return int(h), int(w)
+
+
+@dataclass(frozen=True)
+class _Image:
+    """What an image message holds, before it is decoded."""
+
+    shape: tuple[int, ...]
+    dtype: str
+
+
+class _BagFrames(Frames):
+    """The images of one topic of a recording, in the order of their timestamps.
+
+    order: which message (in the order they were recorded) each frame is.
+    logged: when each message was recorded, in ns.
+    """
+
+    def __init__(
+        self,
+        reader: ROSReader,
+        recording: Path,
+        plan: _Plan,
+        images: list[_Image],
+        order: npt.NDArray[np.intp],
+        logged: list[int],
+    ) -> None:
+        super().__init__((len(images), *images[0].shape), np.dtype(images[0].dtype))
+        self.dtype = self.dtype.newbyteorder("=")
+        self.reader = reader
+        self.recording = recording
+        self.plan = plan
+        self.order = order
+        self.logged = np.asarray(logged, dtype=np.int64)
+
+    def _frames(self, start: int, stop: int) -> Iterator[npt.NDArray[Any]]:
+        """Frames [start, stop). Messages are read as they were recorded; one that comes before
+        its turn waits."""
+        rank = {int(m): k for k, m in enumerate(self.order[start:stop].tolist())}
+        first, last = min(rank), max(rank)
+        t0, t1 = int(self.logged[first]), int(self.logged[last])
+        at = int(np.searchsorted(self.logged, t0, side="left"))  # the first message read
+        early: dict[int, npt.NDArray[Any]] = {}
+        due = 0
+        with self.reader._open(self.recording) as bag:
+            conns = [c for c in bag.connections if c.topic == self.plan.topic]
+            for conn, _, raw in bag.messages(connections=conns, start=t0, stop=t1 + 1):
+                k = rank.get(at)
+                at += 1
+                if k is None:
+                    continue
+                msg = bag.deserialize(raw, conn.msgtype)
+                early[k] = self.reader._convert(self.plan, msg, conn.msgtype)
+                while due in early:
+                    yield early.pop(due)
+                    due += 1
+        if due < stop - start:
+            raise FrameCountError(f"{self.recording}: {self.plan.topic} ended at frame {due}")
+
+    def read(self, start: int, stop: int) -> npt.NDArray[Any]:
+        if start == stop:
+            return np.empty((0, *self.shape[1:]), dtype=self.dtype)
+        return np.stack(list(self._frames(start, stop)))
+
+    def windows(self, size: int) -> Iterator[npt.NDArray[Any]]:
+        frames = self._frames(0, len(self)) if len(self) else iter(())
+        while part := list(itertools.islice(frames, size)):
+            window = [np.stack(part)]
+            part.clear()
+            yield window.pop()

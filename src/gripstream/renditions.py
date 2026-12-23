@@ -28,6 +28,7 @@ change them. Each rendition has its own hash in the manifest (`rendition_hashes`
 from __future__ import annotations
 
 import os
+from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -524,7 +525,8 @@ def add_rendition(
     pack = manifest0.get("pack", {})
     min_psnr = float(pack.get("min_psnr") or 0.0)
     zstd_level = int(pack.get("zstd_level", 9))
-    pool = ThreadPoolExecutor(workers or os.cpu_count() or 1)
+    threads = workers or os.cpu_count() or 1
+    pool = ThreadPoolExecutor(threads)
     crfs = _rendition_crfs(root, names, key, mode, pool.map)
     hashes: dict[int, dict[str, str]] = {}
 
@@ -537,8 +539,21 @@ def add_rendition(
         fps = 1.0 / float(np.median(np.diff(ts))) if ts.size > 1 else 30.0
         plan = depth_plan(m, pack) if m["kind"] == StreamKind.DEPTH.value else None
         codec = str(m.get("codec", "zstd-shuffle"))
-        futs: list[tuple[Future[bytes], int, int]] = []
+        hasher = StreamHasher()
+        chunks = []
+        rmeta = rendition_meta(m, key, mode)
+        futs: deque[tuple[Future[bytes], int, int]] = deque()
+
+        def store() -> None:
+            fut, start, count = futs.popleft()
+            data = fut.result()
+            hasher.update(data)
+            off, ln = writer.append(data, read_parts(m["kind"], rmeta, data))
+            chunks.append([off, ln, start, count])
+
         for _, _, start, count in m["chunks"]:
+            if len(futs) >= 2 * threads:  # decoded frames wait in memory
+                store()
             frames = ds.read(pos, name, start, start + count)
             fut = pool.submit(
                 encode_chunk,
@@ -554,14 +569,8 @@ def add_rendition(
                 zstd_level=zstd_level,
             )
             futs.append((fut, start, count))
-        hasher = StreamHasher()
-        chunks = []
-        rmeta = rendition_meta(m, key, mode)
-        for fut, start, count in futs:
-            data = fut.result()
-            hasher.update(data)
-            off, ln = writer.append(data, read_parts(m["kind"], rmeta, data))
-            chunks.append([off, ln, start, count])
+        while futs:
+            store()
         out[key] = {**rmeta, "chunks": chunks}
         hashes.setdefault(pos, {})[f"{name}@{key}"] = hasher.hexdigest()
         return out

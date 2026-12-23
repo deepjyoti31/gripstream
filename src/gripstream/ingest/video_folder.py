@@ -123,13 +123,24 @@ class VideoFolderReader(Reader):
         return len(self._episodes)
 
     def read_episode(self, index: int) -> Episode:
-        from gripstream.video import decode_time_range
+        return self._read(index, whole=True)
+
+    def open_episode(self, index: int) -> Episode:
+        return self._read(index, whole=False)
+
+    def _read(self, index: int, whole: bool) -> Episode:
+        from gripstream.video import VideoFrames, decode_time_range
 
         ep = self._episodes[index]
         streams: dict[str, Stream] = {}
         first_ts: npt.NDArray[np.float64] | None = None
         for cam, file in ep.videos.items():
-            frames, ts = decode_time_range(file, 0.0, None)
+            frames: Any
+            if whole:
+                frames, ts = decode_time_range(file, 0.0, None)
+            else:
+                frames = VideoFrames(file)
+                ts = frames.times
             if frames.shape[0] == 0:
                 raise ValueError(f"{file}: no frames decoded")
             if self.fps is not None:

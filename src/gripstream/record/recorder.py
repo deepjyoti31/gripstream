@@ -554,7 +554,8 @@ class Recorder:
         return blurrer
 
     def _blur_episode(self, ep: Episode, position: int) -> Episode:
-        """Blur the camera streams of `ep` in memory; record the boxes for `blur.json`."""
+        """`ep` with its camera streams blurred as they are read; record the boxes for
+        `blur.json`."""
         from gripstream.blur.core import stream_record
 
         streams = dict(ep.streams)
@@ -565,7 +566,7 @@ class Recorder:
             if s.kind is not StreamKind.CAMERA or (cams is not None and name not in cams):
                 continue
             fps = s.rate_hz or self.camera_fps
-            data, boxes = self._blur.blur_frames(np.asarray(s.data), fps)
+            data, boxes = self._blur.blur_frames(s.data, fps)
             rec = stream_record(boxes, [], 0)
             step["frames"] += rec["frames"]
             step["detections"] += int(sum(len(b) for b in boxes))
@@ -992,7 +993,8 @@ class Recorder:
         try:
             if self._blur is not None:
                 ep = self._blur_episode(ep, self.writer.num_episodes)
-            self.writer.add(ep)
+            tap = self._quality.tap(ep) if self._quality is not None else None
+            self.writer.add(ep, None if tap is None else tap.watch)
         except Exception as e:  # noqa: BLE001
             self._set_aside(folder, "failed", f"{type(e).__name__}: {e}", info)
             return
@@ -1003,11 +1005,8 @@ class Recorder:
             }
         self._packed_indices.add(ep.index)
         info.position = self.writer.num_episodes - 1
-        if self._quality is not None:
-            from gripstream.quality.signals import from_episode
-
-            sig = from_episode(ep, info.position, video=self._quality.video)
-            self._quality.add_signals(sig)
+        if tap is not None:
+            self._quality.add_tap(tap)
             res = self._quality.results()[-1]
             info.quality = res.status
             info.flags = sorted({f.check for f in res.flags})
