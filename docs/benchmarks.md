@@ -656,3 +656,33 @@ Mixtures take longest on that size because whose turn it is follows from all the
 steps after a checkpoint and started again, has the loss of an unbroken run at each of its 45
 steps: under "interleave" and "global" in one process, and under "interleave" in two processes
 with torchrun. Results: `benchmarks/results/m60_resume.json`.
+
+## Long episodes in bounded memory (M61)
+
+`benchmarks/m61_long_episodes.py` on 4 cores and 16 GB, with the default settings (AV1 with a 35 dB
+floor) unless it says FFV1. Every pack is a process of its own; the peak is the most memory it had
+resident at once.
+
+| Episode | Decoded | Peak | Time |
+| --- | --- | --- | --- |
+| LeRobot, 10 minutes, 4 cameras, 480x640 at 30 fps | 66.4 GB | 1.68 GB | 222 s |
+| HDF5, 1 minute, 1 camera, 480x640 at 50 fps | 2.8 GB | 1.44 GB | 10 s |
+| HDF5, 4 minutes, the same | 11.1 GB | 1.44 GB | 32 s |
+
+Before, an episode was decoded into memory as a whole, so the first one needed 66 GB. FFV1 packs of
+SO-101 (16 episodes) and ALOHA coffee (2) from episodes read whole and from windows have the same
+fingerprint and the same shards, byte for byte. Against the version before M61, the mean of 4 packs
+each, taken in turn, with the same shards in every case:
+
+| Pack | Time | Before | CPU time | Peak | Before |
+| --- | --- | --- | --- | --- | --- |
+| SO-101, 16 episodes, FFV1 | 23.1 s | 24.7 s | 1.03x | 1.8 GB | 1.8 GB |
+| SO-101, 16 episodes, AV1 | 23.9 s | 23.9 s | 1.00x | 1.7 GB | 1.8 GB |
+| ALOHA coffee, 6 episodes, FFV1 | 102.7 s | 106.7 s | 1.01x | 3.3 GB | 9.2 GB |
+| ALOHA coffee, 6 episodes, AV1 | 96.5 s | 94.2 s | 1.06x | 2.4 GB | 6.7 GB |
+| pusht, 206 episodes, FFV1 | 13.5 s | 12.4 s | 1.00x | 0.2 GB | 0.3 GB |
+| pusht, 206 episodes, AV1 | 25.2 s | 25.3 s | 0.98x | 0.3 GB | 0.4 GB |
+
+ALOHA with AV1 takes about 2 s longer however many episodes there are: the 16 chunks per camera
+that choose the CRF are decoded once for that and once more with the rest of the first episode.
+Results: `benchmarks/results/m61_long_episodes.json`.

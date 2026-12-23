@@ -10,9 +10,11 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 ### Changed
 - Long episodes pack in bounded memory (M61): camera and depth frames are read and encoded in
   windows of one video chunk instead of as whole episodes, for LeRobot, HDF5, ROS and video folder
-  sources. Ten minutes of four 480x640 cameras, 66 GB of pixels, pack with a PEAK_LONG GB peak on
-  4 cores, and an ALOHA dataset with PEAK_ALOHA GB instead of PEAK_ALOHA_OLD
-  (`benchmarks/m61_long_episodes.py`). Packs are byte for byte the same as before and take as long.
+  sources. Ten minutes of four 480x640 cameras, 66 GB of pixels, pack with a 1.7 GB peak on
+  4 cores, and an ALOHA dataset with 2.4 GB instead of 6.7
+  (`benchmarks/m61_long_episodes.py`). Packs are byte for byte the same as before. Packing
+  takes about as long, plus a few seconds once per dataset where a quality floor is chosen, since
+  parts of the first episode are decoded twice.
   Quality checks run on the windows as they pass; adding renditions, `gripstream verify` and
   blurring while recording no longer hold whole episodes either. Zarr and RLDS episodes are still
   read whole.

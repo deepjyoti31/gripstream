@@ -1306,11 +1306,14 @@ def pack_episodes(
     windowed = getattr(reader, "open_episode", None) or reader.read_episode
 
     def open_episode(i: int) -> Episode:
-        ep: Episode
         try:
-            ep = windowed(positions[i])
+            ep: Episode = windowed(positions[i])
         except FrameCountError:
-            ep = reader.read_episode(positions[i])
+            return read_whole(i)
+        return ep
+
+    def read_whole(i: int) -> Episode:
+        ep: Episode = reader.read_episode(positions[i])
         return ep
 
     def begin(ep: Episode) -> tuple[Episode, Any, _Started]:
@@ -1318,7 +1321,7 @@ def pack_episodes(
         return ep, tap, writer.begin(ep, None if tap is None else tap.watch)
 
     def whole(i: int) -> tuple[Episode, Any, _Started]:
-        return begin(reader.read_episode(positions[i]))
+        return begin(read_whole(i))
 
     opening: deque[Future[Episode]] = deque()  # read or being read, not begun
     begun: deque[tuple[Episode, Any, _Started] | Exception] = deque()
