@@ -148,13 +148,16 @@ def _get(port: int, path: str) -> Any:
         return json.loads(body) if r.headers["Content-Type"] == "application/json" else body
 
 
-def _feed(rec: Recorder, n: int, t0: float, frozen: bool = False, pace: float = 0.0) -> None:
+def _feed(
+    rec: Recorder, n: int, t0: float, frozen: bool = False, pace: float = 0.0, first: int = 0
+) -> None:
+    """Record n frames; the camera shows picture `first` and on, or picture 0 if frozen."""
     for i in range(n):
         time.sleep(pace)
         t = t0 + i * 0.1
         rec.add_frame(
             {
-                "cam": _img(0 if frozen else i),
+                "cam": _img(0 if frozen else first + i),
                 "observation.state": np.array([i, 0.1 * (i % 4)], np.float32),
                 "action": np.array([i, 0.0], np.float32),
             },
@@ -221,7 +224,7 @@ def test_operator_app_over_http(tmp_path: Path) -> None:
         assert _post(port, {"command": "stop"})["ok"]
         # starting the next episode keeps the waiting take
         assert _post(port, {"command": "start"})["ok"]
-        _feed(rec, 8, 40.0)
+        _feed(rec, 8, 40.0, first=1)  # the camera works again
         assert _post(port, {"command": "keep"})["ok"]  # keep while recording: stop and keep
         st = _get(port, "/status")["operator"]
         assert st["prompt"]["done"] and st["state"] == "done"
@@ -256,6 +259,48 @@ def test_operator_app_over_http(tmp_path: Path) -> None:
     assert stats["bo"]["kept"] == 2 and stats["bo"]["with_warnings"] == 1
     assert stats["bo"]["kept_s"] == pytest.approx(durations[1] + durations[2], abs=1e-3)
     assert stats["ana"]["keep_rate"] == 0.5
+
+
+@pytest.mark.parametrize("before", ["frozen", "silent"])
+@pytest.mark.parametrize("lasts", [False, True])
+def test_warnings_belong_to_the_episode_with_the_fault(
+    tmp_path: Path, before: str, lasts: bool
+) -> None:
+    clk = Clock()
+    rec = Recorder(tmp_path / "d", name="d", options=OPTS, quality=None)
+    app = OperatorApp(rec, EpisodeControl(rec), monitor=LiveMonitor(LiveChecks(), clock=clk))
+
+    def record(n: int, t0: float, frozen: bool) -> None:
+        for i in range(n):
+            clk.t += 0.1
+            state = np.array([i, 0.0], np.float32)
+            frame = {
+                "cam": _img(0 if frozen else i + 1),
+                "observation.state": state,
+                "action": state,
+            }
+            rec.add_frame(frame, t=t0 + i * 0.1)
+            app.tick()
+
+    assert app.command({"command": "start"})["ok"]
+    record(14, 1.0, frozen=before == "frozen")
+    assert app.command({"command": "stop"})["ok"]
+    if before == "silent":
+        clk.t += 5
+    assert app.command({"command": "start"})["ok"]
+    app.tick()  # a check before the first frame of the new episode
+    check = {"frozen": "frozen_camera", "silent": "no_data"}[before]
+    assert check in {w["check"] for w in app.status()["warnings"]}  # still on the screen
+    if lasts and before == "silent":
+        clk.t += 1.5
+        app.tick()
+    record(8, 40.0, frozen=lasts and before == "frozen")
+    assert app.command({"command": "keep"})["ok"]
+    app.close()
+    rec.close()
+    log = read_operators(tmp_path / "d")["episodes"]
+    assert log["0"]["warnings"] == (["frozen_camera"] if before == "frozen" else [])
+    assert log["1"]["warnings"] == ([check] if lasts else [])
 
 
 def test_operator_commands_token_and_buttons(tmp_path: Path) -> None:

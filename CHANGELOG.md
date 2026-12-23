@@ -143,6 +143,10 @@ v7; 0.3 datasets (v3) read as before.
   pool when several encoders run in one process: on ARM, encoding 84x84 frames failed within 1,700
   chunks in every run, and it was seen on x86 as well. Chunks are now encoded without the pool, as
   fast as before; without a failure in 110,000 chunks on ARM.
+- The operator app no longer notes a warning for an episode when the fault was over before it
+  started: a frozen camera or a silent stream could be blamed on the next episode too, in
+  `operators.json` and the operators' stats. Entries of `LiveMonitor.warnings()` say so with
+  `in_episode`. Recorded data was not affected.
 - `SharedSpaceDataset` works with the loaders' default shuffle; on its own it raised an
   `AttributeError` for `video_segment` (M57).
 

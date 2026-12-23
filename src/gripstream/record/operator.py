@@ -527,7 +527,7 @@ class OperatorApp:
         warns = self.monitor.warnings()
         idx = self.recorder.episode_index
         if idx is not None and idx in self._episodes:
-            self._episodes[idx]["warnings"].update(w["check"] for w in warns)
+            self._episodes[idx]["warnings"].update(w["check"] for w in warns if w["in_episode"])
         return warns
 
     # -- status -------------------------------------------------------------------------------

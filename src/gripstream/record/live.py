@@ -189,39 +189,48 @@ class LiveMonitor:
             }
 
     def warnings(self) -> list[dict[str, Any]]:
-        """What is wrong now: dicts with check, stream, message, since (seconds ago)."""
+        """What is wrong now: dicts with check, stream, message, for_s (seconds it has lasted)
+        and in_episode: whether the open episode has the fault, and not only the time before it
+        (a camera that was frozen has sent no frame since the episode started, say)."""
         c = self.checks
         now = self.clock()
-        found: list[tuple[str, str | None, str]] = []
+        found: list[tuple[str, str | None, str, bool]] = []
         with self._lock:
-            alive = [s for s in self._streams.values() if now - s.last < max(0.5, c.drop_min_s)]
+            start = self._episode_start
+            quiet = max(0.5, c.drop_min_s)
+            alive = [s for s in self._streams.values() if now - s.last < quiet]
             if self._streams and not alive:
-                found.append(("no_data", None, "no samples are arriving"))
+                here = start is not None and now - start >= quiet
+                found.append(("no_data", None, "no samples are arriving", here))
             for name, s in (self._streams if alive else {}).items():
                 usual = s.gap if s.gap is not None else c.drop_min_s
                 silent = now - s.last
-                if alive and s.count > 1 and silent > max(c.drop_min_s, c.drop_factor * usual):
-                    found.append(("dropped_stream", name, f"{name}: nothing for {silent:.1f} s"))
+                limit = max(c.drop_min_s, c.drop_factor * usual)
+                if alive and s.count > 1 and silent > limit:
+                    here = start is not None and now - start > limit
+                    msg = f"{name}: nothing for {silent:.1f} s"
+                    found.append(("dropped_stream", name, msg, here))
                     continue
                 if s.is_camera and c.freeze_s is not None and s.count > 1:
                     still = s.last - s.changed  # frames that kept arriving unchanged
                     if still >= c.freeze_s:
-                        found.append(
-                            ("frozen_camera", name, f"{name}: same frame for {still:.1f} s")
-                        )
-            if self._episode_start is not None:
-                took = now - self._episode_start
+                        here = start is not None and s.last > start
+                        msg = f"{name}: same frame for {still:.1f} s"
+                        found.append(("frozen_camera", name, msg, here))
+            if start is not None:
+                took = now - start
                 if c.max_episode_s is not None and took > c.max_episode_s:
                     found.append(
                         (
                             "episode_too_long",
                             None,
                             f"episode running {took:.0f} s, over {c.max_episode_s:g} s",
+                            True,
                         )
                     )
                 if c.gripper_idle_s is not None:
                     for (stream, i), (_, moved) in self._grip.items():
-                        idle = now - max(moved, self._episode_start)
+                        idle = now - max(moved, start)
                         if idle >= c.gripper_idle_s:
                             col = self.names.get(stream, [str(i)])[i]
                             found.append(
@@ -229,15 +238,16 @@ class LiveMonitor:
                                     "gripper_idle",
                                     f"{stream}:{col}",
                                     f"gripper {col} has not moved for {idle:.0f} s",
+                                    True,
                                 )
                             )
             short = self._short
-            active = {(k, s or "") for k, s, _ in found}
+            active = {(k, s or "") for k, s, _, _ in found}
             for key in list(self._since):
                 if key not in active:
                     del self._since[key]
             out = []
-            for check, where, msg in found:
+            for check, where, msg, here in found:
                 began = self._since.setdefault((check, where or ""), now)
                 out.append(
                     {
@@ -245,10 +255,12 @@ class LiveMonitor:
                         "stream": where,
                         "message": msg,
                         "for_s": round(now - began, 2),
+                        "in_episode": here,
                     }
                 )
         if short is not None:
-            out.append({**{k: short[k] for k in ("check", "stream", "message")}, "for_s": 0.0})
+            said = {k: short[k] for k in ("check", "stream", "message")}
+            out.append({**said, "for_s": 0.0, "in_episode": False})  # the one before
         return out
 
 
