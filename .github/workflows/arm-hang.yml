@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --python 3.10 --extra video
+      - run: uv sync --python 3.10 --extra video --extra hdf5 --extra compress
       - timeout-minutes: 15
         run: |
           end=$((SECONDS + 420)); n=0
