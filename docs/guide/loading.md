@@ -60,6 +60,43 @@ up to one chunk, 10 for up to two. Frames stay in the shuffle for longer, but a 
 draws from as many runs. `run_chunks=` of `make_dataloader` and `NumpyLoader` sets the length by
 hand: 1 mixes most, more decodes least.
 
+## Stopping and resuming
+
+Every loader can stop inside an epoch and carry on from the next batch, with the batches an
+unbroken run would have had, byte for byte. Save its state with your checkpoint:
+
+```python
+torch.save({"model": model.state_dict(), "loader": loader.state_dict()}, "run.pt")
+```
+
+and load it into a loader made the same way:
+
+```python
+loader.load_state_dict(torch.load("run.pt")["loader"])
+for epoch in range(loader.epoch, epochs):
+    loader.set_epoch(epoch)
+    for batch in loader:  # the first pass has the rest of the epoch, the others are whole
+        ...
+```
+
+- The state counts the batches your loop was given, not the ones workers had ready for it. It is
+  small and holds only numbers and strings, so it can go into a JSON file too.
+- The batches before the saved one are planned again but not read. That takes no time worth
+  mentioning on most datasets, about 2 s on 12.5 million frames and 5 to 7 s on a mixture of that
+  size.
+- Loading refuses a loader that would give other batches, and says what differs: the dataset or
+  the episodes chosen from it, the seed, batch size, shuffle settings or number of ranks. The
+  number of workers has to be the same too with `shuffle="interleave"` and `"chunk"`, where it
+  decides the order.
+- What a sample holds is up to you: a loader with other `streams` or another `image_size` carries
+  on at the same place.
+- Save the random state of your training step as well (`torch.get_rng_state()`), if it draws noise.
+  The loaders leave torch's global generator alone.
+- With JAX, save `state_dict()` of the iterator `prefetch_to_device` returns: it leaves out the
+  batches still on their way to the device. Load it into the loader.
+
+The [training examples](training.md) do all this with `--resume-every`.
+
 ## Mixing datasets
 
 `MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,

@@ -16,6 +16,10 @@ Both scripts run on several GPUs under `torchrun` (`--batch-size` is per GPU) an
 torchrun --nproc-per-node 4 examples/train_diffusion.py --data gsx:data/pusht_gsx --decode device
 ```
 
+With `--save policy.pt --resume-every 500` both write a checkpoint every 500 steps. Run the same
+command again after a crash and training carries on from it as if it had not stopped: same
+batches, same noise, and on a CPU the same loss at every step.
+
 - `train_diffusion.py`: a small Diffusion Policy (ResNet-18 with spatial softmax, a
   FiLM-conditioned 1D U-Net, 100-step DDPM, 2 observation frames, 16-step action horizon).
 - `train_act.py`: an ACT-style policy (CVAE over action chunks, transformer encoder and

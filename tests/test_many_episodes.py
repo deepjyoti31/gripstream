@@ -206,7 +206,7 @@ def test_torch_global_shuffle_changes_every_epoch() -> None:
     from gripstream.loader.torch import _GlobalShuffle
 
     ds = _Index([3000, 2000])
-    s = _GlobalShuffle(ds, generator=torch.Generator().manual_seed(0))
+    s = _GlobalShuffle(ds, seed=0)
     a, b = list(s), list(s)
     assert a != b and sorted(a) == sorted(b) == list(range(5000)) and len(s) == 5000
     assert a == torch.randperm(5000, generator=torch.Generator().manual_seed(0)).tolist()

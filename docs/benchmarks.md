@@ -625,3 +625,34 @@ training. CRF 48 is within 1.5% too, no level can be told apart from lossless wi
 So 35 dB is a cautious choice by size and packing time, and longer runs on a GPU have to show
 whether a lower floor would do. Results: `benchmarks/results/m59_quality_floor.json` and
 `m59_quality_training.json`.
+
+## Resuming inside an epoch (M60)
+
+`benchmarks/m60_resume.py` runs every step in a process of its own, as after a crash.
+
+**Same batches.** On 8 episodes of SO-101 (2 cameras, 2-frame history, 4 workers, batches of 16)
+a run is stopped after 60% of an epoch, and another process loads its state. The remaining
+batches are the same as in an unbroken epoch, byte for byte, for all five shuffles, for a 70/30
+mixture under "interleave" and "block", and for both of 2 ranks, which load the state of rank 0
+("interleave", "block" and the interleaved mixture; `tests/test_resume.py` has the others).
+
+**First batch.** Seconds from starting to iterate until the first batch, workers included, for a
+fresh epoch and 90% into one (median of 3), and for planning alone on 12.5 million frames in
+100,000 episodes, 95% into the epoch:
+
+| Shuffle | SO-101, fresh | resumed | 12.5 M frames, fresh | resumed |
+| --- | --- | --- | --- | --- |
+| interleave | 1.7 s | 1.7 s | 0.0 s | 1.8 s |
+| chunk | 2.2 s | 1.9 s | 0.0 s | 0.4 s |
+| block | 2.3 s | 2.3 s | 0.0 s | 0.0 s |
+| global | 2.3 s | 2.3 s | 0.6 s | 0.6 s |
+| none (in order) | 1.7 s | 1.7 s | 0.0 s | 0.0 s |
+| mixture, interleave | 5.6 s | 5.4 s | 0.0 s | 7.1 s |
+| mixture, block | 6.0 s | 6.2 s | 0.0 s | 5.4 s |
+
+Mixtures take longest on that size because whose turn it is follows from all the turns before.
+
+**Same training.** `examples/train_diffusion.py` on 8 episodes of pusht, killed with SIGKILL a few
+steps after a checkpoint and started again, has the loss of an unbroken run at each of its 45
+steps: under "interleave" and "global" in one process, and under "interleave" in two processes
+with torchrun. Results: `benchmarks/results/m60_resume.json`.

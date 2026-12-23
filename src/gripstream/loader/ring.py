@@ -27,6 +27,7 @@ import torch
 from torch.utils.data import default_collate
 
 from gripstream.loader.distributed import set_epoch as _set_epoch
+from gripstream.loader.resume import ResumableLoader
 
 # tensors smaller than this per sample go through the ordinary collate
 MIN_RING_BYTES = 64 * 1024
@@ -214,21 +215,25 @@ class RingCollate:
         return self.ring.collate(items)
 
 
-class RingLoader:
+class RingLoader(ResumableLoader):
     """Iterates a DataLoader whose collate is `RingCollate`, turning each batch into tensors.
 
     Tensors that came through the ring are valid as long as you hold them; the loader reuses
     a slot only after every tensor viewing it is freed. `len`, `set_epoch`, `sampler`,
-    `batch_sampler` and `dataset` are forwarded.
+    `batch_sampler` and `dataset` are forwarded; `state_dict` and `load_state_dict` save and
+    restore the place in an epoch (see `gripstream.loader.resume`).
     """
 
     def __init__(self, loader: Any, ring: BatchRing) -> None:
         self.loader = loader
         self.ring = ring
 
+    def _inner(self) -> Any:
+        return self.loader
+
     def __iter__(self) -> Iterator[Any]:
-        for batch in self.loader:
-            yield self.ring.unpack(batch)
+        start = self._begin()
+        return self._counted(map(self.ring.unpack, self.loader), start)
 
     def __len__(self) -> int:
         return len(self.loader)

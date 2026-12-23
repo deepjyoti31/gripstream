@@ -8,6 +8,15 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- Loaders made by `make_dataloader` no longer draw a number from torch's global generator every
+  epoch (M60), so the noise of a training step no longer depends on where epochs end. A training
+  run with a given seed draws other noise than before from its first step. The seeds of
+  worker processes follow from the loader's `seed`.
+- `make_dataloader` returns a `GsxDataLoader`, a subclass of torch's `DataLoader`, and
+  `prefetch_to_device` an iterator object instead of a generator (M60).
+- `examples/train_diffusion.py --resume-every` carries on where the data was instead of starting
+  over, keeps the random state of every rank, and does not log steps twice (M60).
+  `examples/train_act.py` has the option too.
 - **AV1 packs have a quality floor by default** (M59): every video chunk is compared with its
   source while packing, and no checked frame is stored below 35 dB, except where 4:2:0 video
   cannot hold it at any setting (`docs/guide/packing.md`). Each camera starts at the
@@ -58,6 +67,13 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   `AttributeError` for `video_segment` (M57).
 
 ### Added
+- Resuming inside an epoch (M60): every loader has `state_dict()` and `load_state_dict()`. A run
+  that stopped anywhere in an epoch gets the remaining batches byte for byte as an unbroken run
+  does, for every shuffle, for mixtures and on several ranks. The batches before are not read,
+  the state does not count batches that were only prefetched, and a loader that would give other
+  batches (another dataset, seed, batch size, number of ranks or, where it matters, of workers)
+  is refused with the reason (`benchmarks/m60_resume.py`). Samplers have `skip(n)` for loaders
+  of your own.
 - `gripstream pack --min-psnr` and `PackOptions.min_psnr` (M59) set the quality floor in dB, for
   AV1, H.264 and H.265; 0 turns it off. The manifest records the floor and, per camera, the CRF
   chosen and the worst frame checked, which `pack` and `info` print. `--append`, `--resume`,

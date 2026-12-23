@@ -631,7 +631,14 @@ are independent of the rest.
     again from the first batch. Done when: for every shuffle, for a mixture and for 2 ranks, a
     run stopped mid-epoch and resumed gives the remaining batches byte for byte as an
     uninterrupted run does; the first batch after a resume comes within 2 s of a fresh start's;
-    and a resumed `train_diffusion.py` run on CPU repeats the uninterrupted loss curve.
+    and a resumed `train_diffusion.py` run on CPU repeats the uninterrupted loss curve. (done:
+    `benchmarks/m60_resume.py`: the remaining batches are the same byte for byte for all five
+    shuffles, two kinds of mixture and both of 2 ranks; the first batch comes at most 0.2 s later
+    than a fresh start's on SO-101; training killed with SIGKILL repeats the loss of every step,
+    in one process and in two. Planning alone stays within 2 s on 12.5 M frames for a single
+    dataset but takes 5 to 7 s for a mixture. The worker count is only checked where the
+    batches depend on it, under "interleave" and "chunk". `examples/train_lerobot_policy.py`
+    writes no checkpoints during training, so it cannot resume)
 62. **M61 Long episodes in bounded memory.** Readers hand camera and depth streams out in
     windows, and the writer, renditions, quality checks and blurring work through them chunk by
     chunk, so peak memory depends on the window and not on the episode. Low-dim streams stay

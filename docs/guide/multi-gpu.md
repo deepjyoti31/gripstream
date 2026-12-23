@@ -56,6 +56,10 @@ What the split guarantees, for every shuffle (`block`, `chunk`, `global`, `None`
 launchers. With JAX on several hosts, pass `num_replicas=jax.process_count()` and
 `rank=jax.process_index()` to `NumpyLoader`.
 
+To [stop and resume](loading.md#stopping-and-resuming) inside an epoch, save the loader's
+`state_dict()` on rank 0 and load it on every rank: all of them are at the same batch. The number
+of ranks has to stay the same.
+
 The training examples run the same way:
 
 ```bash

@@ -37,6 +37,7 @@ import torch
 from gripstream.format.reader import _LRU, CameraChunks
 from gripstream.loader.distributed import set_epoch as _set_epoch
 from gripstream.loader.frames import scale_images
+from gripstream.loader.resume import ResumableLoader
 from gripstream.renditions import geometry
 from gripstream.schema import StreamKind
 from gripstream.video import PacketDecoder, decode_frames
@@ -477,7 +478,7 @@ class DeviceFrameDecoder:
         return {k: self.decode(k, v) if k in self.sizes else v for k, v in batch.items()}
 
 
-class DeviceLoader:
+class DeviceLoader(ResumableLoader):
     """Puts every batch of `loader` on `device`, decoding camera frame references there.
 
     loader: a `make_dataloader` DataLoader (or `NumpyLoader`, whose numpy batches become
@@ -493,7 +494,9 @@ class DeviceLoader:
     `image_format="yuv420"`) are converted to RGB on the device first.
 
     Iterate it like the loader; `len`, `set_epoch`, `sampler` and `batch_sampler` are
-    forwarded. Tensors arrive ready on the current CUDA stream.
+    forwarded. Tensors arrive ready on the current CUDA stream. `state_dict` and
+    `load_state_dict` save and restore the place in an epoch, not counting the batches prepared
+    ahead (see `gripstream.loader.resume`).
     """
 
     def __init__(
@@ -541,6 +544,9 @@ class DeviceLoader:
     def batch_sampler(self) -> Any:
         return getattr(self.loader, "batch_sampler", None)
 
+    def _inner(self) -> Any:
+        return self.loader
+
     # -- moving batches ----------------------------------------------------------------------
 
     def to_device(self, batch: Batch) -> Batch:
@@ -561,11 +567,15 @@ class DeviceLoader:
 
     def __iter__(self) -> Iterator[Batch]:
         if self.prefetch == 0:
-            return (self.to_device(b) for b in self.loader)
+            start = self._begin()
+            return self._counted(map(self.to_device, self.loader), start)
         return self._threaded()
 
     def _threaded(self) -> Iterator[Batch]:
         self._join()  # a loop left early: let its thread let go of the loader first
+        yield from self._counted(self._from_thread(), self._begin())
+
+    def _from_thread(self) -> Iterator[Batch]:
         cuda = self.device.type == "cuda"
         q: queue.Queue[Any] = queue.Queue(maxsize=self.prefetch)
         stop = threading.Event()
