@@ -118,6 +118,9 @@ def encode_frames(
             options.update({"g": str(g), "preset": "10"})
         else:
             options["g"] = str(g)
+        small = _small_frame_params(encoder, h, w)
+        if small:
+            options[f"{encoder[3:]}-params"] = small
         cctx.options = options
         for i in range(t):
             vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frames[i]), format="rgb24")
@@ -274,13 +277,41 @@ DECODER_OPTIONS: dict[str, dict[str, str]] = {"libdav1d": {"max_frame_delay": "1
 SVT_PRESET = 8
 
 
-def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
+def _small_frame_params(encoder: str, h: int, w: int) -> str:
+    """Extra x264 or x265 parameters with which small frames encode to the same bytes every
+    time, or "" where none are used. Frames of 96x96 and larger are never changed.
+
+    x264: with AVX-512, its macroblock tree reads past the end of the last row unless the
+    width is a multiple of 128 pixels. "cpu-independent" replaces that code by plain C, so
+    small frames also get the same bytes on every CPU.
+
+    x265: when a frame is one coding tree unit wide (up to 64 pixels), two corners of the
+    reference frame's border stay unset, and motion search reads them. Units of 16 pixels
+    avoid that; a width of 16 is still one unit and gets intra frames only. At 48 pixels or
+    less, its cutree also writes past the end of a buffer, which could crash the process.
+    """
+    if encoder == "libx264" and min(h, w) < 96:
+        return "cpu-independent=1"
+    if encoder == "libx265" and w <= 64:
+        if w <= 16:
+            return "ctu=16:cutree=0:keyint=1:min-keyint=1"
+        return "ctu=16:cutree=0" if w <= 48 else "ctu=16"
+    return ""
+
+
+def _options(
+    encoder: str, crf: int, gop: int, threads: int, size: tuple[int, int]
+) -> dict[str, str]:
+    """Encoder options for one packet chunk of frames of `size` (height, width)."""
     options: dict[str, str] = {"g": str(gop)}
+    small = _small_frame_params(encoder, *size)
     if threads:
         options["threads"] = str(threads)
     if encoder == "libx264":
         options.update({"crf": str(crf), "keyint_min": str(gop), "sc_threshold": "0", "bf": "0"})
         options["preset"] = "veryfast"
+        if small:
+            options["x264-params"] = small
     elif encoder == "libsvtav1":
         os.environ.setdefault("SVT_LOG", "1")  # errors only: no banner per encoded chunk
         options.update({"crf": str(crf), "preset": str(SVT_PRESET)})
@@ -289,29 +320,9 @@ def _options(encoder: str, crf: int, gop: int, threads: int) -> dict[str, str]:
     elif encoder == "libx265":
         options.update({"crf": str(crf), "preset": "veryfast"})
         params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=error"
-        options["x265-params"] = params + (f":pools={threads}" if threads else "")
+        params += f":pools={threads}" if threads else ""
+        options["x265-params"] = params + (f":{small}" if small else "")
     return options
-
-
-def _clean_frame(av: Any, rgb: npt.NDArray[np.uint8], pix_fmt: str) -> Any:
-    """An encoder input frame in `pix_fmt` whose buffers hold no uninitialised bytes.
-
-    swscale leaves the padding at the end of each plane row unset, and libx264 reads some of
-    it, so the same frames could encode to slightly different bytes from run to run (seen at
-    small and odd widths). Zeroing the padding makes encoding deterministic, which keeps
-    content hashes reproducible across re-packs.
-    """
-    vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(rgb), format="rgb24")
-    vf = vf.reformat(format=pix_fmt, interpolation=BITEXACT_SWS)
-    for plane in vf.planes:
-        line = int(plane.line_size)
-        rows = plane.buffer_size // line
-        buf = np.frombuffer(plane, np.uint8).reshape(rows, line).copy()
-        width_bytes = plane.width * (4 if pix_fmt == "bgr0" else 1)
-        buf[:, width_bytes:] = 0
-        buf[plane.height :] = 0
-        plane.update(buf.tobytes())
-    return vf
 
 
 def encode_packets(
@@ -341,7 +352,7 @@ def encode_packets(
     ctx.width, ctx.height, ctx.pix_fmt = w, h, pix_fmt
     ctx.time_base = 1 / rate
     ctx.framerate = rate
-    ctx.options = _options(encoder, crf, gop or max(t, 1), threads)
+    ctx.options = _options(encoder, crf, gop or max(t, 1), threads, (h, w))
     packets: list[bytes] = []
     for i in range(t):
         # wrapped, not copied: the conversion below makes the encoder's own frame

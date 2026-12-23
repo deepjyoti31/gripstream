@@ -121,8 +121,9 @@ across CPUs:
   differently on a Jetson. The bit-exact path costs about 0.15 ms more per 640x480 frame on
   x86, and its PSNR against the original frames is within 0.2 dB of the default path's.
 - Lossless cameras (`--codec ffv1`), low-dim streams (zstd) and depth (FFV1) are then the
-  same bytes. H.264 and AV1 packs are not compared by hash: x264's lookahead makes its output
-  differ slightly even between two runs on one machine. Compare those by PSNR.
+  same bytes. H.264 and AV1 packs are not compared by hash: x264's output can differ slightly
+  even between two runs on one machine
+  ([which sizes](packing.md#same-bytes-every-time)). Compare those by PSNR.
 - The libraries that write the bytes must be the same versions (PyAV with its FFmpeg,
   zstandard, numpy); `uv sync` from the lock file gives the same versions on both machines.
 

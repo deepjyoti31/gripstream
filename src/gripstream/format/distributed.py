@@ -24,9 +24,9 @@ reports it). When every unit is committed, `merge` moves the unit shards into `<
 in unit order, writes one manifest with episodes in source order, recomputes norm stats over
 all episodes and removes the plan folder. Episodes are encoded exactly as a single-process
 pack encodes them, so the dataset fingerprint is the same whenever the codec is
-deterministic (FFV1, low-dim zstd and AV1 are; x264's lookahead is not bit-reproducible run to
-run, so two H.264 packs differ in camera bytes even on one process). Shard boundaries differ:
-each unit's last shard ends where the unit ends.
+deterministic (FFV1, low-dim zstd and AV1 are, H.265 on one type of CPU; two H.264 packs can
+differ in camera bytes even on one process, see "Same bytes every time" in
+docs/guide/packing.md). Shard boundaries differ: each unit's last shard ends where the unit ends.
 
 Backends: "local" starts worker subprocesses on this machine and restarts any that die;
 "slurm" writes and submits an sbatch array job (one task per worker) and a merge job that runs
