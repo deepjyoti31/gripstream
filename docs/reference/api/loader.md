@@ -14,6 +14,8 @@ Samples as numpy arrays, batched with or without PyTorch.
 
 ::: gripstream.loader.torch.make_dataloader
 
+::: gripstream.loader.torch.GsxDataLoader
+
 ::: gripstream.loader.torch.BlockShuffleSampler
 
 ::: gripstream.loader.torch.ChunkShuffleBatchSampler
@@ -57,6 +59,14 @@ Samples as numpy arrays, batched with or without PyTorch.
 ::: gripstream.loader.sampling.nearest_indices
 
 ::: gripstream.loader.jax
+
+## Stopping and resuming
+
+::: gripstream.loader.resume
+    options:
+      members: false
+
+::: gripstream.loader.resume.ResumableLoader
 
 ## Multi-GPU training
 

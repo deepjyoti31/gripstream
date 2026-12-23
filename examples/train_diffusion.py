@@ -35,9 +35,12 @@ from data import (  # noqa: E402
     camera_key,
     ddp,
     load,
+    load_resume,
+    open_log,
     probe_fps,
     rank_mean,
     save_preprocessor,
+    save_resume,
 )
 from models import DiffusionConfig, DiffusionPolicy  # noqa: E402
 
@@ -69,8 +72,9 @@ def main() -> None:
         "--resume-every",
         type=int,
         default=0,
-        help="every N steps write <save>.resume (weights, optimiser, step); a restarted run "
-        "picks it up (the data order starts over)",
+        help="every N steps write <save>.resume (weights, optimiser, place in the data); a "
+        "restarted run carries on from it as if it had not stopped (with lerobot: data the "
+        "data order starts over)",
     )
     ap.add_argument("--device", help="default: cuda:<local rank> if CUDA is available, else cpu")
     ap.add_argument(
@@ -123,18 +127,14 @@ def main() -> None:
         )
 
     resume = args.save.with_suffix(".resume") if args.save and args.resume_every else None
+    parts = {"policy": policy, "optimizer": opt, "scheduler": sched, "batches": batches}
     first = 1
     if resume is not None and resume.exists():
-        st = torch.load(resume, map_location=args.device, weights_only=False)
-        policy.load_state_dict(st["state_dict"])
-        opt.load_state_dict(st["optimizer"])
-        sched.load_state_dict(st["scheduler"])
-        torch.set_rng_state(st["torch_rng"])
-        first = st["step"] + 1
+        first = load_resume(resume, parts) + 1
         if main_rank:
-            print(f"resuming from step {st['step']} ({resume})")
+            print(f"resuming after step {first - 1} ({resume})")
 
-    log = args.log.open("a" if first > 1 else "w") if args.log and main_rank else None
+    log = open_log(args.log, first) if args.log and main_rank else None
     start = time.perf_counter()
     wait = 0.0
     running = None
@@ -169,19 +169,10 @@ def main() -> None:
                     f"data wait {100 * wait / elapsed:.0f}%",
                     flush=True,
                 )
-        if resume is not None and main_rank and step % args.resume_every == 0:
-            tmp = resume.with_suffix(".resume.tmp")
-            torch.save(
-                {
-                    "step": step,
-                    "state_dict": policy.state_dict(),
-                    "optimizer": opt.state_dict(),
-                    "scheduler": sched.state_dict(),
-                    "torch_rng": torch.get_rng_state(),
-                },
-                tmp,
-            )
-            tmp.replace(resume)
+        if resume is not None and step % args.resume_every == 0:
+            if log:
+                log.flush()  # the log holds every step up to the checkpoint
+            save_resume(resume, step, parts)
     if log:
         log.close()
     if args.save and main_rank:

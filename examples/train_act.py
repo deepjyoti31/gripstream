@@ -27,9 +27,12 @@ from data import (  # noqa: E402
     camera_key,
     ddp,
     load,
+    load_resume,
+    open_log,
     probe_fps,
     rank_mean,
     save_preprocessor,
+    save_resume,
 )
 from models import ACTConfig, ACTPolicy  # noqa: E402
 
@@ -51,6 +54,12 @@ def main() -> None:
     ap.add_argument("--log", type=Path)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--save", type=Path)
+    ap.add_argument(
+        "--resume-every",
+        type=int,
+        default=0,
+        help="every N steps write <save>.resume; a restarted run carries on from it",
+    )
     ap.add_argument("--device", help="default: cuda:<local rank> if CUDA is available, else cpu")
     ap.add_argument("--decode", choices=["worker", "device"], default="worker")
     args = ap.parse_args()
@@ -94,11 +103,19 @@ def main() -> None:
             f"{info.world_size} process(es) x batch {args.batch_size}"
         )
 
-    log = args.log.open("w") if args.log and info.is_main else None
+    resume = args.save.with_suffix(".resume") if args.save and args.resume_every else None
+    parts = {"policy": policy, "optimizer": opt, "batches": batches}
+    first = 1
+    if resume is not None and resume.exists():
+        first = load_resume(resume, parts) + 1
+        if info.is_main:
+            print(f"resuming after step {first - 1} ({resume})")
+
+    log = open_log(args.log, first) if args.log and info.is_main else None
     start = time.perf_counter()
     running = None
     policy.train()
-    for step in range(1, args.steps + 1):
+    for step in range(first, args.steps + 1):
         b = next(batches)
         img = b[cam][:, 0].to(args.device)
         if size:
@@ -109,7 +126,7 @@ def main() -> None:
             "action": b["action"].to(args.device),
             "action_is_pad": b["action_is_pad"].to(args.device),
         }
-        loss, parts = model(batch)
+        loss, terms = model(batch)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(policy.parameters(), 10.0)
@@ -119,16 +136,21 @@ def main() -> None:
         elapsed = time.perf_counter() - start
         if log:
             log.write(
-                json.dumps({"step": step, "loss": val, **parts, "t": round(elapsed, 3)}) + "\n"
+                json.dumps({"step": step, "loss": val, **terms, "t": round(elapsed, 3)}) + "\n"
             )
         if step % args.log_every == 0 or step == args.steps:
             smoothed = rank_mean(running, args.device)
             if info.is_main:
                 print(
-                    f"step {step:6d}  loss {val:.4f}  l1 {parts['l1']:.4f}  "
-                    f"kl {parts['kl']:.3f}  smoothed {smoothed:.4f}  {step / elapsed:.2f} steps/s",
+                    f"step {step:6d}  loss {val:.4f}  l1 {terms['l1']:.4f}  "
+                    f"kl {terms['kl']:.3f}  smoothed {smoothed:.4f}  "
+                    f"{(step - first + 1) / elapsed:.2f} steps/s",
                     flush=True,
                 )
+        if resume is not None and step % args.resume_every == 0:
+            if log:
+                log.flush()  # the log holds every step up to the checkpoint
+            save_resume(resume, step, parts)
     if log:
         log.close()
     if args.save and info.is_main:
@@ -146,6 +168,8 @@ def main() -> None:
         pre = save_preprocessor(args.data, delta, args.save)
         if pre:
             print(f"saved {pre} (inputs for gripstream.deploy.Preprocessor)")
+        if resume is not None:
+            resume.unlink(missing_ok=True)
     destroy_distributed()
 
 

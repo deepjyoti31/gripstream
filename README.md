@@ -159,6 +159,13 @@ ds = GsxTorchDataset(
 ds.ds.store.warm()  # optional: fetch every shard up front
 ```
 
+### Stopping and resuming
+
+A loader's `state_dict()` goes into your checkpoint, and a loader made the same way carries on
+from the next batch, in the middle of an epoch too: same batches, byte for byte, for every
+shuffle, for mixtures and on several GPUs. Details in
+[docs/guide/loading.md](docs/guide/loading.md#stopping-and-resuming).
+
 ### Multi-GPU training and GPU decoding
 
 Under `torchrun` every loader splits the data across GPUs by itself: each rank gets its own

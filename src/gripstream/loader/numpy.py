@@ -7,6 +7,7 @@ for putting batches on device.
 
 from __future__ import annotations
 
+import itertools
 import multiprocessing as mp
 import queue
 import traceback
@@ -16,11 +17,13 @@ from typing import Any
 
 from gripstream.loader.distributed import resolve_replicas
 from gripstream.loader.frames import ScaledCollate, collate
+from gripstream.loader.resume import ResumableLoader
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
     InterleaveBatchSampler,
     RandomSampler,
+    Resumable,
     SequentialSampler,
     batched,
 )
@@ -84,7 +87,7 @@ def _shutdown(procs: list[Any], tasks: list[Any]) -> None:
             p.terminate()
 
 
-class NumpyLoader:
+class NumpyLoader(ResumableLoader):
     """Iterate batches of numpy arrays from a frame dataset.
 
     dataset: a `GsxFrameDataset`, `MixtureDataset` or any map-style dataset of numpy samples.
@@ -110,14 +113,16 @@ class NumpyLoader:
         dataset: "float" unless it was made with `image_dtype="uint8"`. For JAX take "uint8" and let
         `prefetch_to_device(..., image_keys=loader.image_keys)` scale on the device.
     sampler / batch_sampler: override the sampler made from `shuffle`. Anything with
-        `set_epoch` gets it called by `set_epoch`.
+        `set_epoch` gets it called by `set_epoch`. To resume inside an epoch it has to give the
+        same order again for the same epoch.
     num_replicas / rank: split samples across processes (multi-GPU or multi-host training).
         Left unset, they come from `torch.distributed` or torchrun's environment variables
         (see `gripstream.loader.distributed`); with JAX pass `jax.process_count()` and
         `jax.process_index()`.
 
     Workers start on the first iteration and persist across epochs; call `close()` (or use
-    the loader as a context manager) to stop them early.
+    the loader as a context manager) to stop them early. `state_dict()` and `load_state_dict()`
+    save the place in an epoch and go back to it (see `gripstream.loader.resume`).
     """
 
     def __init__(
@@ -228,7 +233,13 @@ class NumpyLoader:
         if self.batch_sampler is not None:
             return (list(b) for b in self.batch_sampler)
         assert self.sampler is not None
-        return batched(self.sampler, self.batch_size, self.drop_last)
+        return batched(iter(self.sampler), self.batch_size, self.drop_last)
+
+    def _planner(self) -> tuple[Any, int, dict[str, Any]]:
+        if self.batch_sampler is not None:
+            return self.batch_sampler, 1, {}
+        extra = {"batch_size": self.batch_size, "drop_last": self.drop_last}
+        return self.sampler, self.batch_size, extra
 
     def __len__(self) -> int:
         if self.batch_sampler is not None:
@@ -240,18 +251,23 @@ class NumpyLoader:
 
     def __iter__(self) -> Iterator[Batch]:
         it: Iterator[Batch]
+        start = self._begin()
+        ids_iter = self.batch_indices()
+        sampler = self._planner()[0]
+        if isinstance(sampler, Resumable):
+            sampler.skip(0)  # `batch_indices` is the whole epoch again
+        else:  # a sampler that cannot skip by itself
+            ids_iter = itertools.islice(ids_iter, start, None)
         if self.num_workers <= 0:
-            ids_iter = self.batch_indices()
             it = (self.collate_fn([self.dataset[i] for i in ids]) for ids in ids_iter)
         else:
             if self._pool is None:
                 self._pool = _Pool(self.dataset, self.collate_fn, self.num_workers, self.mp_context)
             self._generation += 1
-            it = self._iter_workers(self._pool, self._generation)
-        return it
+            it = self._iter_workers(self._pool, self._generation, ids_iter)
+        return self._counted(it, start)
 
-    def _iter_workers(self, pool: _Pool, gen: int) -> Iterator[Batch]:
-        batches = self.batch_indices()
+    def _iter_workers(self, pool: _Pool, gen: int, batches: Iterator[list[int]]) -> Iterator[Batch]:
         n = len(pool.tasks)
         limit = self.prefetch_factor * n
         sent = 0

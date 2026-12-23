@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, overload
 
@@ -12,11 +13,13 @@ from torch.utils.data import DataLoader, Dataset, Sampler, default_collate
 from gripstream.loader.distributed import resolve_replicas
 from gripstream.loader.frames import GsxFrameDataset, ScaledCollate
 from gripstream.loader.mixture import MixtureDataset
+from gripstream.loader.resume import ResumableLoader
 from gripstream.loader.sampling import (
     BlockSampler,
     ChunkBatchSampler,
     InterleaveBatchSampler,
     RandomSampler,
+    Resumable,
     SequentialSampler,
 )
 
@@ -83,19 +86,73 @@ class DistributedSequentialSampler(SequentialSampler, Sampler[int]):
     """`SequentialSampler` as a torch Sampler: in order, one contiguous slice per rank."""
 
 
-class _GlobalShuffle(torch.utils.data.RandomSampler):
+class _GlobalShuffle(Resumable, torch.utils.data.RandomSampler):
     """torch's RandomSampler (a new order every epoch, `set_epoch` or not) without making a
-    Python int of every index of the epoch up front."""
+    Python int of every index of the epoch up front. Its orders follow from each other, so
+    resuming needs the state of its generator as the epoch began."""
 
-    def __iter__(self) -> Iterator[int]:
+    generator: torch.Generator
+
+    def __init__(self, dataset: Any, seed: int) -> None:
+        super().__init__(dataset, generator=torch.Generator().manual_seed(seed))
+        self.seed = seed
+        self._restored = False  # the generator stands where epoch `self.epoch` begins
+
+    def settings(self) -> dict[str, Any]:
+        return {"shuffle": "global, one process", "seed": self.seed}
+
+    def set_epoch(self, epoch: int) -> None:
+        if self._restored:  # epochs passed over since the saved one had an order of their own
+            for _ in range(self.epoch, epoch):
+                self._order()
+        super().set_epoch(epoch)
+
+    def random_state(self) -> str:
+        return base64.b64encode(self.generator.get_state().numpy().tobytes()).decode()
+
+    def set_random_state(self, state: str) -> None:
+        raw = np.frombuffer(base64.b64decode(state), dtype=np.uint8)
+        self.generator.set_state(torch.from_numpy(raw.copy()))
+        self._restored = True
+
+    def _order(self) -> torch.Tensor:
         n = len(self.data_source)
         dtype = torch.int32 if n < 2**31 else torch.int64
-        order = torch.randperm(n, generator=self.generator, dtype=dtype)
-        for a in range(0, n, 4096):
+        return torch.randperm(n, generator=self.generator, dtype=dtype)
+
+    def __iter__(self) -> Iterator[int]:
+        skip = self._skip
+        self._restored = False
+        order = self._order()
+        for a in range(skip, len(order), 4096):
             yield from order[a : a + 4096].tolist()
 
 
 Batch = dict[str, Any]
+
+
+class GsxDataLoader(ResumableLoader, DataLoader[Batch]):
+    """The DataLoader of `make_dataloader`: torch's, with `set_epoch`, and with `state_dict` and
+    `load_state_dict` to save the place in an epoch and go back to it (see
+    `gripstream.loader.resume`)."""
+
+    def _planner(self) -> tuple[Any, int, dict[str, Any]]:
+        if isinstance(self.batch_sampler, Resumable):
+            return self.batch_sampler, 1, {}
+        if not isinstance(self.sampler, Resumable) or self.batch_size is None:
+            raise TypeError("GsxDataLoader needs one of gripstream's samplers")
+        extra = {"batch_size": self.batch_size, "drop_last": self.drop_last}
+        return self.sampler, self.batch_size, extra
+
+    def set_epoch(self, epoch: int) -> None:
+        """Reshuffle for a new epoch. Every rank must pass the same one."""
+        self._planner()[0].set_epoch(epoch)
+
+    def __iter__(self) -> Iterator[Batch]:  # type: ignore[override]
+        start = self._begin()
+        return self._counted(super().__iter__(), start)
+
+
 TorchDataset = GsxTorchDataset | TorchMixtureDataset
 
 
@@ -121,7 +178,7 @@ def make_dataloader(
     image_format: str | None = ...,
     shm_ring: bool | None = ...,
     run_chunks: int | None = ...,
-) -> DataLoader[Batch] | RingLoader: ...
+) -> GsxDataLoader | RingLoader: ...
 
 
 @overload
@@ -171,8 +228,13 @@ def make_dataloader(
     image_format: str | None = None,
     shm_ring: bool | None = None,
     run_chunks: int | None = None,
-) -> DataLoader[Batch] | DeviceLoader | RingLoader:
+) -> GsxDataLoader | DeviceLoader | RingLoader:
     """A DataLoader with sensible defaults for decode-heavy data.
+
+    Whatever it returns has `state_dict()` and `load_state_dict()`: save the state with your
+    checkpoint, and a loader made the same way carries on after the last batch the training loop
+    was given (see `gripstream.loader.resume`). The loader draws no numbers from torch's global
+    generator, so it does not disturb the noise of the training step.
 
     shuffle: "interleave" (default: every worker reads `open_segments` video chunks side by
         side and draws each sample from a random one, so a batch spans many episodes while
@@ -303,8 +365,11 @@ def _make_dataloader(
     collate_fn: Any = None,
     open_segments: int | None = None,
     run_chunks: int | None = None,
-) -> DataLoader[Batch]:
+) -> GsxDataLoader:
     sampler: Any
+    # worker seeds: from a generator of the loader's own, not from torch's global one, whose
+    # numbers a resumed run would otherwise take at another point than an unbroken one
+    seeds = torch.Generator().manual_seed(seed)
     if isinstance(dataset, MixtureDataset) and shuffle == "interleave":
         mixed: Any = dataset.interleave_sampler(
             batch_size,
@@ -316,7 +381,7 @@ def _make_dataloader(
             num_replicas=num_replicas,
             rank=rank,
         )
-        return DataLoader(
+        return GsxDataLoader(
             dataset,
             batch_sampler=mixed,
             num_workers=num_workers,
@@ -325,10 +390,11 @@ def _make_dataloader(
             pin_memory=pin_memory and torch.cuda.is_available(),
             multiprocessing_context=mp_context if num_workers > 0 else None,
             collate_fn=collate_fn,
+            generator=seeds,
         )
     if isinstance(dataset, MixtureDataset):
         sampler = dataset.default_sampler(shuffle, seed, block_episodes, num_replicas, rank)
-        return DataLoader(
+        return GsxDataLoader(
             dataset,
             batch_size=batch_size,
             sampler=sampler,
@@ -339,6 +405,7 @@ def _make_dataloader(
             drop_last=drop_last,
             multiprocessing_context=mp_context if num_workers > 0 else None,
             collate_fn=collate_fn,
+            generator=seeds,
         )
     set_access = getattr(getattr(dataset, "ds", None), "set_video_access", None)
     if shuffle != "interleave" and set_access is not None:
@@ -367,7 +434,7 @@ def _make_dataloader(
                 num_replicas=num_replicas,
                 rank=rank,
             )
-        return DataLoader(
+        return GsxDataLoader(
             dataset,
             batch_sampler=batch_sampler,
             num_workers=num_workers,
@@ -376,6 +443,7 @@ def _make_dataloader(
             pin_memory=pin_memory and torch.cuda.is_available(),
             multiprocessing_context=mp_context if num_workers > 0 else None,
             collate_fn=collate_fn,
+            generator=seeds,
         )
     if shuffle == "block":
         sampler = BlockShuffleSampler(
@@ -387,17 +455,12 @@ def _make_dataloader(
                 dataset, seed, num_replicas, rank, batch_size, drop_last
             )
         else:
-            gen = torch.Generator().manual_seed(seed)
-            sampler = _GlobalShuffle(dataset, generator=gen)
+            sampler = _GlobalShuffle(dataset, seed)
     elif shuffle is None:
-        sampler = None
-        if num_replicas > 1:
-            sampler = DistributedSequentialSampler(
-                dataset, num_replicas, rank, batch_size, drop_last
-            )
+        sampler = DistributedSequentialSampler(dataset, num_replicas, rank, batch_size, drop_last)
     else:
         raise ValueError("shuffle must be 'interleave', 'block', 'chunk', 'global' or None")
-    return DataLoader(
+    return GsxDataLoader(
         dataset,
         batch_size=batch_size,
         sampler=sampler,
@@ -408,4 +471,5 @@ def _make_dataloader(
         drop_last=drop_last,
         multiprocessing_context=mp_context if num_workers > 0 else None,
         collate_fn=collate_fn,
+        generator=seeds,
     )

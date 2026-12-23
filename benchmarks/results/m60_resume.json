@@ -1,0 +1,32 @@
+{
+ "planning": {
+  "interleave": {
+   "fresh_s": 0.02,
+   "resumed_s": 1.81
+  },
+  "chunk": {
+   "fresh_s": 0.02,
+   "resumed_s": 0.4
+  },
+  "block": {
+   "fresh_s": 0.0,
+   "resumed_s": 0.0
+  },
+  "global": {
+   "fresh_s": 0.62,
+   "resumed_s": 0.58
+  },
+  "none": {
+   "fresh_s": 0.0,
+   "resumed_s": 0.0
+  },
+  "mixture interleave": {
+   "fresh_s": 0.03,
+   "resumed_s": 7.1
+  },
+  "mixture block": {
+   "fresh_s": 0.0,
+   "resumed_s": 5.4
+  }
+ }
+}

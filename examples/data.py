@@ -8,7 +8,8 @@ Both give the same keys and layout, so the policies cannot tell them apart.
 
 Under `torchrun` every helper here works per process: `load` gives each rank its own share of
 the samples, `ddp` wraps a model for DistributedDataParallel and `rank_mean` averages a number
-over ranks for logging.
+over ranks for logging. `save_resume` and `load_resume` stop a run and carry on where it was,
+in the middle of an epoch too.
 """
 
 from __future__ import annotations
@@ -16,20 +17,87 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import torch
 
 
-def _loop(dl: Any) -> Iterator[dict[str, Any]]:
-    """Endless batches; reshuffles every epoch."""
-    from gripstream.loader.distributed import set_epoch
+class Batches(Iterator[dict[str, Any]]):
+    """Endless batches of a loader, reshuffled every epoch. `state_dict` is the place in the
+    data after the last batch given; empty for LeRobot's loader, which starts over."""
 
-    epoch = 0
-    while True:
-        set_epoch(dl, epoch)
-        yield from dl
-        epoch += 1
+    def __init__(self, loader: Any) -> None:
+        self.loader = loader
+        self.epoch = 0
+        self._pass: Iterator[dict[str, Any]] | None = None
+
+    def __next__(self) -> dict[str, Any]:
+        from gripstream.loader.distributed import set_epoch
+
+        while True:
+            if self._pass is None:
+                set_epoch(self.loader, self.epoch)
+                self._pass = iter(self.loader)
+            batch = next(self._pass, None)
+            if batch is not None:
+                return batch
+            self._pass = None
+            self.epoch += 1
+
+    def state_dict(self) -> dict[str, Any]:
+        return self.loader.state_dict() if hasattr(self.loader, "state_dict") else {}
+
+    def load_state_dict(self, state: dict[str, Any]) -> None:
+        if state:
+            self.loader.load_state_dict(state)
+            self.epoch = self.loader.epoch
+            self._pass = None
+
+
+def save_resume(path: Path, step: int, parts: dict[str, Any]) -> None:
+    """Write what a restarted run needs to carry on after `step`: the state of every part (model,
+    optimiser, batches, ...) and the random state of every rank. All ranks must call it."""
+    rng: Any = [torch.get_rng_state()]
+    if torch.cuda.is_available():
+        rng.append(torch.cuda.get_rng_state())
+    ranks, main = [rng], True
+    if torch.distributed.is_available() and torch.distributed.is_initialized():
+        ranks = [None] * torch.distributed.get_world_size()
+        torch.distributed.all_gather_object(ranks, rng)
+        main = torch.distributed.get_rank() == 0
+    if main:
+        tmp = path.with_name(path.name + ".tmp")
+        states = {k: v.state_dict() for k, v in parts.items()}
+        torch.save({"step": step, "rng": ranks, "parts": states}, tmp)
+        tmp.replace(path)
+
+
+def load_resume(path: Path, parts: dict[str, Any]) -> int:
+    """Put every part back as `save_resume` found it; returns the step it was called after."""
+    saved = torch.load(path, map_location="cpu", weights_only=False)
+    for name, part in parts.items():
+        part.load_state_dict(saved["parts"][name])
+    rank = 0
+    if torch.distributed.is_available() and torch.distributed.is_initialized():
+        rank = torch.distributed.get_rank()
+    rng = saved["rng"][rank]
+    torch.set_rng_state(rng[0])
+    if len(rng) > 1 and torch.cuda.is_available():
+        torch.cuda.set_rng_state(rng[1])
+    return int(saved["step"])
+
+
+def open_log(path: Path, first: int) -> IO[str]:
+    """The JSON lines log of a run that starts at step `first`. Lines an earlier run wrote for
+    steps that are done again are dropped."""
+    kept = []
+    if first > 1 and path.exists():
+        for line in path.read_text().splitlines(keepends=True):
+            if line.endswith("\n") and json.loads(line)["step"] < first:
+                kept.append(line)
+    log = path.open("w")
+    log.writelines(kept)
+    return log
 
 
 def load(
@@ -42,8 +110,8 @@ def load(
     device: str | None = None,
     video_decode: str = "worker",
     shuffle: str = "global",
-) -> tuple[Iterator[dict[str, Any]], dict[str, tuple[list[float], list[float]]], float]:
-    """(endless batch iterator, {stream: (min, max)}, fps) for `source`.
+) -> tuple[Batches, dict[str, tuple[list[float], list[float]]], float]:
+    """(endless `Batches`, {stream: (min, max)}, fps) for `source`.
 
     delta: LeRobot-style `{stream: [seconds offsets]}`; offsets are in frames / fps, and the
         caller builds them from `fps` (use `probe_fps` first).
@@ -76,7 +144,7 @@ def load(
         )
         stats = json.loads((Path(path) / "norm_stats.json").read_text())
         mm = {k: (v["min"], v["max"]) for k, v in stats.items()}
-        return _loop(dl), mm, probe_fps(source)
+        return Batches(dl), mm, probe_fps(source)
     if kind == "lerobot":
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
@@ -102,7 +170,7 @@ def load(
             k: (v["min"], v["max"]) for k, v in lds.meta.stats.items() if k in delta and "min" in v
         }
         mm = {k: (_flat(lo), _flat(hi)) for k, (lo, hi) in mm.items()}
-        return _loop(dl), mm, float(info["fps"])
+        return Batches(dl), mm, float(info["fps"])
     raise ValueError(f"unknown source {source!r}: use gsx:PATH or lerobot:PATH")
 
 

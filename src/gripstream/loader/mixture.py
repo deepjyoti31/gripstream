@@ -30,11 +30,13 @@ from gripstream.loader.sampling import (
     OPEN_SEGMENT_BYTES,
     BlockSampler,
     RandomSampler,
+    Resumable,
     _check_rank,
     batched,
     cut_segments,
     in_turn,
     interleave_segments,
+    lanes_after,
     resolve_run_chunks,
 )
 
@@ -376,23 +378,38 @@ def _pick_sources(
     given = np.floor(due)
     rest = round(before - given.sum())
     given[np.argsort(given - due, kind="stable")[:rest]] += 1  # the largest remainders
-    credit = due - given
+    # plain floats: the same sums as numpy's, several times faster for a handful of sources
+    credit, gain = (due - given).tolist(), weights.tolist()
     for start in range(0, num_samples, window):
         n = min(window, num_samples - start)
         if mode == "random":
             yield rng.choice(len(weights), size=n, p=weights).astype(np.int64)
             continue
-        picks = np.empty(n, dtype=np.int64)
-        for t in range(n):
-            credit += weights
-            d = int(np.argmax(credit))
+        turns = []
+        for _ in range(n):
+            credit = [c + g for c, g in zip(credit, gain, strict=True)]
+            d = credit.index(max(credit))
             credit[d] -= 1.0
-            picks[t] = d
+            turns.append(d)
+        picks = np.asarray(turns, dtype=np.int64)
         rng.shuffle(picks)
         yield picks
 
 
-class MixtureSampler:
+def _picks_after(
+    windows: Iterator[npt.NDArray[np.int64]], skip: int, sources: int
+) -> tuple[list[int], Iterator[npt.NDArray[np.int64]]]:
+    """How many of the first `skip` picks fall on each source, and the picks after them."""
+    taken = np.zeros(sources, dtype=np.int64)
+    for picks in windows:
+        taken += np.bincount(picks[:skip], minlength=sources)
+        if skip < len(picks):
+            return taken.tolist(), itertools.chain([picks[skip:]], windows)
+        skip -= len(picks)
+    return taken.tolist(), windows
+
+
+class MixtureSampler(Resumable):
     """Draws `num_samples` global indices per epoch with the mixture's weights.
 
     mode: "smooth" (default) picks sources by smooth weighted round-robin, then shuffles the
@@ -436,8 +453,16 @@ class MixtureSampler:
         if hasattr(dataset, "_read_from_cache"):
             dataset._read_from_cache()
 
-    def set_epoch(self, epoch: int) -> None:
-        self.epoch = epoch
+    def settings(self) -> dict[str, Any]:
+        return {
+            "shuffle": "global" if self.within == "global" else "block",
+            "seed": self.seed,
+            "block_episodes": self.block_episodes,
+            "num_replicas": self.num_replicas,
+            "num_samples": self.num_samples,
+            "mode": self.mode,
+            "window": self.window,
+        }
 
     def __len__(self) -> int:
         return self.num_samples // self.num_replicas
@@ -450,7 +475,8 @@ class MixtureSampler:
         """`choices`, one window at a time."""
         return _pick_sources(self.dataset.weights, self.num_samples, self.window, self.mode, rng)
 
-    def _source_stream(self, d: int, epoch: int) -> Iterator[int]:
+    def _source_stream(self, d: int, epoch: int, skip: int) -> Iterator[int]:
+        """Samples of source `d` after its first `skip`, without end."""
         src = self.dataset.sources[d]
         if len(src) == 0:
             return
@@ -459,22 +485,27 @@ class MixtureSampler:
             sampler = BlockSampler(src, self.block_episodes, seed=self.seed + 1000003 * (d + 1))
         else:
             sampler = RandomSampler(src, seed=self.seed + 1000003 * (d + 1))
-        rounds = 0
+        rounds, skip = divmod(skip, len(src))
         while True:  # pass k of source d in epoch e is the sampler's epoch e * 1009 + k
             sampler.set_epoch(epoch * 1009 + rounds)
+            sampler.skip(skip)
             yield from sampler
-            rounds += 1
+            rounds, skip = rounds + 1, 0
 
     def __iter__(self) -> Iterator[int]:
         rng = np.random.default_rng((self.seed, self.epoch))
-        streams = [self._source_stream(d, self.epoch) for d in range(len(self.dataset.sources))]
-        offsets = self.dataset.offsets.tolist()
-        order = (offsets[d] + next(streams[d]) for w in self._windows(rng) for d in w.tolist())
         per_rank = self.num_samples // self.num_replicas
-        return itertools.islice(order, self.rank * per_rank, (self.rank + 1) * per_rank)
+        skip = min(self._skip, per_rank)
+        sources = range(len(self.dataset.sources))
+        before = self.rank * per_rank + skip  # samples of the ranks before, and skipped ones
+        taken, windows = _picks_after(self._windows(rng), before, len(sources))
+        streams = [self._source_stream(d, self.epoch, taken[d]) for d in sources]
+        offsets = self.dataset.offsets.tolist()
+        order = (offsets[d] + next(streams[d]) for w in windows for d in w.tolist())
+        return itertools.islice(order, per_rank - skip)
 
 
-class MixtureInterleaveSampler:
+class MixtureInterleaveSampler(Resumable):
     """Batch sampler for mixtures that reads many video chunks side by side in every worker, as
     `InterleaveBatchSampler` does for one dataset.
 
@@ -532,11 +563,14 @@ class MixtureInterleaveSampler:
         self.epoch = 0
         self.open_segments = self._split_open(open_segments)
         self._segments = []
+        self.run_chunks: list[int] = []  # of every source
         for src, k in zip(dataset.sources, self.open_segments, strict=True):
             if hasattr(src, "index") and hasattr(src, "video_segment"):
                 run = resolve_run_chunks(src, run_chunks)
                 self._segments.append(cut_segments(src.index, None, src.video_segment()[0], run))
+                self.run_chunks.append(run)
             else:  # any other dataset: every sample on its own
+                self.run_chunks.append(1)
                 each = np.arange(len(src), dtype=np.int64)
                 self._segments.append((each, each + 1))
             if k and hasattr(src, "use_cursors"):
@@ -551,8 +585,20 @@ class MixtureInterleaveSampler:
             total = 64 if mean <= 0 else int(min(1024, max(8, OPEN_SEGMENT_BYTES // mean)))
         return [max(1, round(total * w)) if w > 0 else 0 for w in weights.tolist()]
 
-    def set_epoch(self, epoch: int) -> None:
-        self.epoch = epoch
+    def settings(self) -> dict[str, Any]:
+        return {
+            "shuffle": "interleave",
+            "seed": self.seed,
+            "batch_size": self.batch_size,
+            "drop_last": self.drop_last,
+            "num_workers": self.lanes,
+            "num_replicas": self.num_replicas,
+            "num_samples": self.num_samples,
+            "mode": self.mode,
+            "window": self.window,
+            "open_segments": list(self.open_segments),
+            "run_chunks": list(self.run_chunks),
+        }
 
     def __len__(self) -> int:
         n = self.num_samples // self.num_replicas
@@ -570,14 +616,19 @@ class MixtureInterleaveSampler:
             share = order[(lane + k) % lanes :: lanes].copy()
             yield from interleave_segments(starts, stops, share, self.open_segments[d], rng)
 
-    def _lane(self, epoch: int, lane: int, before: int, count: int) -> Iterator[int]:
+    def _lane(self, epoch: int, lane: int, before: int, count: int, skip: int) -> Iterator[int]:
         """The `count` samples of one worker (`lane` counts them over all ranks), as global
-        indices. `before`: how many samples the workers before it take."""
+        indices, without the first `skip`. `before`: how many samples the workers before it
+        take."""
         offsets = self.dataset.offsets.tolist()
-        streams = [self._source_stream(d, epoch, lane) for d in range(len(self._segments))]
         rng = np.random.default_rng((self.seed, epoch, 3, lane))
-        weights = self.dataset.weights
-        for picks in _pick_sources(weights, count, self.window, self.mode, rng, before):
+        picked = _pick_sources(self.dataset.weights, count, self.window, self.mode, rng, before)
+        taken, windows = _picks_after(picked, skip, len(self._segments))
+        streams = [
+            itertools.islice(self._source_stream(d, epoch, lane), taken[d], None)
+            for d in range(len(self._segments))
+        ]
+        for picks in windows:
             for d in picks.tolist():
                 yield offsets[d] + next(streams[d])
 
@@ -588,10 +639,10 @@ class MixtureInterleaveSampler:
         counts = [len(range(w, batches, self.lanes)) * size for w in range(self.lanes)]
         if batches:
             counts[(batches - 1) % self.lanes] -= batches * size - total
-        before = self.rank * total
+        firsts = [self.rank * total + sum(counts[:w]) for w in range(self.lanes)]
+        first_lane = self.rank * self.lanes
         lanes = []
-        for w, count in enumerate(counts):
-            ids = self._lane(self.epoch, self.rank * self.lanes + w, before, count)
+        for w, used in lanes_after([-(-c // size) for c in counts], self._skip):
+            ids = self._lane(self.epoch, first_lane + w, firsts[w], counts[w], used * size)
             lanes.append(batched(ids, size, drop_last=False))
-            before += count
         return in_turn(lanes)

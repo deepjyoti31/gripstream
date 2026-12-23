@@ -34,7 +34,8 @@ the shard format spec is `docs/FORMAT.md`.
   (local folder or fsspec URL with an on-disk block cache)
 - `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
   `MixtureDataset` and `MixtureSampler` (`mixture.py`),
-  `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`
+  `GsxTorchDataset`, `BlockShuffleSampler`, `make_dataloader`; `resume.py` (`state_dict` of
+  every loader; bump `ORDER_VERSION` in `sampling.py` when a sampler's order changes)
 - `integrations/lerobot.py`: `LeRobotAdapter` (features, stats, loader for LeRobot policies);
   `examples/`: diffusion and ACT-style training scripts
 - `deploy/`: `Preprocessor` (training transforms for live observations, action chunks),

@@ -5,6 +5,8 @@
 - `GsxTorchDataset`, the torch samplers and `make_dataloader` need PyTorch.
 - `LanguageConfig` adds a text instruction per sample (task, `labels.json` caption or step)
   through the loaders' `language=` argument, for VLA training.
+- Every loader can stop inside an epoch and carry on from the next batch: `state_dict()` and
+  `load_state_dict()`, see `gripstream.loader.resume`.
 - `gripstream.loader.distributed` splits data across ranks for multi-GPU training
   (`torchrun`); `DeviceLoader` decodes camera frames on the GPU (NVDEC) and prefetches
   batches there.
@@ -49,6 +51,7 @@ __all__ = [
     "FrameIndex",
     "InterleaveBatchSampler",
     "InterleaveShuffleBatchSampler",
+    "GsxDataLoader",
     "GsxFrameDataset",
     "GsxTorchDataset",
     "LanguageConfig",
@@ -90,6 +93,7 @@ _LAZY = {
     "MixtureSampler": "mixture",
     "TorchMixtureDataset": "torch",
     "GsxTorchDataset": "torch",
+    "GsxDataLoader": "torch",
     "BlockShuffleSampler": "torch",
     "ChunkShuffleBatchSampler": "torch",
     "InterleaveShuffleBatchSampler": "torch",
