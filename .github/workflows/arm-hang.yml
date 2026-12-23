@@ -8,15 +8,12 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - "now 84 84 pools=1"
-          - "now 240 320 pools=1"
-          - "now 480 640 pools=1"
-          - "frame1 84 84 pools=1:frame-threads=1"
-          - "nowpp 84 84 pools=1:wpp=0"
-          - "nopool 84 84 pools=none"
-          - "nopool-frame1 84 84 pools=none:frame-threads=1"
-          - "pools2 84 84 pools=2"
-          - "pools4 84 84 pools=4"
+          - "one-at-a-time 84 84 pools=1"
+          - "one-at-a-time 84 84 pools=4"
+          - "one-at-a-time 240 320 pools=4"
+          - "open-in-turn 84 84 pools=1"
+          - "open-in-turn 84 84 pools=none"
+          - "open-in-turn 240 320 pools=1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

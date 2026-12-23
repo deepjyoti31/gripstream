@@ -1,9 +1,11 @@
 """Temporary: encode with x265 on 4 threads until it hangs, for one set of parameters."""
 
 import collections
+import contextlib
 import faulthandler
 import hashlib
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
@@ -18,7 +20,17 @@ big = big.repeat(4, 0).repeat(4, 1)
 frames = np.stack([big[40 + i : 40 + i + h, 40 + 3 * i : 40 + 3 * i + w] for i in range(12)])
 
 
-def encode(_: int) -> str:
+LOCK = threading.Lock()
+
+
+def encode(k: int) -> str:
+    if name == "one-at-a-time":
+        with LOCK:
+            return work(contextlib.nullcontext())
+    return work(LOCK if name == "open-in-turn" else contextlib.nullcontext())
+
+
+def work(turn: contextlib.AbstractContextManager[object]) -> str:
     ctx = av.CodecContext.create("libx265", "w")
     ctx.width, ctx.height, ctx.pix_fmt = w, h, "yuv420p"
     ctx.time_base, ctx.framerate = Fraction(1, 30), Fraction(30)
@@ -26,11 +38,15 @@ def encode(_: int) -> str:
     ctx.options = {"g": "12", "threads": "1", "crf": "23", "preset": "veryfast"}
     ctx.options = {**ctx.options, "x265-params": f"{base}:{params}"}
     out = []
+    with turn:
+        ctx.open()
     for i, f in enumerate(frames):
         vf = av.VideoFrame.from_ndarray(f, format="rgb24").reformat(format="yuv420p")
         vf.pts = i
         out += [bytes(p) for p in ctx.encode(vf)]
     out += [bytes(p) for p in ctx.encode(None)]
+    with turn:
+        del ctx
     return hashlib.md5(b"".join(out)).hexdigest()[:8]
 
 
