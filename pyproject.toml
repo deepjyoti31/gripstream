@@ -86,6 +86,7 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+faulthandler_timeout = 300  # a test that hangs prints where every thread is
 
 [tool.ruff.lint.per-file-ignores]
 "src/gripstream/cli.py" = ["B008"]  # Typer declares options as call defaults
