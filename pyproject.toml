@@ -25,6 +25,12 @@ dependencies = [
     "rich>=13",
 ]
 
+[project.urls]
+Source = "https://github.com/deepjyoti31/gripstream"
+Documentation = "https://github.com/deepjyoti31/gripstream/blob/main/docs/index.md"
+Changelog = "https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md"
+Issues = "https://github.com/deepjyoti31/gripstream/issues"
+
 [project.optional-dependencies]
 hdf5 = ["h5py>=3.9", "pillow>=10"]
 lerobot = ["pyarrow>=15", "pillow>=10", "huggingface_hub>=0.23"]

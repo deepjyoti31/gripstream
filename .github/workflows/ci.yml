@@ -77,6 +77,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv build
+      - name: PyPI accepts the package and its description
+        run: uvx twine check --strict dist/*
       - name: Install the wheel in a clean venv
         run: |
           uv venv /tmp/clean --python 3.12

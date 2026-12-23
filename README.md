@@ -6,23 +6,27 @@ depth, zstd for state and action), and streams them into PyTorch training with a
 dataloader. Everything runs on your
 own machines.
 
-Status: v0.5.0. See [CHANGELOG.md](CHANGELOG.md) for what is in each release and
-[docs/PLAN.md](docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
+Status: v0.5.1. See [CHANGELOG.md](https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md) for what is in each release and
+[docs/PLAN.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
 `uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
 
 ## Install
 
-Releases are built by CI: download the wheel from the GitHub release and install it with the
-extras you need, for example
+Install it with the extras you need, for example to pack LeRobot datasets and train with PyTorch:
 
 ```bash
-pip install "gripstream-0.5.0-py3-none-any.whl[lerobot,video,compress,torch]"
+pip install "gripstream[lerobot,video,compress,torch]"
 ```
+
+Without extras, `pip install gripstream` gives only the small core. Every
+[GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the wheel as well, for
+machines without internet access.
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
 reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `embed` (search and dedupe), `s3`, `gcs`, `azure`, `cloud` (push and pull to buckets), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
-`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
+`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release, and
+uploads to PyPI if the repository variable `PUBLISH_PYPI` is `true`.
 
 ## Quick start (development)
 
@@ -57,7 +61,7 @@ Sources (format detected from the path, or pass `--format`):
 | RLDS | TFDS folder (Open X-Embodiment), no TensorFlow needed | `rlds` |
 | Video | folder of videos, optional `.npz` sidecars | `video` |
 
-Details, topic and key mappings, and real-data checks: [docs/FORMATS.md](docs/FORMATS.md).
+Details, topic and key mappings, and real-data checks: [docs/FORMATS.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/FORMATS.md).
 
 `gripstream export --to` writes any of these back out: `lerobot` (LeRobot v3.0), `hdf5`
 (robomimic or ALOHA layout), `zarr` (Diffusion Policy replay buffer) or `rlds` (TFDS folder,
@@ -105,14 +109,14 @@ ds = GsxTorchDataset(
 
 Intrinsics come from ROS `CameraInfo` (or `intrinsics=`); colour, a camera-to-base
 transform, a crop box and farthest-point, random or uniform sampling are options. See
-[docs/guide/depth.md](docs/guide/depth.md).
+[docs/guide/depth.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/depth.md).
 
 ### Training-resolution renditions
 
 `pack --rendition 224x224` (or `gripstream rendition add DATASET 224x224` later) also stores
 every camera and depth stream at the training size. Loaders given `image_size=(224, 224)` read
 that copy and skip decoding full frames; without one they resize on the fly the same way. See
-[docs/guide/renditions.md](docs/guide/renditions.md).
+[docs/guide/renditions.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/renditions.md).
 
 ### Mixing datasets
 
@@ -164,7 +168,7 @@ ds.ds.store.warm()  # optional: fetch every shard up front
 A loader's `state_dict()` goes into your checkpoint, and a loader made the same way carries on
 from the next batch, in the middle of an epoch too: same batches, byte for byte, for every
 shuffle, for mixtures and on several GPUs. Details in
-[docs/guide/loading.md](docs/guide/loading.md#stopping-and-resuming).
+[docs/guide/loading.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/loading.md#stopping-and-resuming).
 
 ### Multi-GPU training and GPU decoding
 
@@ -180,7 +184,7 @@ ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8", video_
 loader = make_dataloader(ds, batch_size=8, device=f"cuda:{info.local_rank}")
 ```
 
-Details in [docs/guide/multi-gpu.md](docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
+Details in [docs/guide/multi-gpu.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
 checks a GPU machine (NVDEC against CPU decoding, throughput, and a DDP run).
 
 ### Review dashboard
@@ -297,7 +301,7 @@ reach the model. Script: `benchmarks/language_real.py`; output:
 
 ## Training examples
 
-Runnable scripts in [`examples/`](examples/) train policies straight from a packed dataset:
+Runnable scripts in [`examples/`](https://github.com/deepjyoti31/gripstream/tree/main/examples) train policies straight from a packed dataset:
 
 ```bash
 uv sync --extra torch --extra video --extra compress && uv pip install torchvision
@@ -342,7 +346,7 @@ other two scripts on packed pusht: the ACT-style example goes from loss 0.97 to 
 steps (8 minutes), and LeRobot's own Diffusion policy through the adapter from 0.17 to 0.14
 in 200 steps.
 
-![Diffusion policy loss on pusht, gripstream vs LeRobot loader](benchmarks/results/m16_loss_parity.svg)
+![Diffusion policy loss on pusht, gripstream vs LeRobot loader](https://raw.githubusercontent.com/deepjyoti31/gripstream/main/benchmarks/results/m16_loss_parity.svg)
 
 ## Dataset tools
 
@@ -403,7 +407,7 @@ dataset card, deletes shards the manifest no longer lists, and makes no commit w
 changed. `--revision`, `--path-in-repo` and `--create-pr` target a branch, a folder or a pull
 request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the remote block
 cache, pinned to the commit that was current when the dataset opened. See
-[docs/guide/hub.md](docs/guide/hub.md).
+[docs/guide/hub.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/hub.md).
 
 ## Pushing to S3, MinIO, GCS or Azure
 
@@ -418,7 +422,7 @@ uploaded, the manifest goes last so readers never see missing shards, large file
 parts, and an interrupted push resumes without re-sending what already arrived (inside a file
 too). `--delete` removes shards the manifest no longer lists. Loaders stream the same URL with
 `storage_options={"endpoint_url": ...}`. See
-[docs/guide/object-storage.md](docs/guide/object-storage.md).
+[docs/guide/object-storage.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/object-storage.md).
 
 ## Live recording
 
@@ -437,7 +441,7 @@ runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). On a robot
 `record --service` runs from systemd at boot: start and stop from a ROS topic or service, a
 GPIO or USB button or a small status page, unsaved takes in a size-capped ring, and a
 background uploader to a lab server, object storage or the Hub that resumes after network
-drops. See [docs/guide/recording.md](docs/guide/recording.md).
+drops. See [docs/guide/recording.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/recording.md).
 
 ## ARM64 and NVIDIA Jetson
 
@@ -447,7 +451,7 @@ Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and 
 default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
 hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
 reference. `--encoder auto` on `pack` and `record` encodes cameras with the board's NVENC
-(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [docs/guide/jetson.md](docs/guide/jetson.md).
+(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [docs/guide/jetson.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/jetson.md).
 
 ## Packing large datasets
 
@@ -541,7 +545,7 @@ within 0.12 standard deviations at the best time shift, and their frames must lo
 On LIBERO-10 and on robomimic can, square and lift it found 20 of 20 planted re-encoded and
 trimmed copies with no false pairs among the originals, where image similarity alone could
 not tell copies from other takes of the same task. Details in
-[docs/guide/search.md](docs/guide/search.md) (`benchmarks/embed_real_data.py`).
+[docs/guide/search.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/search.md) (`benchmarks/embed_real_data.py`).
 
 ## Learned quality score
 
@@ -564,7 +568,7 @@ operator skill, the score ranks held-out "better" against "worse" demonstrations
 0.91 / 0.90 / 0.99 (can / square / lift) after 10 ratings and 0.97 / 0.95 / 1.00 after 80, where
 the rule-based score sits at chance (0.46 / 0.50 / 0.52); rating the most uncertain episodes
 first beats random picks at 40 ratings on all three. Details in
-[docs/guide/scoring.md](docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
+[docs/guide/scoring.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
 
 ## Team review
 
@@ -581,7 +585,7 @@ for every existing tool, review queues that hand each reviewer the next episode 
 needs ratings, and an agreement report (Krippendorff's alpha, Cohen's kappa per pair, each
 reviewer's agreement with the others, disputed episodes). Three reviewers working one queue
 at the same time in a real browser kept all 24 of their ratings, and the report matched a
-hand count. See [docs/guide/team-review.md](docs/guide/team-review.md).
+hand count. See [docs/guide/team-review.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/team-review.md).
 
 ## Benchmarks vs LeRobot
 
@@ -599,7 +603,7 @@ gripstream 0.1.0 (H.264, CRF 23) vs LeRobot 0.7.1 (torchcodec, AV1 originals fro
 2026-12-14. Both loaders return uint8 images, every stream and a 16-step action chunk. "Wait"
 is the time the training loop blocks in `next()` with no model step, so it is the loader's
 worst case; with a GPU step in between, waits shrink. Raw numbers:
-[benchmarks/results/cloud-4core.json](benchmarks/results/cloud-4core.json).
+[benchmarks/results/cloud-4core.json](https://github.com/deepjyoti31/gripstream/blob/main/benchmarks/results/cloud-4core.json).
 
 #### lerobot/pusht
 
@@ -660,5 +664,5 @@ What the first run exposed, and what changed:
 ## Licence
 
 Copyright 2026 the gripstream authors. gripstream is open source under the
-[Apache License 2.0](LICENSE). Material from other projects is listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[Apache License 2.0](https://github.com/deepjyoti31/gripstream/blob/main/LICENSE). Material from other projects is listed in
+[THIRD_PARTY_NOTICES.md](https://github.com/deepjyoti31/gripstream/blob/main/THIRD_PARTY_NOTICES.md).
