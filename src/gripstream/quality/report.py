@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from gripstream import __version__
+from gripstream.frames import FrameCountError
 from gripstream.quality.checks import CHECKS, EpisodeResult, check_signals
 from gripstream.quality.config import QualityConfig
-from gripstream.quality.signals import EpisodeSignals, from_episode, from_gsx
+from gripstream.quality.signals import EpisodeSignals, SignalTap, from_episode, from_gsx
 from gripstream.schema import Episode
 
 REPORT_FILE = "quality.json"
@@ -29,6 +30,14 @@ class QualityCollector:
 
     def add(self, episode: Episode) -> None:
         self.signals.append(from_episode(episode, len(self.signals), video=self.video))
+
+    def tap(self, episode: Episode) -> SignalTap:
+        """Collects the signals of an episode from the windows its images are read in (`watch`);
+        hand it to `add_tap` afterwards, in the order of the episodes."""
+        return SignalTap(episode, self.video)
+
+    def add_tap(self, tap: SignalTap) -> None:
+        self.signals.append(tap.signals(len(self.signals)))
 
     def add_signals(self, signals: EpisodeSignals) -> None:
         self.signals.append(signals)
@@ -114,7 +123,12 @@ def iter_signals(
             yield from_gsx(source, i, video=video)
     else:
         for i in range(n):
-            yield from_episode(source.read_episode(i), i, video=video)
+            open_episode = getattr(source, "open_episode", source.read_episode)
+            try:
+                sig = from_episode(open_episode(i), i, video=video)
+            except FrameCountError:  # a damaged video: take its frames as they come
+                sig = from_episode(source.read_episode(i), i, video=video)
+            yield sig
 
 
 def is_packed(path: str | Path) -> bool:

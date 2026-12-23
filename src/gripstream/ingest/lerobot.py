@@ -5,7 +5,9 @@ Reads a local dataset folder, or a Hugging Face repo id (downloaded with hugging
 
 from __future__ import annotations
 
+import itertools
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,9 +15,11 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.frames import Frames
 from gripstream.ingest.base import Reader
 from gripstream.schema import Episode, Stream, StreamKind
 
+MAX_MISSING = 2  # frames a video may have more or fewer than its episode has rows
 _SKIP_COLUMNS = {"timestamp", "frame_index", "episode_index", "index", "task_index"}
 
 
@@ -240,20 +244,31 @@ class LeRobotReader(Reader):
 
     # -- reading -----------------------------------------------------------------------------
 
-    def _read_table(self, ep: _EpisodeInfo) -> Any:
+    def _read_table(self, ep: _EpisodeInfo, images: bool = True) -> Any:
+        """The episode's rows, `images`: with the columns that hold encoded images."""
         pq = _pq()
         import pyarrow.compute as pc
 
-        table = pq.read_table(ep.data_file)
+        columns = None
+        if not images:
+            pictures = {k for k, f in self.features.items() if f.get("dtype") == "image"}
+            columns = [c for c in pq.read_schema(ep.data_file).names if c not in pictures]
+        table = pq.read_table(ep.data_file, columns=columns)
         if "episode_index" in table.column_names:
             table = table.filter(pc.equal(table["episode_index"], ep.index))
         return table
 
     def read_episode(self, index: int) -> Episode:
-        from gripstream.video import decode_time_range
+        return self._read(index, whole=True)
+
+    def open_episode(self, index: int) -> Episode:
+        return self._read(index, whole=False)
+
+    def _read(self, index: int, whole: bool) -> Episode:
+        from gripstream.video import VideoFrames, decode_time_range
 
         ep = self._episodes[index]
-        table = self._read_table(ep)
+        table = self._read_table(ep, images=whole)
         n = table.num_rows
         if "timestamp" in table.column_names:
             ts = np.asarray(table.column("timestamp").to_numpy(), dtype=np.float64)
@@ -267,10 +282,12 @@ class LeRobotReader(Reader):
         if videos:
             from concurrent.futures import ThreadPoolExecutor
 
-            def _decode(key: str) -> npt.NDArray[np.uint8]:
+            def _decode(key: str) -> Any:
                 path, start, end = ep.videos[key]
                 if end is None:  # v2: one file per episode
                     end = start + n / self.fps
+                if not whole:
+                    return VideoFrames(path, start, end, count=n, slack=MAX_MISSING)
                 frames, _ = decode_time_range(path, start, end, expected=n)
                 return frames
 
@@ -288,9 +305,15 @@ class LeRobotReader(Reader):
                     frames = _fit_length(frames, n, name, ep.index)
                 streams[name] = Stream(name, kind, frames, ts.copy())
             elif feat.get("dtype") == "image":
-                if name not in table.column_names:
-                    continue
-                streams[name] = Stream(name, kind, _decode_images(table.column(name)), ts.copy())
+                if whole:
+                    if name not in table.column_names:
+                        continue
+                    images: Any = _decode_images(table.column(name).to_pylist())
+                else:
+                    if name not in _pq().read_schema(ep.data_file).names:
+                        continue
+                    images = _ParquetImages(ep.data_file, name, ep.index, n)
+                streams[name] = Stream(name, kind, images, ts.copy())
             elif name in table.column_names:
                 data = _column(table, name)
                 dtype = np.float32 if data.dtype.kind == "f" else data.dtype
@@ -320,7 +343,7 @@ def _fit_length(
 ) -> npt.NDArray[np.uint8]:
     """Tolerate off-by-one frame counts at file boundaries; refuse larger gaps."""
     diff = frames.shape[0] - n
-    if abs(diff) > 2 or frames.shape[0] == 0:
+    if abs(diff) > MAX_MISSING or frames.shape[0] == 0:
         raise ValueError(
             f"episode {episode}, {name}: decoded {frames.shape[0]} frames, expected {n}"
         )
@@ -330,13 +353,72 @@ def _fit_length(
     return np.concatenate([frames, pad])
 
 
-def _decode_images(col: Any) -> npt.NDArray[np.uint8]:
+def _decode_images(items: list[Any]) -> npt.NDArray[np.uint8]:
     from io import BytesIO
 
     from PIL import Image
 
     out = []
-    for item in col.to_pylist():
+    for item in items:
         raw = item["bytes"] if isinstance(item, dict) else item
         out.append(np.asarray(Image.open(BytesIO(raw)).convert("RGB")))
     return np.stack(out)
+
+
+class _ParquetImages(Frames):
+    """Images stored as PNG or JPEG bytes in a parquet column, of one episode of the file."""
+
+    def __init__(self, file: Path, column: str, episode: int, count: int) -> None:
+        self.file = file
+        self.column = column
+        self.episode = episode
+        first = next(self._items(0, 1), None)
+        shape = _decode_images([first])[0].shape if count and first is not None else (0, 0, 3)
+        super().__init__((count, *shape), np.uint8)
+
+    def _items(self, start: int, stop: int) -> Iterator[Any]:
+        """The encoded images [start, stop) of the episode, one row group's pages at a time."""
+        pf = _pq().ParquetFile(self.file)
+        try:
+            by_episode = "episode_index" in pf.schema_arrow.names
+            columns = [self.column, *(["episode_index"] if by_episode else [])]
+            at = 0  # rows of the episode passed so far
+            for g in range(pf.num_row_groups):
+                if by_episode:
+                    mine = pf.read_row_group(g, columns=["episode_index"]).column(0).to_numpy()
+                    rows = int((mine == self.episode).sum())
+                else:
+                    rows = int(pf.metadata.row_group(g).num_rows)
+                if at + rows <= start:
+                    at += rows
+                    continue
+                for batch in pf.iter_batches(16, row_groups=[g], columns=columns):
+                    col = batch.column(batch.schema.get_field_index(self.column))
+                    if by_episode:
+                        index = batch.column(batch.schema.get_field_index("episode_index"))
+                        col = col.filter(_equal(index, self.episode))
+                    for k in range(max(0, start - at), len(col)):
+                        if at + k >= stop:
+                            return
+                        yield col[k].as_py()
+                    at += len(col)
+                if at >= stop:
+                    return
+        finally:
+            pf.close()
+
+    def read(self, start: int, stop: int) -> npt.NDArray[Any]:
+        if start == stop:
+            return np.empty((0, *self.shape[1:]), dtype=np.uint8)
+        return _decode_images(list(self._items(start, stop)))
+
+    def windows(self, size: int) -> Iterator[npt.NDArray[Any]]:
+        items = self._items(0, len(self))
+        while part := list(itertools.islice(items, size)):
+            yield _decode_images(part)
+
+
+def _equal(column: Any, value: int) -> Any:
+    import pyarrow.compute as pc
+
+    return pc.equal(column, value)

@@ -7,15 +7,15 @@ Low-dim streams are kept whole: they are small, and some checks need dataset-wid
 
 from __future__ import annotations
 
-import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
-from gripstream.schema import Episode, StreamKind
+from gripstream.frames import iter_windows, window_frames
+from gripstream.schema import IMAGE_KINDS, Episode, StreamKind
 
 F64 = npt.NDArray[np.float64]
 _LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
@@ -32,32 +32,47 @@ class CameraSignal:
 
     @classmethod
     def from_frames(cls, chunks: Iterable[npt.NDArray[Any]]) -> CameraSignal:
-        motion: list[npt.NDArray[np.float32]] = []
-        means: list[npt.NDArray[np.float32]] = []
-        stds: list[npt.NDArray[np.float32]] = []
-        prev: npt.NDArray[np.float32] | None = None
+        reducer = _CameraReducer()
         for frames in chunks:
-            if frames.shape[0] == 0:
-                continue
-            h, w = frames.shape[1], frames.shape[2]
-            step = max(1, max(h, w) // 160)  # about 160 px on the long side is plenty
-            small = frames[:, ::step, ::step]
-            if small.ndim == 4 and small.shape[-1] >= 3:
-                grey = small[..., :3].astype(np.float32) @ _LUMA
-            else:
-                grey = small.reshape(small.shape[:3]).astype(np.float32)
-            means.append(grey.mean(axis=(1, 2)).astype(np.float32))
-            stds.append(grey.std(axis=(1, 2)).astype(np.float32))
-            seq = grey if prev is None else np.concatenate([prev[None], grey])
-            if seq.shape[0] > 1:
-                motion.append(np.abs(np.diff(seq, axis=0)).mean(axis=(1, 2)).astype(np.float32))
-            prev = grey[-1]
-        empty = np.zeros(0, dtype=np.float32)
-        return cls(
-            motion=np.concatenate(motion).astype(np.float32) if motion else empty,
-            mean=np.concatenate(means).astype(np.float32) if means else empty,
-            std=np.concatenate(stds).astype(np.float32) if stds else empty,
+            reducer.add(frames)
+        return reducer.signal()
+
+
+class _CameraReducer:
+    """`CameraSignal` of frames that come in parts, in order."""
+
+    def __init__(self) -> None:
+        self._motion: list[npt.NDArray[np.float32]] = []
+        self._means: list[npt.NDArray[np.float32]] = []
+        self._stds: list[npt.NDArray[np.float32]] = []
+        self._prev: npt.NDArray[np.float32] | None = None
+
+    def add(self, frames: npt.NDArray[Any]) -> None:
+        if frames.shape[0] == 0:
+            return
+        h, w = frames.shape[1], frames.shape[2]
+        step = max(1, max(h, w) // 160)  # about 160 px on the long side is plenty
+        small = frames[:, ::step, ::step]
+        if small.ndim == 4 and small.shape[-1] >= 3:
+            grey = small[..., :3].astype(np.float32) @ _LUMA
+        else:
+            grey = small.reshape(small.shape[:3]).astype(np.float32)
+        self._means.append(grey.mean(axis=(1, 2)).astype(np.float32))
+        self._stds.append(grey.std(axis=(1, 2)).astype(np.float32))
+        seq = grey if self._prev is None else np.concatenate([self._prev[None], grey])
+        if seq.shape[0] > 1:
+            step_change = np.abs(np.diff(seq, axis=0)).mean(axis=(1, 2))
+            self._motion.append(step_change.astype(np.float32))
+        self._prev = grey[-1].copy()
+
+    def signal(self) -> CameraSignal:
+        return CameraSignal(
+            motion=_joined(self._motion), mean=_joined(self._means), std=_joined(self._stds)
         )
+
+
+def _joined(parts: list[npt.NDArray[np.float32]]) -> npt.NDArray[np.float32]:
+    return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, dtype=np.float32)
 
 
 @dataclass
@@ -69,26 +84,34 @@ class DepthSignal:
 
     @classmethod
     def from_frames(cls, chunks: Iterable[npt.NDArray[Any]]) -> DepthSignal:
-        valid: list[npt.NDArray[np.float32]] = []
-        median: list[npt.NDArray[np.float32]] = []
+        reducer = _DepthReducer()
         for frames in chunks:
-            if frames.shape[0] == 0:
-                continue
-            h, w = frames.shape[1], frames.shape[2]
-            step = max(1, max(h, w) // 160)
-            small = frames[:, ::step, ::step].astype(np.float32)
-            ok = np.isfinite(small) & (small > 0)
-            valid.append(ok.mean(axis=(1, 2)).astype(np.float32))
-            masked = np.where(ok, small, np.nan)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)  # all-invalid frames
-                med = np.nan_to_num(np.nanmedian(masked.reshape(masked.shape[0], -1), axis=1))
-            median.append(med.astype(np.float32))
-        empty = np.zeros(0, dtype=np.float32)
-        return cls(
-            valid=np.concatenate(valid) if valid else empty,
-            median=np.concatenate(median) if median else empty,
-        )
+            reducer.add(frames)
+        return reducer.signal()
+
+
+class _DepthReducer:
+    """`DepthSignal` of frames that come in parts, in order."""
+
+    def __init__(self) -> None:
+        self._valid: list[npt.NDArray[np.float32]] = []
+        self._median: list[npt.NDArray[np.float32]] = []
+
+    def add(self, frames: npt.NDArray[Any]) -> None:
+        if frames.shape[0] == 0:
+            return
+        h, w = frames.shape[1], frames.shape[2]
+        step = max(1, max(h, w) // 160)
+        small = frames[:, ::step, ::step].astype(np.float32)
+        ok = np.isfinite(small) & (small > 0)
+        self._valid.append(ok.mean(axis=(1, 2)).astype(np.float32))
+        masked = np.where(ok, small, np.nan)
+        masked[~ok.any(axis=(1, 2))] = 0.0  # frames without any valid depth count as 0
+        med = np.nanmedian(masked.reshape(masked.shape[0], -1), axis=1)
+        self._median.append(med.astype(np.float32))
+
+    def signal(self) -> DepthSignal:
+        return DepthSignal(valid=_joined(self._valid), median=_joined(self._median))
 
 
 @dataclass
@@ -121,17 +144,57 @@ def _as_2d(data: npt.NDArray[Any]) -> F64 | None:
     return np.asarray(data, dtype=np.float64).reshape(data.shape[0], -1)
 
 
-def _chunks(frames: npt.NDArray[Any]) -> Iterator[npt.NDArray[Any]]:
-    for start in range(0, frames.shape[0], CAMERA_CHUNK):
-        yield frames[start : start + CAMERA_CHUNK]
+class SignalTap:
+    """The signals of an episode whose images are being read for something else, such as packing:
+    give `watch` every window of its camera and depth streams, in order within a stream."""
+
+    def __init__(self, episode: Episode, video: bool = True) -> None:
+        self._signals = _plain_signals(episode, None)
+        self._reducers: dict[str, _CameraReducer | _DepthReducer] = {}
+        if video:
+            for name, s in episode.streams.items():
+                if s.kind in IMAGE_KINDS:
+                    camera = s.kind is StreamKind.CAMERA
+                    self._reducers[name] = _CameraReducer() if camera else _DepthReducer()
+        self.watch = self._window if self._reducers else None  # None: needs no images
+
+    def _window(self, name: str, frames: npt.NDArray[Any]) -> None:
+        reducer = self._reducers.get(name)
+        if reducer is not None:
+            reducer.add(frames)
+
+    def signals(self, position: int) -> EpisodeSignals:
+        """What `from_episode` gives, once every window has been seen."""
+        sig = self._signals
+        sig.position = position
+        for name, reducer in self._reducers.items():
+            if isinstance(reducer, _CameraReducer):
+                sig.cameras[name] = reducer.signal()
+            else:
+                sig.depth[name] = reducer.signal()
+        return sig
 
 
 def from_episode(
     episode: Episode, position: int, video: bool = True, names: dict[str, list[str]] | None = None
 ) -> EpisodeSignals:
-    """Signals from an in-memory episode (any reader, or `pack --check`)."""
+    """Signals from an episode of any reader. Image streams are read in windows."""
+    tap = SignalTap(episode, video)
+    if tap.watch is not None:
+        for name, s in episode.streams.items():
+            if s.kind in IMAGE_KINDS:
+                for frames in iter_windows(s.data, window_frames(s.data)):
+                    tap.watch(name, frames)
+    sig = tap.signals(position)
+    if names:
+        sig.names = dict(names)
+    return sig
+
+
+def _plain_signals(episode: Episode, names: dict[str, list[str]] | None) -> EpisodeSignals:
+    """The signals of an episode without those of its images."""
     sig = EpisodeSignals(
-        position=position,
+        position=0,
         index=episode.index,
         task=episode.task,
         kinds={n: s.kind for n, s in episode.streams.items()},
@@ -141,14 +204,8 @@ def from_episode(
         names=dict(names or _names_from_metadata(episode.metadata)),
     )
     for name, s in episode.streams.items():
-        if s.kind is StreamKind.CAMERA:
-            if video:
-                sig.cameras[name] = CameraSignal.from_frames(_chunks(s.data))
-        elif s.kind is StreamKind.DEPTH:
-            if video:
-                sig.depth[name] = DepthSignal.from_frames(_chunks(s.data))
-        elif s.kind is StreamKind.POINTS:
-            continue  # large and unstructured: only timestamps are checked
+        if s.kind in (*IMAGE_KINDS, StreamKind.POINTS):
+            continue  # points are large and unstructured: only their timestamps are checked
         else:
             arr = _as_2d(s.data)
             if arr is not None:

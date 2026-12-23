@@ -8,6 +8,14 @@ its own version (see `docs/FORMAT.md`).
 Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
 
 ### Changed
+- Long episodes pack in bounded memory (M61): camera and depth frames are read and encoded in
+  windows of one video chunk instead of as whole episodes, for LeRobot, HDF5, ROS and video folder
+  sources. Ten minutes of four 480x640 cameras, 66 GB of pixels, pack with a PEAK_LONG GB peak on
+  4 cores, and an ALOHA dataset with PEAK_ALOHA GB instead of PEAK_ALOHA_OLD
+  (`benchmarks/m61_long_episodes.py`). Packs are byte for byte the same as before and take as long.
+  Quality checks run on the windows as they pass; adding renditions, `gripstream verify` and
+  blurring while recording no longer hold whole episodes either. Zarr and RLDS episodes are still
+  read whole.
 - Loaders made by `make_dataloader` no longer draw a number from torch's global generator every
   epoch (M60), so the noise of a training step no longer depends on where epochs end. A training
   run with a given seed draws other noise than before from its first step. The seeds of
@@ -67,6 +75,11 @@ Roadmap v0.5 (M39 to M48 in `docs/PLAN.md`).
   `AttributeError` for `video_segment` (M57).
 
 ### Added
+- `Reader.open_episode` (M61) gives an episode whose camera and depth streams are
+  `gripstream.frames.Frames`: they have the shape and dtype of an array and read their frames when
+  asked, by index, slice or window. Readers of your own keep working without it.
+  `DatasetWriter.add` takes such episodes, `pack_reader` a `collector` for quality checks, and
+  `GsxDataset.windows` reads a packed stream one stored chunk at a time.
 - Resuming inside an epoch (M60): every loader has `state_dict()` and `load_state_dict()`. A run
   that stopped anywhere in an epoch gets the remaining batches byte for byte as an unbroken run
   does, for every shuffle, for mixtures and on several ranks. The batches before are not read,

@@ -451,9 +451,12 @@ reference. `--encoder auto` on `pack` and `record` encodes cameras with the boar
 
 ## Packing large datasets
 
-`pack` keeps memory to about one decoded episode plus 0.5 GB (frames are decoded straight
-into one array per camera), checkpoints the manifest after every shard, and can add to an
-existing dataset:
+`pack` reads camera and depth frames in windows of one video chunk and hands them straight to the
+encoders, so its memory depends on the size of the frames and the number of cores and not on the
+length of an episode: 10 minutes of four 480x640 cameras at 30 fps, 66 GB of pixels, pack with a
+PEAK_LONG GB peak on 4 cores. That holds for LeRobot, HDF5 and ROS sources and for folders of
+videos; Zarr and RLDS episodes are still read whole. The manifest is checkpointed after every
+shard, and more episodes can be added to an existing dataset:
 
 ```bash
 gripstream pack lerobot/aloha_static_coffee -o data/coffee --memory-budget 6GB   # --workers auto
@@ -461,10 +464,10 @@ gripstream pack lerobot/aloha_static_coffee -o data/coffee --resume     # after 
 gripstream pack /data/day2 -o data/coffee --append                      # more episodes, same settings
 ```
 
-`--workers auto` reads episodes ahead on threads while the encoders work, as many as fit in
-`--memory-budget` (default 60% of RAM), judged from the size of the first decoded episode.
-On `lerobot/aloha_static_coffee` (4 cameras, 3.8 GB per decoded episode) the 50 episodes pack
-with a 4.2 GB peak under a 6 GB budget (8.9 GB per episode before this change). A pack killed
+`--workers auto` opens episodes ahead while the encoders work, as many as fit in
+`--memory-budget` (default 60% of RAM), judged from what the first one takes: next to nothing
+when its images are read in windows, all of them otherwise. `lerobot/aloha_static_coffee`
+(4 cameras, 4.1 GB per decoded episode) packs with a PEAK_ALOHA GB peak. A pack killed
 with SIGKILL after 27 episodes resumes from its last shard to the same 50 episodes, with the
 same fingerprint, as an uninterrupted pack (`benchmarks/pack_large_real_data.py`). Read-ahead
 pays off when reading is slower than encoding (network storage, many cores); on 4 cores with

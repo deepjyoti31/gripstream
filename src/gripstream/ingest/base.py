@@ -21,7 +21,8 @@ class Reader(ABC):
     """Reads one source dataset as a sequence of `Episode` objects.
 
     Readers are lazy: `read_episode` loads one episode at a time, so datasets larger than RAM
-    can be packed episode by episode.
+    can be packed episode by episode, and `open_episode` leaves the images of an episode to be
+    read in windows, so an episode can be larger than RAM too.
     """
 
     format_name: str = "unknown"
@@ -32,6 +33,12 @@ class Reader(ABC):
 
     @abstractmethod
     def read_episode(self, index: int) -> Episode: ...
+
+    def open_episode(self, index: int) -> Episode:
+        """`read_episode` without its images: camera and depth streams may hold
+        `gripstream.frames.Frames`, which read them in windows when asked. Readers that cannot do
+        that return the whole episode."""
+        return self.read_episode(index)
 
     @property
     def name(self) -> str:
@@ -48,7 +55,7 @@ class Reader(ABC):
         """Dataset spec inferred from the first episode."""
         if self.num_episodes == 0:
             raise ValueError(f"{self.name}: no episodes found")
-        spec = DatasetSpec.from_episode(self.name, self.read_episode(0), self.format_name)
+        spec = DatasetSpec.from_episode(self.name, self.open_episode(0), self.format_name)
         spec.num_episodes = self.num_episodes
         return spec
 

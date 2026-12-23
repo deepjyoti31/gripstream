@@ -49,10 +49,9 @@ the system Python if you prefer it to uv's.
 The CPU and the GPU share the board's memory, and the desktop, the GPU driver and any CUDA
 process take a good part of it. On Jetson boards `gripstream pack` therefore plans its
 read-ahead (`--workers auto`) within the smaller of half the physical memory and three
-quarters of what is free when it starts: about 3.5 GB on an 8 GB Xavier NX. That packs one
-large camera episode at a time (an ALOHA episode, four 480x640 cameras and 1100 frames,
-decodes to 3.8 GB and peaks at about 4.1 GB while it packs) and reads small episodes ahead
-on the other cores. Ordinary machines keep the 60% of RAM default. `--memory-budget` sets
+quarters of what is free when it starts: about 3.5 GB on an 8 GB Xavier NX. Camera and depth
+frames are read in windows (see [Packing](packing.md)), so an ALOHA episode that decodes to 4.1 GB
+stays within it. Sources that are read whole, Zarr and RLDS, pack one such episode at a time. Ordinary machines keep the 60% of RAM default. `--memory-budget` sets
 it by hand.
 
 To leave more memory for packing on an 8 GB board:

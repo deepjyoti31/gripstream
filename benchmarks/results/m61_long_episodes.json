@@ -1,0 +1,11 @@
+{
+ "long": {
+  "minutes": 10,
+  "cameras": 4,
+  "decoded_gb": 66.4,
+  "s": 261.1,
+  "peak_gb": 1.69,
+  "frames": 18000,
+  "pack_mb": 33.0
+ }
+}

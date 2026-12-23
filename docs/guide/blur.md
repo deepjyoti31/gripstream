@@ -40,7 +40,7 @@ counts, so `gripstream log` shows that a dataset was blurred and with which sett
 
 ## Blurring at record time
 
-`gripstream record --blur faces` (or `faces+people`) blurs each episode in memory before it
+`gripstream record --blur faces` (or `faces+people`) blurs each episode as it is read back, before it
 is packed, so raw faces never reach the disk.
 
 ## Measured on DROID
