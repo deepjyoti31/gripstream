@@ -28,5 +28,126 @@
    "fresh_s": 0.0,
    "resumed_s": 5.4
   }
+ },
+ "batches": {
+  "interleave": {
+   "batches": 118,
+   "stopped_after": 70,
+   "remaining_identical": true
+  },
+  "chunk": {
+   "batches": 118,
+   "stopped_after": 70,
+   "remaining_identical": true
+  },
+  "block": {
+   "batches": 116,
+   "stopped_after": 69,
+   "remaining_identical": true
+  },
+  "global": {
+   "batches": 116,
+   "stopped_after": 69,
+   "remaining_identical": true
+  },
+  "none": {
+   "batches": 116,
+   "stopped_after": 69,
+   "remaining_identical": true
+  },
+  "mixture interleave": {
+   "batches": 116,
+   "stopped_after": 69,
+   "remaining_identical": true
+  },
+  "mixture block": {
+   "batches": 116,
+   "stopped_after": 69,
+   "remaining_identical": true
+  },
+  "interleave, rank 0 of 2": {
+   "batches": 60,
+   "stopped_after": 36,
+   "remaining_identical": true
+  },
+  "interleave, rank 1 of 2": {
+   "batches": 60,
+   "stopped_after": 36,
+   "remaining_identical": true
+  },
+  "block, rank 0 of 2": {
+   "batches": 58,
+   "stopped_after": 34,
+   "remaining_identical": true
+  },
+  "block, rank 1 of 2": {
+   "batches": 58,
+   "stopped_after": 34,
+   "remaining_identical": true
+  },
+  "mixture interleave, rank 0 of 2": {
+   "batches": 58,
+   "stopped_after": 34,
+   "remaining_identical": true
+  },
+  "mixture interleave, rank 1 of 2": {
+   "batches": 58,
+   "stopped_after": 34,
+   "remaining_identical": true
+  }
+ },
+ "first_batch": {
+  "interleave": {
+   "fresh_s": 1.73,
+   "resumed_s": 1.67,
+   "later_by_s": -0.06
+  },
+  "chunk": {
+   "fresh_s": 2.17,
+   "resumed_s": 1.95,
+   "later_by_s": -0.22
+  },
+  "block": {
+   "fresh_s": 2.32,
+   "resumed_s": 2.32,
+   "later_by_s": 0.0
+  },
+  "global": {
+   "fresh_s": 2.34,
+   "resumed_s": 2.29,
+   "later_by_s": -0.05
+  },
+  "none": {
+   "fresh_s": 1.68,
+   "resumed_s": 1.67,
+   "later_by_s": -0.01
+  },
+  "mixture interleave": {
+   "fresh_s": 5.57,
+   "resumed_s": 5.44,
+   "later_by_s": -0.14
+  },
+  "mixture block": {
+   "fresh_s": 6.05,
+   "resumed_s": 6.22,
+   "later_by_s": 0.18
+  }
+ },
+ "training": {
+  "interleave, 1 process": {
+   "steps": 45,
+   "resumed_after_step": 30,
+   "identical_losses": true
+  },
+  "global, 1 process": {
+   "steps": 45,
+   "resumed_after_step": 30,
+   "identical_losses": true
+  },
+  "interleave, 2 processes": {
+   "steps": 45,
+   "resumed_after_step": 30,
+   "identical_losses": true
+  }
  }
 }

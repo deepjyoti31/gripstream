@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -234,62 +235,79 @@ def planning() -> dict[str, Any]:
     return res
 
 
+def kill_all(pid: int) -> None:
+    """SIGKILL a process and everything it started. A process group is not enough: torchrun
+    gives each of its processes a session of its own, and they would train on."""
+    table = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True).stdout
+    parents = [tuple(map(int, line.split())) for line in table.splitlines()]
+    tree = [pid]
+    for p in tree:
+        tree += [child for child, parent in parents if parent == p]
+    for p in tree:
+        try:
+            os.kill(p, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def train_twice(data: Path, work: Path, ranks: int, shuffle: str, steps: int) -> dict[str, Any]:
+    """An unbroken run against one that is killed and started again."""
+    every = steps // 3
+    work.mkdir()
+
+    def start(name: str) -> subprocess.Popen[bytes]:
+        cmd = [sys.executable]
+        if ranks > 1:
+            cmd += ["-m", "torch.distributed.run", "--nproc-per-node", str(ranks)]
+            cmd += ["--master-port", "29617"]
+        cmd += [str(HERE.parent / "examples" / "train_diffusion.py"), "--data", f"gsx:{data}"]
+        cmd += ["--shuffle", shuffle, "--steps", str(steps), "--resume-every", str(every)]
+        cmd += ["--batch-size", "16", "--workers", "1", "--threads", "1", "--device", "cpu"]
+        cmd += ["--save", str(work / f"{name}.pt"), "--log", str(work / f"{name}.jsonl")]
+        out = (work / f"{name}.out").open("a")
+        return subprocess.Popen(cmd, stdout=out, stderr=out)
+
+    def finish(name: str) -> list[float]:
+        if start(name).wait():
+            raise SystemExit((work / f"{name}.out").read_text())
+        rows = [json.loads(x) for x in (work / f"{name}.jsonl").read_text().splitlines()]
+        assert [r["step"] for r in rows] == list(range(1, steps + 1))
+        return [r["loss"] for r in rows]
+
+    whole = finish("whole")
+    cut = start("cut")
+    log = work / "cut.jsonl"  # written out at every checkpoint
+    while not log.exists() or len(log.read_text().splitlines()) < 2 * every:
+        if cut.poll() is not None:
+            raise SystemExit((work / "cut.out").read_text())
+        time.sleep(0.2)
+    time.sleep(3)
+    assert cut.poll() is None, "the run ended before it was killed; use more --steps"
+    kill_all(cut.pid)
+    cut.wait()
+    again = finish("cut")
+    assert f"resuming after step {2 * every}" in (work / "cut.out").read_text()
+    return {"steps": steps, "resumed_after_step": 2 * every, "identical_losses": again == whole}
+
+
 def training(pusht: Path, steps: int) -> dict[str, Any]:
     from gripstream.tools import subset
 
-    every = steps // 3
-    res = {}
-    with tempfile.TemporaryDirectory() as d:
-        work = Path(d)
-        subset(pusht, work / "data", list(range(8)))
-
-        def start(name: str, ranks: int, shuffle: str) -> subprocess.Popen[bytes]:
-            cmd = [sys.executable, "-m", "torch.distributed.run", "--nproc-per-node", str(ranks)]
-            cmd += ["--master-port", "29617"]
-            cmd = cmd if ranks > 1 else [sys.executable]
-            cmd += [str(HERE.parent / "examples" / "train_diffusion.py")]
-            cmd += ["--data", f"gsx:{work / 'data'}", "--shuffle", shuffle, "--steps", str(steps)]
-            cmd += ["--batch-size", "16", "--workers", "1", "--threads", "1", "--device", "cpu"]
-            cmd += ["--resume-every", str(every), "--save", str(work / f"{name}.pt")]
-            cmd += ["--log", str(work / f"{name}.jsonl")]
-            out = (work / f"{name}.out").open("a")
-            return subprocess.Popen(cmd, stdout=out, stderr=out, start_new_session=True)
-
-        def losses(name: str) -> list[float]:
-            rows = [json.loads(x) for x in (work / f"{name}.jsonl").read_text().splitlines()]
-            assert [r["step"] for r in rows] == list(range(1, len(rows) + 1))
-            return [r["loss"] for r in rows]
-
-        def finish(p: subprocess.Popen[bytes], name: str) -> None:
-            if p.wait():
-                raise SystemExit((work / f"{name}.out").read_text())
-
-        for ranks, shuffle in ((1, "interleave"), (1, "global"), (2, "interleave")):
-            whole = start("whole", ranks, shuffle)
-            finish(whole, "whole")
-            cut = start("cut", ranks, shuffle)
-            log = work / "cut.jsonl"  # written out at every checkpoint
-            while not log.exists() or len(log.read_text().splitlines()) < 2 * every:
-                if cut.poll() is not None:
-                    raise SystemExit((work / "cut.out").read_text())
-                time.sleep(0.2)
-            time.sleep(3)
-            assert cut.poll() is None, "the run ended before it was killed; use more --steps"
-            os.killpg(cut.pid, signal.SIGKILL)
-            cut.wait()
-            time.sleep(1)
-            finish(start("cut", ranks, shuffle), "cut")
-            a, b = losses("whole"), losses("cut")
-            name = f"{shuffle}, {ranks} process{'es' if ranks > 1 else ''}"
-            resumed = f"resuming after step {2 * every}" in (work / "cut.out").read_text()
-            res[name] = {
-                "steps": len(a),
-                "resumed_after_step": 2 * every if resumed else None,
-                "identical_losses": a == b and len(a) == steps,
-            }
-            print("training,", name, res[name], flush=True)
-            for f in work.glob("*.*"):
-                f.unlink()
+    cases = {
+        "interleave, 1 process": (1, "interleave"),
+        "global, 1 process": (1, "global"),
+        "interleave, 2 processes": (2, "interleave"),
+    }
+    with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(len(cases)) as pool:
+        data = Path(d) / "data"
+        subset(pusht, data, list(range(8)))
+        jobs = {
+            name: pool.submit(train_twice, data, Path(d) / str(i), *case, steps)
+            for i, (name, case) in enumerate(cases.items())
+        }
+        res = {name: job.result() for name, job in jobs.items()}
+    for name, r in res.items():
+        print("training,", name, r, flush=True)
     return res
 
 
