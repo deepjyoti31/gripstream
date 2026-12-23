@@ -319,7 +319,7 @@ class VideoFrames(Frames):
         got = 0
         with _av().open(str(self.path)) as container:
             stream = container.streams.video[0]
-            stream.codec_context.thread_type = "AUTO"
+            stream.codec_context.thread_count = 1  # callers read several parts at once
             if len(want) and int(want[0]) > 0:
                 container.seek(int(want[0]), stream=stream, backward=True, any_frame=False)
             for frame in container.decode(stream) if len(want) else ():

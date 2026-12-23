@@ -9,12 +9,13 @@ resident memory (`VmHWM`).
 
 - **long**: one LeRobot episode of 10 minutes with 4 cameras at 480x640 and 30 fps, 66 GB of
   pixels, packed with the default settings. Its videos are SO-101 footage, repeated;
-- **hdf5**: an ALOHA-style HDF5 episode with 2 uncompressed cameras at 480x640 and 50 fps, of 1
-  and of 4 minutes (8 and 33 GB with `--hdf5-cameras 2`; 1 camera by default);
+- **hdf5**: an ALOHA-style HDF5 episode, `--hdf5-cameras` raw 480x640 streams at 50 fps, of 1
+  and of 4 minutes;
 - **same**: SO-101 and ALOHA packed with FFV1 from episodes read whole, and from windows: the
   fingerprints, and whether the shards are the same byte for byte;
 - **speed**: seconds to pack SO-101, ALOHA and pusht with FFV1 and with the default AV1, against
-  `--baseline`, the `src` folder of a checkout from before M61, in the order A B B A.
+  `--baseline`, the `src` folder of a checkout from before M61, in the order A B B A, and the
+  CPU time of each, which other programs on the machine disturb less.
 
 Results go to `benchmarks/results/m61_long_episodes.json`.
 """
@@ -25,6 +26,7 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 import shutil
 import statistics
 import subprocess
@@ -61,6 +63,7 @@ def child(job: dict[str, Any]) -> dict[str, Any]:
         budget = default_memory_budget()
         m = pack_reader(reader, out, opts, positions=range(n), memory_budget=budget)
     seconds = time.perf_counter() - t
+    used = resource.getrusage(resource.RUSAGE_SELF)
     shards = hashlib.sha256()
     for f in sorted((out / "shards").iterdir()):
         with f.open("rb") as fh:
@@ -72,6 +75,7 @@ def child(job: dict[str, Any]) -> dict[str, Any]:
     shutil.rmtree(out)
     return {
         "s": round(seconds, 1),
+        "cpu_s": round(used.ru_utime + used.ru_stime, 1),
         "peak_gb": round(int(peak) * 1024 / 1e9, 2),
         "frames": m["num_frames"],
         "pack_mb": round(size / 1e6, 1),
@@ -239,7 +243,7 @@ def speed(args: argparse.Namespace) -> dict[str, Any]:
     res = {}
     for name, source, n in (
         ("so101", args.so101, args.episodes),
-        ("aloha", args.aloha, 4),
+        ("aloha", args.aloha, 6),
         ("pusht", args.pusht, 0),
     ):
         for codec in ("ffv1", "av1"):
@@ -247,11 +251,14 @@ def speed(args: argparse.Namespace) -> dict[str, Any]:
             got: dict[str, list[dict[str, Any]]] = {"new": [], "before": []}
             for which in ("new", "before", "before", "new") * args.rounds:
                 got[which].append(run(args.baseline if which == "before" else None, **job))
-            s = {k: statistics.median(r["s"] for r in v) for k, v in got.items()}
+            wall = {k: statistics.mean(r["s"] for r in v) for k, v in got.items()}
+            cpu = {k: statistics.mean(r["cpu_s"] for r in v) for k, v in got.items()}
             res[f"{name} {codec}"] = {
                 "episodes": n or "all",
                 "s": {k: [r["s"] for r in v] for k, v in got.items()},
-                "ratio": round(s["new"] / s["before"], 3),
+                "cpu_s": {k: [r["cpu_s"] for r in v] for k, v in got.items()},
+                "ratio": round(wall["new"] / wall["before"], 3),
+                "cpu_ratio": round(cpu["new"] / cpu["before"], 3),
                 "peak_gb": {k: max(r["peak_gb"] for r in v) for k, v in got.items()},
                 "same_shards": len({r["shards"] for v in got.values() for r in v}) == 1,
             }
@@ -273,7 +280,7 @@ def main() -> None:
     ap.add_argument("--minutes", type=float, default=10)
     ap.add_argument("--hdf5-cameras", type=int, default=1)
     ap.add_argument("--episodes", type=int, default=16, help="of SO-101")
-    ap.add_argument("--rounds", type=int, default=1)
+    ap.add_argument("--rounds", type=int, default=2, help="of A B B A")
     ap.add_argument("--only", choices=["long", "hdf5", "same", "speed"])
     ap.add_argument("--child", help=argparse.SUPPRESS)
     args = ap.parse_args()
