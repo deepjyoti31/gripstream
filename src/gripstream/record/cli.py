@@ -207,7 +207,10 @@ def record_cmd(
     given = profile is not None or codec is not None or crf is not None
     opts = (
         PackOptions(  # live recording stays on H.264: fast enough to keep up, and Jetson NVENC
-            profile=profile or "", codec=codec or "h264", crf=-1 if crf is None else crf
+            profile=profile or "",
+            codec=codec or "h264",
+            crf=-1 if crf is None else crf,
+            min_psnr=0.0,  # checking every frame would take time from the recording
         )
         if given or not (out / "manifest.json").exists()
         else None

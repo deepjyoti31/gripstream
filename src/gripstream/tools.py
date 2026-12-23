@@ -27,6 +27,7 @@ from typing import Any
 
 from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.evals.sidecar import remap_evals
+from gripstream.format.floor import stream_quality
 from gripstream.format.reader import GsxDataset
 from gripstream.format.shard import FORMAT_VERSION, ShardFileWriter, read_parts
 from gripstream.influence.sidecar import remap_influence
@@ -246,13 +247,23 @@ def _check_compatible(
         common_r = {
             k: v
             for k, v in (sp.get("renditions") or {}).items()
-            if all((other[n].get("renditions") or {}).get(k) == v for other in specs[1:])
+            if all(_same_rendition((other[n].get("renditions") or {}).get(k), v) for other in specs)
         }
         if common_r:
             sp["renditions"] = common_r
         else:
             sp.pop("renditions", None)
+        for key in ("crf", "worst_psnr"):  # of cameras packed with a quality floor
+            values = [other[n][key] for other in specs if key in other[n]]
+            if len(values) == len(specs):
+                sp[key] = min(values)
+            else:
+                sp.pop(key, None)
     return out
+
+
+def _same_rendition(a: dict[str, Any] | None, b: dict[str, Any]) -> bool:
+    return a is not None and (a["shape"], a.get("mode")) == (b["shape"], b.get("mode"))
 
 
 def _pack_info(sources: Sequence[Source]) -> dict[str, Any]:
@@ -260,6 +271,11 @@ def _pack_info(sources: Sequence[Source]) -> dict[str, Any]:
     first = dict(packs[0])
     if any(p != packs[0] for p in packs[1:]):
         first["mixed"] = True  # episodes keep their own codec settings in the shard footers
+    floors = [float(p.get("min_psnr") or 0.0) for p in packs]
+    if "min_psnr" in first:  # only what holds for every source
+        first["min_psnr"] = min(floors)
+        if not first["min_psnr"]:
+            del first["min_psnr"]
     return first
 
 
@@ -519,11 +535,18 @@ def write_episodes(
     return manifest
 
 
-def _encode_like(frames: Any, meta: dict[str, Any], pack: dict[str, Any], fps: float) -> bytes:
+def _encode_like(
+    frames: Any,
+    meta: dict[str, Any],
+    pack: dict[str, Any],
+    fps: float,
+    quality: tuple[int, float] | None = None,
+) -> bytes:
     """Encode decoded samples the way a stream (or rendition) with footer `meta` stores them.
 
     Depth is stored losslessly (value tables or 16-bit) where it fits, else with the
-    dataset's own quantisation step; camera frames go through the same video codec again.
+    dataset's own quantisation step; camera frames go through the same video codec again, at
+    the stream's CRF and quality floor (`quality`, from `format.floor.stream_quality`).
     """
     import numpy as np
 
@@ -556,14 +579,14 @@ def _encode_like(frames: Any, meta: dict[str, Any], pack: dict[str, Any], fps: f
             return _depth_chunk(frames, _DepthPlan("table"), fps)[0]
         except ValueError:
             return _depth_chunk(frames, depth_plan(meta, pack), fps)[0]
-    from gripstream.video import encode_packets
+    from gripstream.format.floor import encode_above
+    from gripstream.format.writer import _even
 
     t, h, w, _ = frames.shape
     codec = str(meta.get("codec") or pack.get("codec") or "h264")
-    if codec != "ffv1" and (h % 2 or w % 2):
-        frames = np.pad(frames, ((0, 0), (0, h % 2), (0, w % 2), (0, 0)), mode="edge")
-    crf = int(pack.get("crf", 23))
-    return encode_packets(np.ascontiguousarray(frames), fps, codec, crf, t, 1)
+    crf, floor = quality or (int(pack.get("crf", 23)), 0.0)
+    coded = np.ascontiguousarray(_even(frames, codec))
+    return encode_above(coded, fps, codec, crf, t, floor, (h, w)).data
 
 
 def _cut_chunks(
@@ -590,7 +613,8 @@ def _cut_chunks(
         if a == start and b == start + count:
             data = ds._pread(src_shard, off, ln)
         else:
-            data = _encode_like(ds.read(pos, read_name, a, b), meta, pack, fps)
+            quality = stream_quality(ds.manifest, read_name)
+            data = _encode_like(ds.read(pos, read_name, a, b), meta, pack, fps, quality)
         hasher.update(data)
         new_off, new_len = shard.append(data, read_parts(meta["kind"], meta, data))
         out.append([new_off, new_len, a - lo, b - a])

@@ -344,7 +344,8 @@ def encode_packets(
     ctx.options = _options(encoder, crf, gop or max(t, 1), threads)
     packets: list[bytes] = []
     for i in range(t):
-        vf = av.VideoFrame.from_ndarray(np.ascontiguousarray(frames[i]), format="rgb24")
+        # wrapped, not copied: the conversion below makes the encoder's own frame
+        vf = av.VideoFrame.from_numpy_buffer(np.ascontiguousarray(frames[i]), format="rgb24")
         vf = vf.reformat(format=pix_fmt, interpolation=BITEXACT_SWS)
         vf.pts = i
         packets.extend(bytes(p) for p in ctx.encode(vf))

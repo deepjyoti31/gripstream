@@ -614,6 +614,14 @@ are independent of the rest.
     training runs on pusht, where the held-out loss on the default pack is within 1.5 percent of
     a lossless pack over 3 seeds. M40 found that CPU-trained runs can be too noisy to separate
     arms: if CRF 48 and lossless cannot be told apart either, keep the floor and repeat on a GPU.
+    (done on CPU, GPU repeat open; `benchmarks/m59_quality_floor.py` and
+    `m59_quality_training.py`: the default floor is 35 dB, since at 36 up to 27 percent of the
+    chunks of ALOHA's wrist cameras need a second pass, which is too slow. The worst random
+    frames are 35.2, 36.8 and 35.3 dB, packs are 0.83x, 0.33x and 0.42x the size of H.264's, and
+    packing takes 1.10x, 1.07x and 1.14x as long. Every chunk is checked, not only the probed
+    ones: quality varies too much inside a dataset for a few probes to promise a floor. Held-out
+    loss at 35 dB is 0.2 percent above lossless over 3 seeds, but CRF 48 is at 0.8 and cannot be
+    told apart from lossless either, so the runs do not show that the floor is needed)
 61. **M60 Resume inside an epoch.** Every loader gets `state_dict()` and `load_state_dict()`:
     seed, epoch, shuffle settings, dataset fingerprint and the number of batches handed to the
     training loop (not those prefetched). Loading refuses a different dataset, worker count or

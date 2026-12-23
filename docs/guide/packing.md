@@ -26,6 +26,33 @@ Depth images pack losslessly as 16-bit FFV1 (`--depth-codec`, `--depth-unit`,
 `--rendition 224x224` also stores every camera and depth stream at the training size; see
 [Training-resolution renditions](renditions.md).
 
+## Video quality
+
+The same CRF gives very different quality on different footage: AV1's default of 48 keeps
+640x480 cameras near 36 dB at worst, but drops to 30 dB on pusht's 96x96 images. So AV1 packs have
+a quality floor instead of a fixed setting. Every camera starts at the highest CRF, up to 48,
+that suits the first episode, every chunk is compared with its source as it is packed, and
+chunks with a frame below 35 dB are encoded again at a lower CRF. `pack` and `info` say what
+came out:
+
+```
+quality floor 35 dB: observation.image crf 35 (worst frame 35.0 dB)
+```
+
+- `--min-psnr 38` sets another floor, `--min-psnr 0` none. It works with `--codec h264` and
+  `h265` too, which have no floor by default.
+- `--crf 40` alone uses that CRF as it is. With `--min-psnr` it is the highest CRF to use.
+- Footage that already holds the floor at CRF 48 is stored just as without one. The comparison
+  takes 7 to 14% of the packing time.
+- 4:2:0 video cannot hold every image: sharp edges between saturated colours lose detail at any
+  CRF. Such frames are asked to come within 1 dB of what the format can do. Use
+  `--codec ffv1` where every pixel counts.
+- 35 dB is a cautious default. In short training runs on pusht, neither 35 dB nor plain CRF 48
+  could be told apart from lossless video ([numbers](../benchmarks.md#quality-floor-m59)), so
+  `--crf 48` is worth a try where size matters most.
+- `--append`, `--resume`, `--distributed`, renditions and the dataset tools keep a dataset's
+  floor. Live recording has none, because the check would take time from the recording.
+
 ## Distributed packing
 
 `--distributed local|slurm|ray` packs a source on many worker processes that share the
