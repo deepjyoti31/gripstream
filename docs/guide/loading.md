@@ -4,7 +4,7 @@
 from gripstream.loader import GsxTorchDataset, make_dataloader
 
 ds = GsxTorchDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8")
-loader = make_dataloader(ds, batch_size=64, num_workers=4, shuffle="chunk")
+loader = make_dataloader(ds, batch_size=64, num_workers=4)
 for batch in loader:
     ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
 ```
@@ -19,7 +19,7 @@ from gripstream.loader import GsxFrameDataset, NumpyLoader
 from gripstream.loader.jax import prefetch_to_device
 
 ds = GsxFrameDataset("data/pusht_gsx", chunk_len=16, image_dtype="uint8", image_layout="hwc")
-with NumpyLoader(ds, batch_size=64, num_workers=4, shuffle="chunk") as loader:
+with NumpyLoader(ds, batch_size=64, num_workers=4) as loader:
     for epoch in range(10):
         loader.set_epoch(epoch)
         for batch in prefetch_to_device(loader, size=2):  # jax.Array, (B, H, W, 3) images
@@ -41,14 +41,18 @@ For several GPUs (`torchrun`) and for decoding cameras on the GPU (NVDEC), see
 
 ## Choosing a profile and shuffle
 
-Pick the profile and shuffle by camera load:
+The defaults suit small and large cameras: `pack` stores AV1 in chunks of 1 s (`--profile
+balanced`), and `shuffle="interleave"` has every worker read many chunks side by side and draw each
+sample from a random one. Every decoded frame is used, and a batch still mixes about as many
+episodes as a global shuffle (6.3 against 7.0 of 8 on ALOHA, at 16x the speed). When to choose
+something else:
 
-
-- small images (pusht-sized): `--profile compact`, any shuffle.
-- large or many cameras (ALOHA-sized): `--profile random_access` with `shuffle="chunk"`.
-  The chunk sampler gives each loader worker a pool of short video segments, so a GOP is
-  decoded about once instead of once per sample. Batches mix fewer episodes than a global
-  shuffle (5.2 vs 7.4 of 8 on ALOHA); raise `cache_bytes` for more mixing.
+- `shuffle="global"`: uniformly random samples, as LeRobot's loader gives. Fine for small images
+  (pusht); with large cameras every sample decodes its way into a chunk, which
+  `--profile random_access` (0.5 s chunks) makes about 5x cheaper than 4 s ones.
+- `shuffle="chunk"`: each worker draws from a pool of short segments, which mixes less. With frames
+  decoded on the GPU (`video_decode="device"`) "interleave" reads this way too.
+- `--profile compact` (4 s chunks): the smallest H.264 and H.265 files.
 
 ## Frame history
 

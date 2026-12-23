@@ -244,7 +244,7 @@ def make_dataloader(
         with several ranks each takes a contiguous slice). For mixtures see
         `MixtureInterleaveSampler` ("interleave") and `MixtureSampler` ("block", "global").
     open_segments: chunks each worker keeps open under "interleave". None (default) opens as
-        many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
+        many as fit in about 512 MB of decoder state per worker (between 8 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
         repeat fewer chunks from step to step.
     run_chunks: consecutive video chunks a segment covers under "interleave". None (default):

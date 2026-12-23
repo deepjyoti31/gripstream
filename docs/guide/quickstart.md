@@ -5,7 +5,7 @@ gripstream inspect lerobot/pusht                  # Hub repo id or local folder,
 gripstream pack lerobot/pusht --out data/pusht_gsx
 gripstream info data/pusht_gsx
 gripstream verify data/pusht_gsx
-gripstream bench data/pusht_gsx --shuffle chunk
+gripstream bench data/pusht_gsx --shuffle interleave
 gripstream check data/pusht_gsx                   # quality flags -> data/pusht_gsx/quality.json
 gripstream export data/pusht_gsx --out data/pusht_lerobot   # back to LeRobot v3.0
 gripstream split data/pusht_gsx --out data/pusht_splits      # train/val datasets, no re-encode

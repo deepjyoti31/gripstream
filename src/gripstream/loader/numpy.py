@@ -96,7 +96,7 @@ class NumpyLoader(ResumableLoader):
         pool per worker), "global" (uniform random), or None (in order). For mixtures see
         `MixtureInterleaveSampler` and `MixtureSampler`.
     open_segments: chunks each worker keeps open under "interleave". None (default) opens as
-        many as fit in about 512 MB of decoder state per worker (between 16 and 1024), so
+        many as fit in about 512 MB of decoder state per worker (between 8 and 1024), so
         small frames get many more than large ones; more open chunks mean batches that
         repeat fewer chunks from step to step.
     run_chunks: consecutive video chunks a segment covers under "interleave". None (default):
