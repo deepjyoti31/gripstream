@@ -292,8 +292,16 @@ def test_cli(aloha_dir: Path, tmp_path: Path) -> None:
     r = run.invoke(app, ["pack", str(aloha_dir), "-o", str(out), "--min-psnr", "34"])
     assert r.exit_code == 0, r.output
     text = " ".join(r.output.split())
-    assert "quality floor 34 dB" in text and "worst frame 3" in text
-    assert _manifest(out)["pack"]["min_psnr"] == 34
-    text = " ".join(run.invoke(app, ["info", str(out)]).output.split())
-    assert "quality floor 34 dB" in text
+    manifest = _manifest(out)
+    assert manifest["pack"]["min_psnr"] == 34
+    cams = {n: s for n, s in manifest["streams"].items() if s["kind"] == "camera"}
+    assert len(cams) == 2
+    # these small, noisy frames hold about 30 dB in 4:2:0 at any CRF, a little more or less
+    # with every version of the encoder, so compare with the manifest and not with a number
+    printed = [
+        f"{n} crf {s['crf']} (worst frame {s['worst_psnr']:.1f} dB)" for n, s in cams.items()
+    ]
+    for output in (text, " ".join(run.invoke(app, ["info", str(out)]).output.split())):
+        assert "quality floor 34 dB" in output
+        assert all(line in output for line in printed)
     assert "at least 34 dB" in " ".join(run.invoke(app, ["log", str(out)]).output.split())
