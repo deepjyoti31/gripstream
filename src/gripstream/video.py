@@ -457,7 +457,11 @@ def _options(encoder: str, crf: int, gop: int, threads: int, width: int) -> dict
     elif encoder == "libx265":
         options.update({"crf": str(crf), "preset": "veryfast"})
         params = f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:log-level=error"
-        params += f":pools={threads}" if threads else ""
+        if threads:
+            # No thread pool for one thread: with several encoders in a process, as the shard
+            # writer runs them, x265's pools now and then hang or crash (often on ARM). The
+            # chunks are encoded in parallel anyway.
+            params += f":pools={threads if threads > 1 else 'none'}"
         options["x265-params"] = params + (f":{extra}" if extra else "")
     return options
 

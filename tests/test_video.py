@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("av")
 
-from gripstream.video import CODECS, _repeatable_params, encode_packets  # noqa: E402
+from gripstream.video import CODECS, _options, _repeatable_params, encode_packets  # noqa: E402
 
 # x264 used to give other bytes in a few percent of the runs only, and it is fast.
 RUNS = {"h264": 100, "h265": 32, "av1": 32, "ffv1": 32}
@@ -44,6 +44,14 @@ def test_same_frames_encode_to_the_same_bytes(codec: str, size: tuple[int, int])
             frames = _panning(*size, step)
             outputs = set(pool.map(lambda i, f=frames: encode(f, i), range(RUNS[codec])))
             assert len(outputs) == 1, f"panning by {step}"
+
+
+def test_x265_runs_without_a_thread_pool_in_chunks() -> None:
+    """With pools, several x265 encoders in one process hang or crash now and then, as
+    `test_same_frames_encode_to_the_same_bytes` did on ARM."""
+    assert ":pools=none" in _options("libx265", 28, 30, 1, 96)["x265-params"]
+    assert ":pools=4" in _options("libx265", 28, 30, 4, 96)["x265-params"]
+    assert "pools" not in _options("libx265", 28, 30, 0, 96)["x265-params"]
 
 
 def test_x265_settings_change_for_narrow_frames_only() -> None:
