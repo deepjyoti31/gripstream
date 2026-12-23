@@ -3,6 +3,14 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## 0.5.1
+
+Released 2026-12-23. Packaging for PyPI, so that `pip install gripstream` works. The code is that of
+0.5.0.
+
+- The README's links work outside GitHub too, and the package links to its source, documentation,
+  changelog and issues.
+
 ## 0.5.0
 
 Everything since 0.3.0, released 2026-12-23: the v0.4 and v0.5 roadmaps and the core work after them

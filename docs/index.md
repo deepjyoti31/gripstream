@@ -7,17 +7,21 @@ own machines.
 
 ## Install
 
-Releases are built by CI: download the wheel from the GitHub release and install it with the
-extras you need, for example
+Install it with the extras you need, for example to pack LeRobot datasets and train with PyTorch:
 
 ```bash
-pip install "gripstream-0.5.0-py3-none-any.whl[lerobot,video,compress,torch]"
+pip install "gripstream[lerobot,video,compress,torch]"
 ```
+
+Without extras, `pip install gripstream` gives only the small core. Every
+[GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the wheel as well, for
+machines without internet access.
 
 Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
 reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `all`. To cut a release, bump
 `__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
-`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release.
+`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release, and
+uploads to PyPI if the repository variable `PUBLISH_PYPI` is `true`.
 
 ## Development
 

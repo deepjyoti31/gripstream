@@ -653,11 +653,15 @@ are independent of the rest.
     fingerprint but every byte. SO-101 takes 0.94x (FFV1) and 1.00x (AV1) as long, ALOHA 0.96x with
     FFV1 and 1.03x with AV1 over 6 episodes, where the chunks that choose the CRF are decoded
     twice. ALOHA peaks at 2.4 GB instead of 6.7. Zarr and RLDS episodes are still read whole)
-63. **M62 Release 0.5.0.** One changelog section for everything since 0.3.0 (0.4 was not released, and
-    no version has been tagged so far), upgrade notes for 0.3 users, the guides brought up to the
-    current defaults, and an open source licence (Apache-2.0). Done when: datasets packed by the 0.3.0 code read the same, and can be
+63. **M62 Release 0.5.0.** One changelog section for everything since 0.3.0 (0.4 was not released),
+    upgrade notes for 0.3 users, the guides brought up to the current defaults, and an open source
+    licence (Apache-2.0). Done when: datasets packed by the 0.3.0 code read the same, and can be
     extended and copied (checked for H.264 and FFV1 packs, with depth, point clouds and renditions);
-    every step of `release.yml` passes; and the `v0.5.0` tag runs it green. The tag is Deep's to push.
+    every step of `release.yml` passes; and the `v0.5.0` tag runs it green. (done: Deep pushed the
+    tags `v0.1.0`, `v0.2.0`, `v0.3.0` and `v0.5.0`, and the last three have GitHub releases)
+64. **M63 PyPI.** Release 0.5.1 with a README and metadata that work on PyPI, uploaded by
+    `release.yml` through trusted publishing. Done when: `pip install gripstream` installs it from
+    PyPI in a clean environment. The PyPI account, the publisher and the tag are Deep's.
 
 Not covered: GPU decoding was not measured (M34 is still open), and `benchmarks/results/` has no
 results from the Jetson board yet (M30 to M32).

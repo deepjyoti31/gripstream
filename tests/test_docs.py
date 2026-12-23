@@ -77,3 +77,13 @@ def test_api_pages_are_in_the_nav() -> None:
     nav = (ROOT / "mkdocs.yml").read_text()
     for page in API.glob("*.md"):
         assert f"reference/api/{page.name}" in nav, page.name
+
+
+def test_readme_links_work_outside_github() -> None:
+    """PyPI shows the README too, where a relative link leads nowhere."""
+    targets = re.findall(r"\]\(([^)\s]+)\)", (ROOT / "README.md").read_text())
+    assert targets
+    assert [t for t in targets if not t.startswith(("https://", "#"))] == []
+    ours = r"https://[\w.]+/deepjyoti31/gripstream/(?:(?:blob|tree)/)?main/([^#]+)"
+    files = [m.group(1) for t in targets if (m := re.match(ours, t))]
+    assert files and [f for f in files if not (ROOT / f).exists()] == []
