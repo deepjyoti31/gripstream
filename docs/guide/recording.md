@@ -45,7 +45,8 @@ clock. `--receive-time` uses arrival times for everything.
 Depth images (`16UC1`, `mono16`, `32FC1`) become depth streams and `PointCloud2` topics become
 point streams, as in `pack`: an `Image` topic is a camera or depth stream depending on the
 encoding of its first message, and the `CameraInfo` in an image topic's namespace gives the
-stream's intrinsics (the recorder subscribes to it even when `--topic` lists only the images).
+stream's intrinsics (the recorder subscribes to it even when `--topic` lists only the images),
+for each episode those of the camera it was recorded with.
 Point clouds whose size changes need `num_points` in a mapping file, as they do offline.
 
 Starting and stopping episodes:

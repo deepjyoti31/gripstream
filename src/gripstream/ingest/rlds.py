@@ -609,7 +609,7 @@ class RLDSReader(Reader):
         if rates:
             metadata["sample_rates"] = rates
         if m is not None:
-            metadata.update(m.metadata())
+            metadata.update(m.metadata(index))
         for key, raw in ex.items():
             if key.startswith("episode_metadata/"):
                 short = key.removeprefix("episode_metadata/")

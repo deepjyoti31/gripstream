@@ -5,6 +5,20 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased
 
+- **Point clouds from more than one camera**: every episode keeps its own camera intrinsics. A
+  dataset had those of its first episode for all of them, so after `merge`, after `pack --append` and
+  in a pack of recordings from several cameras, the loader built wrong clouds for the episodes of the
+  other cameras: twice as wide, for example, for a camera with twice the focal length of the first.
+  Episodes with other intrinsics now list them in the manifest, an optional field that needs no new
+  format version (`docs/FORMAT.md`). The dataset tools carry it along, and point clouds, the HDF5,
+  Zarr and RLDS exports and `gripstream play` use it. `GsxDataset.intrinsics(ep, name)` returns the
+  intrinsics of an episode. `gripstream record` notices when they change during a session.
+- **Datasets that are merged already cannot be repaired from their own data.** What 0.5.1 or older
+  merged, appended to or packed from several cameras does not have the intrinsics of the other
+  cameras. Make such datasets again from their sources (`merge` encodes nothing again).
+- An episode whose source gives no intrinsics has none in the dataset either. It took those of the
+  first episode. The loader names such episodes when a point cloud needs their intrinsics: pass
+  `PointCloudSpec(intrinsics=...)` or leave them out.
 - The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the package link to it.
 
 A review of the whole code base found the bugs below. The shard format is still v7, and a source

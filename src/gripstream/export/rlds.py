@@ -33,6 +33,7 @@ from gripstream.export.common import (
     PlannedStream,
     StreamPlan,
     iter_episodes,
+    metadata_map,
     safe_key,
     short_name,
     source_fps,
@@ -269,6 +270,7 @@ def export_rlds(
     plan: StreamPlan | None = None
     rate = 0.0
     tasks: list[str | None] = []
+    intrinsics: list[dict[str, Any]] = []
     shards: list[tuple[Path, int]] = []
     writer: TFRecordWriter | None = None
     total_bytes = 0
@@ -306,6 +308,7 @@ def export_rlds(
             total_bytes += record[1]
             del record
             tasks.append(ep.task)
+            intrinsics.append(metadata_map(ep, "intrinsics"))
             steps += n
             del ep, data  # free this episode before the next one is decoded
         if writer is not None:
@@ -347,7 +350,7 @@ def export_rlds(
         ],
     }
     (root / "dataset_info.json").write_text(json.dumps(info, indent=2))
-    emap = plan.export_map(rate, tasks)
+    emap = plan.export_map(rate, tasks, intrinsics)
     (root / EXPORT_MAP_FILE).write_text(json.dumps(emap.to_dict(), indent=2))
     return {
         "format": "rlds",

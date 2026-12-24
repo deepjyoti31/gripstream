@@ -216,6 +216,7 @@ class HDF5Reader(Reader):
     fps: float | None = None
     _refs: list[_EpisodeRef] = field(default_factory=list, init=False, repr=False)
     _export: ExportMap | None = field(default=None, init=False, repr=False)
+    _last_map: tuple[str, ExportMap] | None = field(default=None, init=False, repr=False)
 
     format_name = "hdf5"
 
@@ -324,10 +325,23 @@ class HDF5Reader(Reader):
             else:
                 data = m.restore(name, g[key][()])
             streams[name] = Stream(name, kind, data, _uniform_timestamps(data.shape[0], fps))
+        own = self._map_of(f)
+        digits = re.search(r"\d+$", g.name)  # demo_<i>; an ALOHA file holds one episode
+        number = int(digits[0]) if digits else 0
         task = _as_str(g.attrs.get("task"))
         if task is None:
-            task = m.task(index)
-        return Episode(index=index, streams=streams, task=task, metadata=m.metadata())
+            task = own.task(number)
+        return Episode(index=index, streams=streams, task=task, metadata=own.metadata(number))
+
+    def _map_of(self, f: Any) -> ExportMap:
+        """The stream map of the file that an episode is in (an empty one if it has none), whose
+        camera may be another one than in the first file. The last map is kept, because a robomimic
+        file has many episodes."""
+        last = self._last_map
+        if last is None or last[0] != f.filename:
+            own = ExportMap.parse(f.attrs.get(EXPORT_MAP_KEY)) or ExportMap(0.0, {})
+            last = self._last_map = (f.filename, own)
+        return last[1]
 
     def _read_aloha(self, f: Any, g: Any, index: int, whole: bool) -> Episode:
         fps = self.fps or ALOHA_MAPPING_FPS

@@ -5,7 +5,8 @@ segments of the chosen episodes byte for byte, so nothing is decoded or re-encod
 read back bit-identical. They take seconds even for large camera datasets. Norm stats are
 recomputed, and `annotations.json`, `quality.json` and `edits.json` (dashboard trims, cuts
 and splits, see [Trimming and splitting episodes](editing.md)) follow their episodes to the
-new positions. Each output episode records where it came from (`origin` in the manifest).
+new positions. Each output episode records where it came from (`origin` in the manifest) and keeps
+its camera [intrinsics](depth.md#intrinsics).
 
 ```bash
 gripstream subset data/aloha_gsx -o data/aloha_clean --quality warn          # drop failed episodes

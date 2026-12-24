@@ -221,7 +221,7 @@ class ZarrReader(Reader):
             meta["sample_rates"] = rates
         task = self.task
         if m is not None:
-            meta.update(m.metadata())
+            meta.update(m.metadata(index))
             task = task or m.task(index)
         return Episode(index=index, streams=streams, task=task, metadata=meta)
 
