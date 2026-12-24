@@ -3,4 +3,4 @@
 from gripstream.schema import DatasetSpec, Episode, Stream, StreamKind
 
 __all__ = ["DatasetSpec", "Episode", "Stream", "StreamKind", "__version__"]
-__version__ = "0.5.2"
+__version__ = "0.6.0"

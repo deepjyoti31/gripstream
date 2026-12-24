@@ -3,17 +3,34 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
-## Unreleased
+## 0.6.0
 
-Packing can keep the video of a source, which takes seconds, and the loaders' defaults are now the
-fast settings. The loaders, measured on `lerobot/svla_so101_pickplace` (two
-480x640 cameras, batches of 16, 4 CPU cores, no GPU), against 0.5.2 on the same machine:
+Released 2026-12-24. Packing can keep the video of a source, which takes seconds instead of minutes,
+and the loaders' defaults are now the fast settings: `LeRobotAdapter` loads 6x as fast without any
+option. **Code that expects a `torch.utils.data.DataLoader` from `make_dataloader` may need a
+change**, see below.
 
-| Loader | 0.5.2 | Now |
+The shard format is still v7. 0.6.0 and 0.5.2 read each other's datasets the same, copied video
+included, and a source packs to the same fingerprint as before.
+
+Measured on `lerobot/svla_so101_pickplace` (two 480x640 cameras, batches of 16, 4 CPU cores, no
+GPU), both versions in turn on the same machine:
+
+| Loader | 0.5.2 | 0.6.0 |
 | --- | --- | --- |
-| `make_dataloader(ds, num_workers=4)`, float images | 240 samples/s | 365 samples/s |
 | `LeRobotAdapter(root).dataloader(cfg)` | 56 samples/s | 355 samples/s |
+| `make_dataloader(ds, num_workers=4)`, float images | 240 samples/s | 365 samples/s |
 | `NumpyLoader(ds, num_workers=4)`, float images | 70 samples/s | 180 samples/s |
+
+### Upgrading from 0.5.2
+- **`make_dataloader` returns a `DeviceLoader`** for float images without `device=`, where it returned
+  a `torch.utils.data.DataLoader`. Iterating, `len`, `set_epoch` and `state_dict` work the same. Where
+  another library asks for a `DataLoader`, pass `image_dtype="uint8", shm_ring=False` and scale the
+  images in the model.
+- **Runs that resume with `LeRobotAdapter`** from a state saved by 0.5.2 need `shuffle="global"`, which
+  was its default. Loading the state without it is refused and says so. States of `make_dataloader`
+  and `NumpyLoader` load as they are.
+- Datasets need nothing.
 
 ### Added
 - **`gripstream pack --copy-video`** stores the video of LeRobot datasets and video folders as it is,
@@ -21,24 +38,21 @@ fast settings. The loaders, measured on `lerobot/svla_so101_pickplace` (two
   ALOHA with 4 cameras in 3 s instead of 249 s, on 4 cores. They load 1.6x to 2.1x as fast as with
   LeRobot 0.7.1's own loaders, though slower than encoded packs. Nothing is lost, but the dataset
   stays as large as its source. Cameras with B-frames, sparse keyframes or unusual colours are
-  encoded as before, and `pack` says why. Version 0.5.2 reads these datasets too.
-  `PackOptions(copy_video=True)` does the same from Python; see
-  [the packing guide](https://deepjyoti31.github.io/gripstream/guide/packing/#copying-the-video).
+  encoded as before, and `pack` says why. `PackOptions(copy_video=True)` does the same from Python;
+  see [the packing guide](https://deepjyoti31.github.io/gripstream/guide/packing/#copying-the-video).
 
 ### Changed
 - **Float images are scaled after the workers.** Without `device=`, workers turned every batch into
   float32 and sent four times the bytes. They send uint8 now, and a background thread scales the
-  batches on the CPU; the values are the same. `make_dataloader` returns a `DeviceLoader` in this
-  case, as with `device=`, and no longer a `torch.utils.data.DataLoader`. For one of those pass
-  `image_dtype="uint8", shm_ring=False`. With `device=` nothing changes.
+  batches on the CPU; the values are the same.
 - **`LeRobotAdapter.dataloader`** shuffles with "interleave" and starts 4 workers, as
-  `make_dataloader` does. It used "global" and 2. Pass `shuffle="global"` for uniformly random
-  samples and to resume a run whose state was saved before.
+  `make_dataloader` does. It used "global" and 2. A batch still mixes many episodes;
+  `shuffle="global"` gives uniformly random samples.
 - `gripstream bench` measures the default shuffle, "interleave". It measured "block", which training
   does not use unless asked to.
 
 ### Fixed
-- A script that ends inside an epoch, for example after a fixed number of steps, no longer crashes
+- **A script that ends inside an epoch**, for example after a fixed number of steps, no longer crashes
   as it exits (`Aborted`, exit code 134). It happened with `device=`, in 3 of 6 runs that ended while
   the next batches were being prepared.
 - Trimming, blurring and adding renditions to a dataset merged from packs in different codecs uses a
