@@ -661,7 +661,8 @@ are independent of the rest.
     tags `v0.1.0`, `v0.2.0`, `v0.3.0` and `v0.5.0`, and the last three have GitHub releases)
 64. **M63 PyPI.** Release 0.5.1 with a README and metadata that work on PyPI, uploaded by
     `release.yml` through trusted publishing. Done when: `pip install gripstream` installs it from
-    PyPI in a clean environment. The PyPI account, the publisher and the tag are Deep's.
+    PyPI in a clean environment. (done: 0.5.1 installs with pip and uv, and its files are those of the
+    GitHub release)
 
 Not covered: GPU decoding was not measured (M34 is still open), and `benchmarks/results/` has no
 results from the Jetson board yet (M30 to M32).

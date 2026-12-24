@@ -1,35 +1,41 @@
 # gripstream
 
-On-prem data toolkit for robot learning. gripstream ingests robot datasets (LeRobot, HDF5, Zarr, ROS bag and MCAP, RLDS, video folders),
-packs them into compact sharded `.gsx` files (video codec for cameras, zstd for state and
-action), and streams them into PyTorch training with a fast dataloader. Everything runs on your
-own machines.
+**Turn robot learning datasets into compact shards and stream them fast into training.**
 
-## Install
-
-Install it with the extras you need, for example to pack LeRobot datasets and train with PyTorch:
+gripstream reads LeRobot, HDF5, Zarr, ROS bag, RLDS and video datasets, packs them into small `.gsx`
+files, and feeds them to PyTorch or JAX. Everything runs on your own machines, without an account.
 
 ```bash
 pip install "gripstream[lerobot,video,compress,torch]"
+gripstream pack lerobot/pusht --out pusht_gsx      # a Hugging Face dataset, or a local folder
 ```
 
-Without extras, `pip install gripstream` gives only the small core. Every
-[GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the wheel as well, for
+```python
+from gripstream.loader import GsxTorchDataset, make_dataloader
+
+if __name__ == "__main__":  # the loader's workers are separate processes
+    dataset = GsxTorchDataset("pusht_gsx", chunk_len=16)
+    loader = make_dataloader(dataset, batch_size=64, num_workers=4)
+    for batch in loader:
+        images = batch["observation.image"]  # (64, 3, 96, 96), float32 in [0, 1]
+        actions = batch["action"]  # (64, 16, 2): the next 16 actions
+```
+
+## Install
+
+`pip install gripstream` alone gives only the small core. Add the extras you need in brackets:
+
+| For | Extras |
+| --- | --- |
+| Reading datasets | `lerobot`, `hdf5`, `zarr`, `ros`, `rlds`, `video` |
+| Packing and loading `.gsx` files | `video`, `compress` |
+| Training | `torch`, `jax`, `vla` |
+| Remote datasets | `remote`, `hub` (Hugging Face), `s3`, `gcs`, `azure`, `cloud` (all three) |
+| Labelling, search, masks, blurring | `label`, `embed`, `masks`, `blur` |
+| Everything except JAX | `all` |
+
+It needs Python 3.10 or newer. Every [GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the package as well, for
 machines without internet access.
-
-Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `all`. To cut a release, bump
-`__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
-`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release, and
-uploads to PyPI if the repository variable `PUBLISH_PYPI` is `true`.
-
-## Development
-
-```bash
-uv sync
-uv run pytest -q
-uv run gripstream --help
-```
 
 ## Where to next
 
@@ -40,6 +46,11 @@ uv run gripstream --help
 - [Auto-labelling](guide/labelling.md) and [training examples](guide/training.md)
 - [CLI reference](reference/cli.md) and [Python API](reference/api/format.md)
 - [Shard format](FORMAT.md) and [roadmap](PLAN.md)
+
+## Contributing
+
+See [CONTRIBUTING.md](https://github.com/deepjyoti31/gripstream/blob/main/CONTRIBUTING.md) for how to set up the code, and
+[the issues](https://github.com/deepjyoti31/gripstream/issues) for bugs and ideas.
 
 ## Licence
 

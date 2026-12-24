@@ -1,40 +1,65 @@
 # gripstream
 
-On-prem data toolkit for robot learning. gripstream ingests robot datasets (LeRobot, HDF5, Zarr, ROS bag and MCAP, RLDS, video folders),
-packs them into compact sharded `.gsx` files (video codec for cameras, lossless 16-bit FFV1 for
-depth, zstd for state and action), and streams them into PyTorch training with a fast
-dataloader. Everything runs on your
-own machines.
+[![CI](https://github.com/deepjyoti31/gripstream/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/deepjyoti31/gripstream/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/gripstream)](https://pypi.org/project/gripstream/)
+[![Python](https://img.shields.io/pypi/pyversions/gripstream)](https://pypi.org/project/gripstream/)
+[![Licence](https://img.shields.io/pypi/l/gripstream)](https://github.com/deepjyoti31/gripstream/blob/main/LICENSE)
 
-Status: v0.5.1. See [CHANGELOG.md](https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md) for what is in each release and
-[docs/PLAN.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/PLAN.md) for the roadmap. Documentation site: `uv sync --group docs` then
-`uv run mkdocs serve` (sources in `docs/`, built strictly in CI).
+**Turn robot learning datasets into compact shards and stream them fast into training.**
 
-## Install
+gripstream reads LeRobot, HDF5, Zarr, ROS bag, RLDS and video datasets, packs them into small `.gsx`
+files, and feeds them to PyTorch or JAX. Everything runs on your own machines, without an account.
 
-Install it with the extras you need, for example to pack LeRobot datasets and train with PyTorch:
+## Why gripstream
+
+- **Smaller datasets.** Cameras are stored as video with a checked quality floor; states and actions
+  stay bit-exact. ALOHA's `aloha_static_coffee` (4 cameras) shrinks from 1.5 GB to 344 MB.
+- **Faster loading.** That pack loads 2.6x as fast as with LeRobot's own loader, on 4 CPU cores and
+  with the `chunk` shuffle. Both were measured with version 0.1.0; see the
+  [benchmarks](https://github.com/deepjyoti31/gripstream/blob/main/docs/benchmarks.md).
+- **Data you can trust.** Every read is checked: a damaged file raises an error instead of
+  returning wrong samples.
+- **Training that resumes.** A stopped run carries on from the exact next batch, inside an epoch and
+  on several GPUs too.
+- **The work around training.** Recording from ROS 2 or LeRobot, a review dashboard, quality checks,
+  automatic labels, face blurring, versioning and policy evaluation.
+
+## Quick start
 
 ```bash
 pip install "gripstream[lerobot,video,compress,torch]"
+gripstream pack lerobot/pusht --out pusht_gsx      # a Hugging Face dataset, or a local folder
 ```
 
-Without extras, `pip install gripstream` gives only the small core. Every
-[GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the wheel as well, for
+```python
+from gripstream.loader import GsxTorchDataset, make_dataloader
+
+if __name__ == "__main__":  # the loader's workers are separate processes
+    dataset = GsxTorchDataset("pusht_gsx", chunk_len=16)
+    loader = make_dataloader(dataset, batch_size=64, num_workers=4)
+    for batch in loader:
+        images = batch["observation.image"]  # (64, 3, 96, 96), float32 in [0, 1]
+        actions = batch["action"]  # (64, 16, 2): the next 16 actions
+```
+
+The [documentation](https://github.com/deepjyoti31/gripstream/blob/main/docs/index.md) has a guide for every part, and the sections below give an
+overview.
+
+## Install
+
+`pip install gripstream` alone gives only the small core. Add the extras you need in brackets:
+
+| For | Extras |
+| --- | --- |
+| Reading datasets | `lerobot`, `hdf5`, `zarr`, `ros`, `rlds`, `video` |
+| Packing and loading `.gsx` files | `video`, `compress` |
+| Training | `torch`, `jax`, `vla` |
+| Remote datasets | `remote`, `hub` (Hugging Face), `s3`, `gcs`, `azure`, `cloud` (all three) |
+| Labelling, search, masks, blurring | `label`, `embed`, `masks`, `blur` |
+| Everything except JAX | `all` |
+
+It needs Python 3.10 or newer. Every [GitHub release](https://github.com/deepjyoti31/gripstream/releases) has the package as well, for
 machines without internet access.
-
-Extras: `lerobot`, `hdf5`, `zarr`, `ros`, `rlds` (sources), `video`, `compress` (packing and
-reading), `torch`, `jax`, `remote` (S3, GCS, HTTP), `hub` (Hugging Face Hub), `label` (VLM auto-labelling), `embed` (search and dedupe), `s3`, `gcs`, `azure`, `cloud` (push and pull to buckets), `all`. To cut a release, bump
-`__version__` in `src/gripstream/__init__.py`, add a `CHANGELOG.md` section and push a tag
-`v<version>`; the release workflow builds, smoke-tests and publishes the GitHub release, and
-uploads to PyPI if the repository variable `PUBLISH_PYPI` is `true`.
-
-## Quick start (development)
-
-```bash
-uv sync
-uv run pytest -q
-uv run gripstream --help
-```
 
 ## Usage
 
@@ -660,6 +685,13 @@ What the first run exposed, and what changed:
 - **Long GOPs and big frames starve a global shuffle** (23 samples/s vs LeRobot's 159). The
   `random_access` profile gets 116, and the new `chunk` shuffle 414 (2.6x LeRobot) while the
   files stay 4.3x smaller.
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](https://github.com/deepjyoti31/gripstream/blob/main/CONTRIBUTING.md). Please
+report security problems privately, as [SECURITY.md](https://github.com/deepjyoti31/gripstream/blob/main/SECURITY.md) describes. The
+[changelog](https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md) lists what is in each release, and the [roadmap](https://github.com/deepjyoti31/gripstream/blob/main/docs/PLAN.md) what
+was planned and measured.
 
 ## Licence
 
