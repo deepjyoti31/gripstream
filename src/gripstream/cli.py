@@ -192,6 +192,13 @@ def pack(
         "at a lower CRF if a frame is below it (default: 35 for av1 unless --crf is given; 0: "
         "no floor).",
     ),
+    copy_video: bool = typer.Option(
+        False,
+        "--copy-video",
+        help="Store cameras that the source has as video as they are: takes seconds and loses "
+        "nothing, but saves no space. Video that cannot be copied (B-frames, sparse keyframes) is "
+        "encoded.",
+    ),
     max_episodes: int | None = typer.Option(None, help="Only pack the first N episodes."),
     check: bool = typer.Option(
         False, "--check", help="Also run quality checks and write quality.json."
@@ -287,7 +294,7 @@ def pack(
             rendition_mode,
             audio_codec,
         )
-    ) or bool(rendition)
+    ) or bool(rendition or copy_video)
     asked = PackOptions(
         profile=profile or "",
         codec=codec or "",
@@ -301,12 +308,15 @@ def pack(
         rendition_mode=rendition_mode or "stretch",
         audio_codec=audio_codec or "flac",
         encoder=encoder,
+        copy_video=copy_video,
     )
     if distributed is not None:
         if distributed not in ("local", "slurm", "ray"):
             raise typer.BadParameter("--distributed takes local, slurm or ray")
         if append or check:
             raise typer.BadParameter("--distributed does not combine with --append or --check")
+        if copy_video:
+            raise typer.BadParameter("--copy-video needs no workers: leave out --distributed")
         _pack_distributed(
             source,
             out,
@@ -395,10 +405,12 @@ def pack(
     else:
         console.print(
             f"[green]packed[/green] {added}, {manifest['num_frames']} frames in "
-            f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} decoded this run, "
+            f"{time.perf_counter() - t0:.1f} s: {human_bytes(source_bytes)} "
+            f"{'of frames' if manifest['pack'].get('copy_video') else 'decoded this run'}, "
             f"{human_bytes(packed)} on disk ({ratio:.1f}x smaller), "
             f"{len(manifest['shards'])} shard(s)"
         )
+        _print_copied(manifest)
         _print_floor(manifest)
     if check:
         from gripstream.quality import QualityConfig, build_report, check_dataset, write_report
@@ -422,6 +434,22 @@ def _note_replaced(sidecars: Path) -> None:
     from gripstream.sidecars import moved_note
 
     console.print(f"[yellow]note[/yellow]: {escape(moved_note(sidecars))}")
+
+
+def _print_copied(manifest: dict[str, Any]) -> None:
+    """Which cameras a pack with --copy-video took over as they are, and why not the others."""
+    video = (manifest.get("lineage") or [{}])[-1].get("video") or {}
+    whole = [name for name, counts in video.items() if set(counts) == {"copied"}]
+    if whole:
+        console.print(f"video copied as it is: {escape(', '.join(whole))}")
+    codec = manifest["pack"]["codec"]
+    for name, counts in video.items():
+        why = {what: n for what, n in counts.items() if what != "copied"}
+        if why:
+            console.print(
+                f"[yellow]note[/yellow]: {escape(name)} was encoded as {codec} in "
+                f"{sum(why.values())} of {sum(counts.values())} episodes: {escape(', '.join(why))}"
+            )
 
 
 def _print_floor(manifest: dict[str, Any]) -> None:
@@ -971,9 +999,12 @@ def info(
     if sizes:
         console.print("renditions: " + ", ".join(sizes))
     p = m["pack"]
+    video = f"codec {p['codec']}, crf {p['crf']}"
+    if p.get("copy_video"):
+        video = f"video as in the source where possible, else {video}"
     console.print(
         f"size {human_bytes(m['total_bytes'])} in {len(m['shards'])} shard(s); "
-        f"profile {p['profile']}, codec {p['codec']}, crf {p['crf']}; source {m['source_format']}"
+        f"profile {p['profile']}, {video}; source {m['source_format']}"
     )
     _print_floor(m)
     if m.get("fingerprint"):

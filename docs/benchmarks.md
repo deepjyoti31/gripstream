@@ -686,3 +686,35 @@ each, taken in turn, with the same shards in every case:
 ALOHA with AV1 takes about 2 s longer however many episodes there are: the 16 chunks per camera
 that choose the CRF are decoded once for that and once more with the rest of the first episode.
 Results: `benchmarks/results/m61_long_episodes.json`.
+
+## Copying the video (M64)
+
+`benchmarks/m64_copy_video.py` packs LeRobot datasets with `--copy-video` and with the default
+settings, on a 4-core VM without a GPU. The files were in memory already, so the times leave out
+reading them from a disk or the network.
+
+| | SO-101, 50 episodes, 2 cameras | ALOHA coffee, 10 episodes, 4 cameras |
+| --- | --- | --- |
+| pack, copied | 1.3 s | 3.1 s |
+| pack, encoded | 92 s | 249 s |
+| size, copied | 85.9 MB | 309.7 MB |
+| size, encoded | 11.4 MB | 25.7 MB |
+| frames identical to the source, copied | 23,878 of 23,878 | 44,000 of 44,000 |
+| worst frame, encoded | 36.7 dB | 35.0 dB |
+| load, copied | 638 samples/s | 224 samples/s |
+| load, encoded | 719 samples/s | 341 samples/s |
+| load, LeRobot 0.7.1 streaming | 381 samples/s | 142 samples/s |
+| load, LeRobot 0.7.1 map-style | 307 samples/s | 122 samples/s |
+
+- Every frame of the copied packs decodes to the same planes as in the source.
+- The loaders took turns, three times each; the rates are medians. All of them give uint8 images and
+  a 16-step action chunk, with 4 workers and gripstream's default shuffle. LeRobot's map-style
+  loader draws samples uniformly, its streaming loader from a pool of episodes.
+- Copied video loads at 0.89x (SO-101) and 0.66x (ALOHA) the rate of encoded video, as there is more
+  of it to decode.
+
+Which datasets can be copied: we looked at the first video of 65 datasets on the Hugging Face Hub, a
+sample of LeRobot's own and of the most downloaded ones by others. For 45 of them it can be copied,
+nearly always AV1 with a keyframe every second frame. 18 have B-frames (12 of them are parts of one
+H.265 dataset) and 2 have keyframes more than 4 s apart: those are encoded. Results:
+`benchmarks/results/m64_copy_video.json`.

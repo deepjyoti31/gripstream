@@ -66,6 +66,7 @@ machines without internet access.
 ```bash
 gripstream inspect lerobot/pusht                  # Hub repo id or local folder, LeRobot or HDF5
 gripstream pack lerobot/pusht --out data/pusht_gsx
+gripstream pack lerobot/pusht --out data/pusht_copy --copy-video   # keep the video as it is, in seconds
 gripstream info data/pusht_gsx
 gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle interleave

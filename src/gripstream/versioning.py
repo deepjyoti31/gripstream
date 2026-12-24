@@ -292,6 +292,10 @@ def format_lineage(lineage: Iterable[dict[str, Any]], indent: int = 0) -> list[s
                 detail += f", {o.get('profile')} {o.get('codec')} crf {o.get('crf')}"
                 if o.get("min_psnr"):
                     detail += f", at least {o['min_psnr']:g} dB"
+                if o.get("copy_video"):
+                    counts = [c for v in (op.get("video") or {}).values() for c in v.items()]
+                    copied = sum(n for what, n in counts if what == "copied")
+                    detail += f", {copied} of {sum(n for _, n in counts)} videos copied"
         elif name == "append":
             detail = f"+{op.get('episodes')} ep from {op.get('source')}"
         elif name in ("subset", "split"):

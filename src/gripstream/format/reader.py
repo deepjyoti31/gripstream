@@ -141,7 +141,7 @@ class CameraChunks:
     codec: "h264", "av1" or "ffv1". container: "packets" (format v1) or "file" (v0).
     shape: (H, W, 3) of the frames. coded_size: (H, W) as encoded; 4:2:0 codecs pad odd sizes
     by one pixel, which readers crop off. starts / counts: first frame and frame count of
-    each chunk (one GOP, starting with a keyframe).
+    each chunk, which starts with a keyframe and decodes on its own.
     """
 
     codec: str

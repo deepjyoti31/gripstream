@@ -348,7 +348,9 @@ class GsxFrameDataset:
         about twice the memory, and many of them side by side decode slower (on ALOHA, 8 open
         segments ran 249 samples/s, 23 ran 183)."""
         meta = self.ds.manifest["streams"]
-        frames = 24 if self.ds.manifest.get("pack", {}).get("codec") == "av1" else 6
+        pack = self.ds.manifest.get("pack", {})
+        # copied video (`PackOptions.copy_video`) is in the codec of its source, mostly AV1
+        frames = 24 if pack.get("codec") == "av1" or pack.get("copy_video") else 6
         total = 0
         for s in self.streams:
             if self.kinds[s] is not StreamKind.CAMERA:

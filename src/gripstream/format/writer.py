@@ -8,11 +8,11 @@ import os
 import struct
 import warnings
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -46,6 +46,9 @@ from gripstream.versioning import (
     fingerprint,
     lineage_entry,
 )
+
+if TYPE_CHECKING:
+    from gripstream.format.video_copy import SourcePackets
 
 # Default quality per camera codec. AV1 48 at SVT preset 8 matches or beats H.264 23's PSNR on
 # ALOHA cameras (38.4 vs 37.9 dB static, 39.0 vs 38.8 dB wrist) at about half the bytes; see
@@ -88,6 +91,9 @@ class PackOptions:
              `gripstream.hwvideo`) or "auto" (the Jetson encoder when it can encode `codec`
              here). A chunk the hardware encoder fails on is encoded on the CPU instead. Not
              stored with the dataset: it only says which machine part does the work.
+    copy_video: store cameras that the source has as video as they are, where that is possible
+             (see `gripstream.format.video_copy`). `codec`, `crf` and `min_psnr` then hold for
+             the other cameras, and for chunks that are encoded again later.
     """
 
     profile: str = ""  # "" picks the codec's default (see above)
@@ -106,6 +112,7 @@ class PackOptions:
     rendition_mode: str = "stretch"
     encoder: str = "cpu"  # auto, jetson or cpu: where H.264/H.265 cameras are encoded
     audio_codec: str = "flac"
+    copy_video: bool = False
 
     def __post_init__(self) -> None:
         from gripstream.renditions import MODES, size_key
@@ -395,6 +402,8 @@ class _Started:
     tracks: dict[str, Track] = field(default_factory=dict)
     meta: dict[str, dict[str, Any]] = field(default_factory=dict)  # of image streams
     renditions: dict[str, dict[str, tuple[str, Track]]] = field(default_factory=dict)
+    copies: dict[str, SourcePackets] = field(default_factory=dict)  # cameras to store as they are
+    video: dict[str, str] = field(default_factory=dict)  # "copied" or why not, by camera
 
 
 class DatasetWriter:
@@ -436,6 +445,9 @@ class DatasetWriter:
         self._begun = 0
         self.windowed = False  # whether the last episode's images are read in windows
         self._preset = False  # stream table given by `preset` rather than the first episode
+        self._checked: dict[Any, str] = {}  # kinds of source video tried: "" or why not to copy
+        self._video: list[dict[str, str]] = []  # `_Started.video` of the episodes added here
+        self._before = 0  # episodes that were there already
 
     @classmethod
     def resume(
@@ -457,9 +469,12 @@ class DatasetWriter:
         if m.get("format") != "gsx":
             raise ValueError(f"{out}: not a gripstream dataset")
         opts = options or options_from_manifest(m, shard_bytes)
+        if opts.copy_video and opts.gop_seconds is None:  # loaders read all episodes on one grid
+            opts = replace(opts, gop_seconds=m["pack"].get("gop_seconds"))
         w = cls(out, opts, m["name"])
         w._shards = list(m["shards"])
         w._episodes = list(m["episodes"])
+        w._before = len(w._episodes)
         # a pack that stopped before it stored an episode leaves a stream table of none
         streams = dict(m["streams"]) if w._episodes else {}
         w._streams = streams or None
@@ -619,9 +634,52 @@ class DatasetWriter:
             self._pool = ThreadPoolExecutor(self.opts.workers or os.cpu_count() or 1)
         return self._pool
 
-    def _choose_quality(self, episode: Episode) -> None:
+    def _read_copies(self, episode: Episode) -> tuple[dict[str, SourcePackets], dict[str, str]]:
+        """With `copy_video`: the video of the cameras of an episode that can be stored as it is,
+        and for every camera "copied" or why it has to be encoded. The first video also sets the
+        chunk length, so that chunks start at its keyframes."""
+        from gripstream.format.video_copy import NotCopyable, check_chunk, read_packets
+
+        cameras = [
+            (name, s)
+            for name, s in episode.streams.items()
+            if s.kind is StreamKind.CAMERA and s.num_samples
+        ]
+        found: dict[str, SourcePackets] = {}
+        said: dict[str, str] = {}
+        for name, s in cameras:
+            fps = s.rate_hz or 30.0
+            try:
+                video = read_packets(s.data, fps)
+                if video.kind not in self._checked:
+                    self._checked[video.kind] = ""
+                    try:
+                        chunk = [*video.starts(self.opts.gop_frames(fps)), len(video.packets)][1]
+                        check_chunk(s.data, video, chunk)
+                    except NotCopyable as e:
+                        self._checked[video.kind] = str(e)
+                if self._checked[video.kind]:
+                    raise NotCopyable(self._checked[video.kind])
+                found[name], said[name] = video, "copied"
+            except NotCopyable as e:
+                said[name] = str(e)
+        gop = max((v.gop or 0 for v in found.values()), default=0)
+        if gop and self.opts.gop_seconds is None:
+            fps = next(s.rate_hz or 30.0 for name, s in cameras if name in found)
+            step = max(1, self.opts.gop_frames(fps) // gop) * gop
+            self.opts = replace(self.opts, gop_seconds=step / fps)
+        if self.opts.renditions:  # they are read in the chunks of their camera
+            for name, video in list(found.items()):
+                step = self.opts.gop_frames(episode.streams[name].rate_hz or 30.0)
+                if video.starts(step) != list(range(0, len(video.packets), step)):
+                    del found[name]
+                    said[name] = "keyframes that do not suit the chunks of a rendition"
+        return found, said
+
+    def _choose_quality(self, episode: Episode, copied: Container[str] = ()) -> None:
         """With a quality floor, find the CRF each camera and rendition starts at from this
-        episode, unless the stream table has it already. Kept in the table as `"crf"`."""
+        episode, unless the stream table has it already. Kept in the table as `"crf"`. Cameras
+        that are `copied` need none."""
         from gripstream.renditions import resize_frames
 
         floor, codec = self.opts.min_psnr or 0.0, self.opts.codec
@@ -633,7 +691,8 @@ class DatasetWriter:
                 continue
             spec = self._streams[name]
             sizes = [(key, r) for key, r in (spec.get("renditions") or {}).items()]
-            todo = [(key, r) for key, r in [(None, spec), *sizes] if "crf" not in r]
+            stored = [] if name in copied else [(None, spec)]
+            todo = [(key, r) for key, r in [*stored, *sizes] if "crf" not in r]
             if not todo:
                 continue
             fps = s.rate_hz or 30.0
@@ -694,12 +753,13 @@ class DatasetWriter:
             self._init_streams(episode)
         elif self._episodes or self._shard_eps or self._preset or self._begun:
             self._check_streams(episode)
-        self._choose_quality(episode)
+        copies, video = self._read_copies(episode) if self.opts.copy_video else ({}, {})
+        self._choose_quality(episode, copies)
         self._begun += 1
         images = [s.data for s in episode.streams.values() if s.kind in IMAGE_KINDS]
         self.windowed = bool(images) and all(isinstance(d, Frames) for d in images)
         jobs = EpisodeJobs(self._threads(), self._budget, self.out / "shards", self._begun)
-        started = _Started(episode, jobs)
+        started = _Started(episode, jobs, copies=copies, video=video)
         self._active.append(started)
         try:
             planned = [
@@ -748,7 +808,12 @@ class DatasetWriter:
         if s.kind is StreamKind.CAMERA:
             codec, step = opts.codec, opts.gop_frames(rate)
             started.meta[name] = {"codec": codec}
-            if _store_encoded(track, data, opts):
+            copy = started.copies.pop(name, None)
+            if copy is not None:
+                started.meta[name] = {"codec": copy.codec}
+                for i, (chunk, start, n) in enumerate(copy.chunks(copy.starts(step))):
+                    track.put(i, Piece(chunk), start, n)
+            elif _store_encoded(track, data, opts):
                 pass
             elif _use_hw(opts):
                 _encode_on_board(jobs, track, data, rate, opts)
@@ -888,7 +953,7 @@ class DatasetWriter:
                 for key, (mode, small) in started.renditions[name].items():
                     rh = StreamHasher()
                     rchunks = []
-                    rmeta = rendition_meta(meta, key, mode)
+                    rmeta = rendition_meta(meta, key, mode, self._rendition_codec(s.kind))
                     for blob, start, count in small:
                         rh.update(blob)
                         off, ln = shard.append(blob, read_parts(s.kind.value, rmeta, blob))
@@ -925,10 +990,15 @@ class DatasetWriter:
             }
         )
         self._op["episodes"] = int(self._op["episodes"]) + 1
+        self._video.append(started.video)
         self._stats.add(episode)
         if shard.size >= self.opts.shard_bytes:
             self._close_shard()
             self._write(in_progress=True)
+
+    def _rendition_codec(self, kind: StreamKind) -> str | None:
+        """Renditions are encoded, also of a camera that is stored in the codec of its source."""
+        return self.opts.codec if kind is StreamKind.CAMERA else None
 
     def _encode_tactile(
         self, data: np.ndarray[Any, Any], rate: float
@@ -1103,6 +1173,13 @@ class DatasetWriter:
             op = dict(self._op)
             if in_progress:
                 op["episodes"] = n_done - (len(self._episodes) - int(op["episodes"]))
+            if self.opts.copy_video:  # {camera: {"copied" or why not: episodes}}
+                video = {k: dict(v) for k, v in (op.get("video") or {}).items()}
+                for said in self._video[: len(episodes) - self._before]:
+                    for name, what in said.items():
+                        counts = video.setdefault(name, {})
+                        counts[what] = counts.get(what, 0) + 1
+                op["video"] = video
             lineage.append(
                 lineage_entry(
                     op.pop("op"),
@@ -1213,6 +1290,8 @@ def _pack_dict(opts: PackOptions) -> dict[str, Any]:
         d["rendition_mode"] = opts.rendition_mode
     if opts.audio_codec != "flac":
         d["audio_codec"] = opts.audio_codec
+    if opts.copy_video:
+        d["copy_video"] = True
     return d
 
 
@@ -1238,6 +1317,8 @@ def _options_dict(opts: PackOptions) -> dict[str, Any]:
         d["rendition_mode"] = opts.rendition_mode
     if opts.audio_codec != "flac":
         d["audio_codec"] = opts.audio_codec
+    if opts.copy_video:
+        d["copy_video"] = True
     return d
 
 
@@ -1263,6 +1344,7 @@ def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = No
     opts.renditions = tuple(p.get("renditions", ()))
     opts.rendition_mode = str(p.get("rendition_mode", "stretch"))
     opts.audio_codec = str(p.get("audio_codec", "flac"))
+    opts.copy_video = bool(p.get("copy_video", False))
     return opts
 
 

@@ -257,6 +257,9 @@ def dataset_card(manifest: dict[str, Any], repo_id: str, path_in_repo: str = "")
     if len(tasks) > 20:
         task_lines += f"\n- ... and {len(tasks) - 20} more"
     pack = manifest.get("pack", {})
+    video = f"{pack.get('codec', 'h264')} ({pack.get('profile', 'compact')} profile)"
+    if pack.get("copy_video"):
+        video = f"the video of the source where it could be copied, else {video}"
     folder = f" --path-in-repo {path_in_repo}" if path_in_repo else ""
     lines = [
         "---",
@@ -273,8 +276,8 @@ def dataset_card(manifest: dict[str, Any], repo_id: str, path_in_repo: str = "")
         f"A robot learning dataset packed with gripstream {__version__}: "
         f"{manifest['num_episodes']} episodes, "
         f"{manifest['num_frames']} frames, {human_bytes(manifest.get('total_bytes', 0))} in "
-        f"{len(manifest.get('shards', []))} shard(s). Cameras are {pack.get('codec', 'h264')} "
-        f"({pack.get('profile', 'compact')} profile); state and action are lossless.",
+        f"{len(manifest.get('shards', []))} shard(s). Cameras are {video}; "
+        "state and action are lossless.",
         "",
         "| Stream | Kind | Shape | Dtype | Rate (Hz) |",
         "| --- | --- | --- | --- | --- |",

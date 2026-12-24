@@ -30,7 +30,7 @@ the shard format spec is `docs/FORMAT.md`.
   `video_folder.py`), `open_dataset()` picks one; see `docs/FORMATS.md`
 - `export/`: writers back to other formats (`lerobot.py`: LeRobot v3.0)
 - `format/`: `.gsx` writer, reader (`GsxDataset`), codecs, shard file layout,
-  `floor.py` (quality floor of camera streams), `storage.py`
+  `floor.py` (quality floor of camera streams), `video_copy.py` (`pack --copy-video`), `storage.py`
   (local folder or fsspec URL with an on-disk block cache)
 - `loader/`: `GsxFrameDataset` (numpy samples), `NumpyLoader`, `jax.py` helpers,
   `MixtureDataset` and `MixtureSampler` (`mixture.py`),

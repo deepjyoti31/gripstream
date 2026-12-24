@@ -405,14 +405,15 @@ def _plan_episode(
                     for i, f in enumerate(frames)
                 ]
             )
-            quality = stream_quality(ds.manifest, name)
+            quality = stream_quality(ds.manifest, name, meta.get("codec"))
             plan.chunks[(name, None, ci)] = _encode_like(blurred, meta, pack, fps, quality)
             for key, r in (meta.get("renditions") or {}).items():
-                crf, min_psnr = stream_quality(ds.manifest, f"{name}@{key}")
+                small = str(r.get("codec", meta.get("codec")))
+                crf, min_psnr = stream_quality(ds.manifest, f"{name}@{key}", small)
                 plan.chunks[(name, key, ci)] = encode_chunk(
                     blurred,
                     meta["kind"],
-                    str(r.get("codec", meta.get("codec"))),
+                    small,
                     key,
                     str(r.get("mode", "stretch")),
                     fps,

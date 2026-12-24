@@ -34,6 +34,37 @@ Depth images pack losslessly as 16-bit FFV1 (`--depth-codec`, `--depth-unit`,
 `--rendition 224x224` also stores every camera and depth stream at the training size; see
 [Training-resolution renditions](renditions.md).
 
+## Copying the video
+
+LeRobot datasets store their cameras as video already. `--copy-video` cuts that video into chunks
+without decoding it, which takes seconds and changes no pixel:
+
+```bash
+gripstream pack lerobot/aloha_static_coffee -o data/coffee --copy-video
+```
+
+Use it to try gripstream on a dataset, or to keep the quality of the source. Without it the video
+is encoded again, which takes minutes to hours but makes the dataset several times smaller and
+faster to load ([numbers](../benchmarks.md#copying-the-video-m64)). It works for LeRobot datasets
+and folders of videos.
+
+A camera is copied if every loader can read its video as it is: AV1, H.264 or H.265 in 8-bit 4:2:0
+with even frame sizes and BT.601 colours, frames stored in the order they are shown (no B-frames),
+and a keyframe at the start of every episode and at least every 4 s. That holds for most LeRobot
+datasets, which have a keyframe every second frame. Any other camera is encoded as usual, and
+`pack` says which ones and why:
+
+```
+note: observation.images.wrist was encoded as av1 in 50 of 50 episodes: B-frames
+```
+
+- One chunk of each kind of video is decoded and compared with its source before it is copied.
+- Chunks are as long as `--profile` asks (1 s) in whole steps of the source's keyframes.
+- `--codec`, `--crf` and `--min-psnr` hold for the cameras that are encoded, and `--rendition` sizes
+  always are.
+- Trimming and blurring later encode the chunks they change, in the codec of the video.
+- `--append` and `--resume` go on copying. `--distributed` does not combine with it.
+
 ## Video quality
 
 The same CRF gives very different quality on different footage: AV1's default of 48 keeps

@@ -5,7 +5,8 @@ its own version (see `docs/FORMAT.md`).
 
 ## Unreleased
 
-The loaders' defaults are now the fast settings. Measured on `lerobot/svla_so101_pickplace` (two
+Packing can keep the video of a source, which takes seconds, and the loaders' defaults are now the
+fast settings. The loaders, measured on `lerobot/svla_so101_pickplace` (two
 480x640 cameras, batches of 16, 4 CPU cores, no GPU), against 0.5.2 on the same machine:
 
 | Loader | 0.5.2 | Now |
@@ -13,6 +14,16 @@ The loaders' defaults are now the fast settings. Measured on `lerobot/svla_so101
 | `make_dataloader(ds, num_workers=4)`, float images | 240 samples/s | 365 samples/s |
 | `LeRobotAdapter(root).dataloader(cfg)` | 56 samples/s | 355 samples/s |
 | `NumpyLoader(ds, num_workers=4)`, float images | 70 samples/s | 180 samples/s |
+
+### Added
+- **`gripstream pack --copy-video`** stores the video of LeRobot datasets and video folders as it is,
+  without decoding and encoding it. 50 episodes of SO-101 pack in 1.3 s instead of 92 s, and 10 of
+  ALOHA with 4 cameras in 3 s instead of 249 s, on 4 cores. They load 1.6x to 2.1x as fast as with
+  LeRobot 0.7.1's own loaders, though slower than encoded packs. Nothing is lost, but the dataset
+  stays as large as its source. Cameras with B-frames, sparse keyframes or unusual colours are
+  encoded as before, and `pack` says why. Version 0.5.2 reads these datasets too.
+  `PackOptions(copy_video=True)` does the same from Python; see
+  [the packing guide](https://deepjyoti31.github.io/gripstream/guide/packing/#copying-the-video).
 
 ### Changed
 - **Float images are scaled after the workers.** Without `device=`, workers turned every batch into
@@ -30,6 +41,9 @@ The loaders' defaults are now the fast settings. Measured on `lerobot/svla_so101
 - A script that ends inside an epoch, for example after a fixed number of steps, no longer crashes
   as it exits (`Aborted`, exit code 134). It happened with `device=`, in 3 of 6 runs that ended while
   the next batches were being prepared.
+- Trimming, blurring and adding renditions to a dataset merged from packs in different codecs uses a
+  quality that suits each codec. H.264 chunks could be encoded again at the CRF meant for AV1, 48,
+  which ruins them.
 - A loader dropped inside an epoch, such as a validation loader made anew each time, no longer
   makes its workers print `terminate called without an active exception`.
 

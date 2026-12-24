@@ -1,0 +1,124 @@
+{
+ "lerobot/svla_so101_pickplace": {
+  "episodes": 50,
+  "frames": 11939,
+  "batch_size": 16,
+  "copy_s": 1.2510588530000177,
+  "encode_s": 92.48356153500004,
+  "copied_bytes": 85934454,
+  "encoded_bytes": 11399796,
+  "video": {
+   "observation.images.up": {
+    "copied": 50
+   },
+   "observation.images.side": {
+    "copied": 50
+   }
+  },
+  "frames_identical": 23878,
+  "frames_compared": 23878,
+  "encoded_worst_psnr_db": 36.69,
+  "loaders": {
+   "gripstream, copied": {
+    "samples_per_s": 637.9755504642586,
+    "rounds": [
+     685,
+     584,
+     638
+    ],
+    "episodes_per_batch": 10.613333333333333
+   },
+   "gripstream, encoded": {
+    "samples_per_s": 718.5838110729085,
+    "rounds": [
+     764,
+     702,
+     719
+    ],
+    "episodes_per_batch": 10.613333333333333
+   },
+   "lerobot, map-style": {
+    "samples_per_s": 306.6093954622125,
+    "rounds": [
+     292,
+     316,
+     307
+    ],
+    "episodes_per_batch": 13.8
+   },
+   "lerobot, streaming": {
+    "samples_per_s": 380.9066681012926,
+    "rounds": [
+     381,
+     444,
+     358
+    ],
+    "episodes_per_batch": 6.9
+   }
+  }
+ },
+ "lerobot/aloha_static_coffee": {
+  "episodes": 10,
+  "frames": 11000,
+  "batch_size": 8,
+  "copy_s": 3.0515428369999427,
+  "encode_s": 248.69330557499995,
+  "copied_bytes": 309745871,
+  "encoded_bytes": 25731422,
+  "video": {
+   "observation.images.cam_high": {
+    "copied": 10
+   },
+   "observation.images.cam_left_wrist": {
+    "copied": 10
+   },
+   "observation.images.cam_low": {
+    "copied": 10
+   },
+   "observation.images.cam_right_wrist": {
+    "copied": 10
+   }
+  },
+  "frames_identical": 44000,
+  "frames_compared": 44000,
+  "encoded_worst_psnr_db": 35.0,
+  "loaders": {
+   "gripstream, copied": {
+    "samples_per_s": 223.66634952244237,
+    "rounds": [
+     217,
+     224,
+     232
+    ],
+    "episodes_per_batch": 4.546666666666667
+   },
+   "gripstream, encoded": {
+    "samples_per_s": 340.72830463296805,
+    "rounds": [
+     332,
+     341,
+     373
+    ],
+    "episodes_per_batch": 4.546666666666667
+   },
+   "lerobot, map-style": {
+    "samples_per_s": 122.07156823377242,
+    "rounds": [
+     122,
+     113,
+     135
+    ],
+    "episodes_per_batch": 5.62
+   },
+   "lerobot, streaming": {
+    "samples_per_s": 141.8321337781318,
+    "rounds": [
+     147,
+     142,
+     141
+    ],
+    "episodes_per_batch": 2.4133333333333336
+   }
+  }
+ }
+}
