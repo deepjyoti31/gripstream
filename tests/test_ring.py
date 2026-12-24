@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gc
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +37,13 @@ def _loader(root: Path, ring: bool | None, **kw: object) -> object:
     )
 
 
+def _until(condition: Callable[[], bool]) -> None:
+    """Wait for it to come true, for 30 s at most."""
+    deadline = time.monotonic() + 30
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
 def test_ring_batches_equal_ordinary_batches(packed: Path) -> None:
     ring = _loader(packed, None)
     plain = _loader(packed, False)
@@ -58,7 +66,11 @@ def test_held_batches_stay_intact_and_slots_come_back(packed: Path) -> None:
     assert isinstance(loader, RingLoader)
     ring = loader.ring
     ring.wait = 0.2
-    held = [b for _, b in zip(range(2), loader, strict=False)]  # an unfinished epoch
+    epoch = iter(loader)
+    held = [next(epoch), next(epoch)]
+    _until(lambda: ring.free.qsize() < ring.num_slots - 2)
+    assert ring.free.qsize() < ring.num_slots - 2  # a third batch is in its slot
+    del epoch  # the epoch is left unfinished, and that batch is never read
     first = [b[CAM].clone() for b in held]
     full = list(loader)  # more batches than free slots while two are held
     for b, ref in zip(held, first, strict=True):
@@ -66,12 +78,11 @@ def test_held_batches_stay_intact_and_slots_come_back(packed: Path) -> None:
     plain = list(_loader(packed, False))
     for a, b in zip(full, plain, strict=True):
         assert torch.equal(a[CAM], b[CAM])
-    del held, full, first, b
+    # `a` too: the last batch has a slot if an earlier one waited too long for its own
+    del held, full, first, a, b
     gc.collect()
-    # every slot is free again, those of the abandoned epoch's dropped batches included
-    deadline = time.monotonic() + 5
-    while ring.free.qsize() < ring.num_slots and time.monotonic() < deadline:
-        time.sleep(0.05)
+    # every slot is free again, those of the batches that were never read included
+    _until(lambda: ring.free.qsize() == ring.num_slots)
     assert ring.free.qsize() == ring.num_slots
 
 

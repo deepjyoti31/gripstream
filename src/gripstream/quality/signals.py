@@ -17,13 +17,12 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.frames import iter_windows, window_frames
-from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, Episode, StreamKind
+from gripstream.schema import FINITE_KINDS, IMAGE_KINDS, LOWDIM_KINDS, Episode, StreamKind
 
 F64 = npt.NDArray[np.float64]
 Mask = npt.NDArray[np.bool_]
 _LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
 CAMERA_CHUNK = 128  # frames decoded at a time when reading cameras from a packed dataset
-_NOTED_KINDS = (StreamKind.TACTILE, StreamKind.AUDIO)  # see `EpisodeSignals.non_finite`
 
 
 @dataclass
@@ -289,7 +288,7 @@ def _plain_signals(episode: Episode, names: dict[str, list[str]] | None) -> Epis
             arr = _as_2d(s.data)
             if arr is not None:
                 sig.lowdim[name] = arr
-        elif s.kind in _NOTED_KINDS and s.data.dtype.kind == "f":
+        elif s.kind in FINITE_KINDS and s.data.dtype.kind == "f":
             bad = _non_finite(iter_windows(s.data, window_frames(s.data, 65536)))
             if bad is not None:
                 sig.non_finite[name] = bad
@@ -331,7 +330,7 @@ def from_gsx(ds: Any, position: int, video: bool = True) -> EpisodeSignals:
             arr = _as_2d(ds.read(position, name))
             if arr is not None:
                 sig.lowdim[name] = arr
-        elif idx.kind in _NOTED_KINDS and np.dtype(idx.dtype).kind == "f":
+        elif idx.kind in FINITE_KINDS and np.dtype(idx.dtype).kind == "f":
             bad = _non_finite(ds.windows(position, name))
             if bad is not None:
                 sig.non_finite[name] = bad

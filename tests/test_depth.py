@@ -443,6 +443,41 @@ def test_quality_flags_depth_dropout(tmp_path: Path) -> None:
     assert "depth_valid_frac.observation.depth.cam0" in result.metrics
 
 
+NAN_STREAMS = {
+    "observation.state": (StreamKind.STATE, (7,)),
+    "action": (StreamKind.ACTION, (7,)),
+    "next.reward": (StreamKind.OTHER, (1,)),
+    "observation.wrench.ft": (StreamKind.WRENCH, (6,)),
+    "observation.tactile.pad": (StreamKind.TACTILE, (8, 8)),
+    "observation.audio.mic": (StreamKind.AUDIO, (1,)),
+    "observation.depth.cam": (StreamKind.DEPTH, (24, 32)),
+    "observation.points.cloud": (StreamKind.POINTS, (16, 3)),
+}
+
+
+@pytest.mark.parametrize("name", NAN_STREAMS)
+def test_verify_and_check_agree_on_nan(tmp_path: Path, name: str) -> None:
+    """NaN marks pixels and points without a measurement in depth and clouds, and is an error in
+    every other stream. `verify` called intact datasets with such depth or clouds damaged."""
+    from typer.testing import CliRunner
+
+    from gripstream.cli import app
+    from gripstream.quality import QualityConfig, check_dataset
+
+    kind, shape = NAN_STREAMS[name]
+    ep = make_episode(0, num_frames=30, fps=10, num_cameras=0)
+    data = np.ones((30, *shape), np.float32)
+    data[4].flat[0] = np.nan
+    _add(ep, name, kind, data)
+    pack([ep], tmp_path)
+    fine = kind in (StreamKind.DEPTH, StreamKind.POINTS)
+    r = CliRunner().invoke(app, ["verify", str(tmp_path)])
+    assert r.exit_code == (0 if fine else 1), r.output
+    assert (f"{name}: NaN or inf values" in " ".join(r.output.split())) is not fine
+    (result,) = check_dataset(tmp_path, QualityConfig())
+    assert [f.stream for f in result.flags if f.check == "non_finite"] == ([] if fine else [name])
+
+
 def test_review_shows_depth(tmp_path: Path) -> None:
     from gripstream.review.server import ReviewApp
 

@@ -49,6 +49,9 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
   steps (`"segments_by"`). Steps saved in the dashboard while it runs are kept too.
 
 ### Fixed
+- **Verifying**: `gripstream verify` accepts NaN in depth and point clouds, where it marks pixels and
+  points without a measurement, as `gripstream check` does. It called intact datasets damaged and
+  exited with an error.
 - **Loading**: an episode whose anchor stream (`action`) has fewer samples than another stream at
   the same rate, as in ROS bags and live recordings, no longer ends in an `IndexError` or in samples
   that cannot be collated.
