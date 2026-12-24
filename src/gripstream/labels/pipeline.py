@@ -214,8 +214,10 @@ def label_episode(
     pos: int,
     backend: VLMBackend,
     config: LabelConfig | None = None,
+    steps: list[Segment] | None = None,
 ) -> EpisodeLabels:
-    """Labels for one episode of a `GsxDataset`."""
+    """Labels for one episode of a `GsxDataset`. With `steps`, which a person marked, the model
+    is asked for the caption and the success guess only."""
     cfg = config or LabelConfig()
     start = time.perf_counter()
     manifest = ds.manifest
@@ -239,16 +241,18 @@ def label_episode(
     caption = clean_caption(backend.ask(frames(times), prompt, cfg.caption_tokens))
 
     # Segments from the gripper, else equal steps.
-    bounds: list[float] = []
-    grip = find_gripper(manifest, cfg.gripper)
-    if grip is not None:
-        gt = np.asarray(ds.timestamps(pos, grip[0]), dtype=np.float64)
-        g = np.asarray(ds.read(pos, grip[0]), dtype=np.float64).reshape(len(gt), -1)
-        bounds = gripper_boundaries(gt, g[:, grip[1]])
-    spans = make_segments(
-        float(ts[0]), float(ts[-1]), bounds, cfg.segment_s, cfg.max_segments, cfg.min_segment_s
-    )
-    segments: list[Segment] = []
+    segments: list[Segment] = list(steps or [])
+    spans: list[tuple[float, float]] = []
+    if steps is None:
+        bounds: list[float] = []
+        grip = find_gripper(manifest, cfg.gripper)
+        if grip is not None:
+            gt = np.asarray(ds.timestamps(pos, grip[0]), dtype=np.float64)
+            g = np.asarray(ds.read(pos, grip[0]), dtype=np.float64).reshape(len(gt), -1)
+            bounds = gripper_boundaries(gt, g[:, grip[1]])
+        spans = make_segments(
+            float(ts[0]), float(ts[-1]), bounds, cfg.segment_s, cfg.max_segments, cfg.min_segment_s
+        )
     context = caption or task or "a robot manipulation task"
     said: list[str] = []
     for i, (a, b) in enumerate(spans, 1):
@@ -285,6 +289,7 @@ def label_episode(
         index=int(info["index"]),
         caption=caption,
         segments=segments,
+        segments_by=None if steps is None else "human",
         success=success,
         success_p=None if success_p is None else round(success_p, 4),
         success_answer=answer.strip()[:40],
@@ -305,17 +310,28 @@ def label_dataset(
     """Label episodes of a packed dataset and save `labels.json` after each one.
 
     Episodes already labelled by the same model are skipped unless `overwrite`, so an
-    interrupted run picks up where it stopped.
+    interrupted run picks up where it stopped. Steps that a person marked or changed in the
+    review dashboard are kept unless `overwrite`, also those from while this runs: such episodes
+    get a caption and a success guess only.
     """
     from gripstream.format.reader import GsxDataset
 
     cfg = config or LabelConfig()
     ds = GsxDataset(root, cache_bytes=64 * 1024 * 1024)
-    try:
+
+    def load() -> Labels:
         labels = Labels.load(root)
         labels.name = labels.name or str(ds.manifest.get("name"))
         labels.model = backend.name
         labels.config = cfg.to_dict()
+        return labels
+
+    def persons_steps(labels: Labels, pos: int) -> list[Segment] | None:
+        old = labels.get(pos)
+        return None if overwrite or old is None or not old.steps_by_person else old.segments
+
+    try:
+        labels = load()
         todo = list(range(ds.num_episodes)) if episodes is None else list(episodes)
         for pos in todo:
             if not 0 <= pos < ds.num_episodes:
@@ -325,7 +341,11 @@ def label_dataset(
                 if progress:
                     progress(pos, None)
                 continue
-            ep = label_episode(ds, pos, backend, cfg)
+            ep = label_episode(ds, pos, backend, cfg, persons_steps(labels, pos))
+            labels = load()  # what was saved in the dashboard since stays
+            steps = persons_steps(labels, pos)
+            if steps is not None:
+                ep.segments, ep.segments_by = steps, "human"
             labels.set(pos, ep)
             if progress:
                 progress(pos, ep)

@@ -40,8 +40,7 @@ def depth_display_range(ds: GsxDataset, ep: int, name: str) -> tuple[float, floa
         return 0.0, 1.0
     picks = np.unique(np.linspace(0, n - 1, min(n, 8)).round().astype(np.int64))
     frames = ds.read_indices(ep, name, picks)
-    unit = ds.manifest["streams"].get(name, {}).get("depth_unit")
-    return depth_range(depth_in_metres(frames, unit))
+    return depth_range(depth_in_metres(frames, ds.depth_unit(ep, name)))
 
 
 def tactile_display_range(ds: GsxDataset, ep: int, name: str) -> tuple[float, float]:
@@ -153,7 +152,7 @@ def _transcode(ds: GsxDataset, ep: int, name: str, path: Path, rate: Fraction) -
         from gripstream.depth import colorize, depth_in_metres
 
         lo, hi = depth_display_range(ds, ep, name)
-        unit = ds.manifest["streams"].get(name, {}).get("depth_unit")
+        unit = ds.depth_unit(ep, name)
     with av.open(str(path), "w", format="mp4", options={"movflags": "+faststart"}) as out:
         stream: Any = out.add_stream("libx264", rate=rate)
         stream.codec_context.width, stream.codec_context.height = w + w % 2, h + h % 2

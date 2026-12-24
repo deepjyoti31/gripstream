@@ -5,9 +5,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gripstream.format import PackOptions, pack
-from gripstream.loader import FrameIndex, block_shuffle, nearest_indices
+from gripstream.edits import Edits, EpisodeEdits
+from gripstream.format import GsxDataset, PackOptions, pack
+from gripstream.loader import (
+    FrameIndex,
+    GsxFrameDataset,
+    GsxTorchDataset,
+    block_shuffle,
+    make_dataloader,
+    nearest_indices,
+)
 from gripstream.loader.sampling import segment_batches
+from gripstream.schema import Episode, Stream
 from gripstream.testing import make_episode
 
 torch = pytest.importorskip("torch")
@@ -178,3 +187,59 @@ def test_chunk_sampler_ranks_split(packed: tuple[Path, list]) -> None:
     ]
     assert not parts[0] & parts[1]
     assert parts[0] | parts[1] == set(range(len(ds)))
+
+
+def _with_extra_camera_frames(index: int, num_actions: int, extra: int) -> Episode:
+    """An episode whose camera, on the same clock as the actions, has `extra` frames more."""
+    ep = make_episode(index, num_frames=num_actions + extra, fps=FPS, image_size=(32, 32))
+    for name in ("action", "observation.state"):
+        s = ep.streams[name]
+        ep.streams[name] = Stream(name, s.kind, s.data[:num_actions], s.timestamps[:num_actions])
+    return ep
+
+
+def test_a_camera_longer_than_the_actions(tmp_path: Path) -> None:
+    """ROS bags and live recordings: as many samples as there are actions, and each one whole."""
+    counts, extra = [12, 9, 15], [2, 0, 5]
+    eps = [
+        _with_extra_camera_frames(i, n, e)
+        for i, (n, e) in enumerate(zip(counts, extra, strict=True))
+    ]
+    root = tmp_path / "ds"
+    pack(eps, root, PackOptions(profile="random_access", codec="ffv1"))
+    ds = GsxTorchDataset(root, chunk_len=4)
+    assert ds.index.lengths.tolist() == counts
+    assert ds.ds.stream_lengths("action") == counts
+    assert ds.ds.stream_lengths("observation.images.cam0") == [14, 9, 20]
+    k = 0
+    for ep, n in zip(eps, counts, strict=True):
+        for j in range(n):
+            item = ds[k]
+            assert int(item["episode_index"]) == ep.index and int(item["frame_index"]) == j
+            assert item["action"].shape == (4, 7)
+            assert int(item["action_is_pad"].sum()) == max(0, j + 4 - n)
+            np.testing.assert_array_equal(item["action"][0], ep.streams["action"].data[j])
+            image = ep.streams["observation.images.cam0"].data[j]
+            np.testing.assert_array_equal(item["observation.images.cam0"], image.transpose(2, 0, 1))
+            k += 1
+    for shuffle in ("interleave", "block", "chunk", "global", None):
+        loader = make_dataloader(ds, 5, shuffle, num_workers=0, drop_last=False)
+        assert sum(b["action"].shape[0] for b in loader) == sum(counts)
+    # episodes that the edits leave alone keep their own length too
+    Edits(root).set(2, EpisodeEdits(end=0.45))
+    edited = GsxFrameDataset(root, chunk_len=4)
+    assert edited.index.lengths.tolist() == [12, 9, 5]
+    assert edited[11]["action"].shape == (4, 7) and int(edited[12]["frame_index"]) == 0
+
+
+def test_equal_lengths_need_no_shard_footers(
+    packed: tuple[Path, list], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening a dataset costs no read of every shard when all streams are equally long."""
+    want = [e.streams["action"].num_samples for e in packed[1]]
+
+    def opened(self: GsxDataset, shard: int) -> None:
+        raise AssertionError("a shard footer was read")
+
+    monkeypatch.setattr(GsxDataset, "_shard_footer", opened)
+    assert GsxFrameDataset(packed[0]).index.lengths.tolist() == want

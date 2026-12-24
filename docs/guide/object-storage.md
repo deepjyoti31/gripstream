@@ -49,9 +49,10 @@ the same settings are `storage_options={...}` and `endpoint=`.
 ## What a push does
 
 The bucket prefix holds the dataset folder as it is on disk: the shards the manifest lists,
-`manifest.json`, `norm_stats.json`, the sidecars and any other top-level files. Hidden files
-and shards the manifest does not list stay local. Next to the dataset the push writes
-`.gripstream-index.json` with the SHA-256, size and server ETag of every file.
+`manifest.json`, `norm_stats.json`, the sidecars (with the object masks in `masks/`) and any other
+top-level files. Hidden files, other folders and shards the manifest does not list stay local. Next
+to the dataset the push writes `.gripstream-index.json` with the SHA-256, size and server ETag of
+every file.
 
 - **Only changed files are uploaded.** The push hashes the local files (hashes are cached in
   `.gripstream/` inside the dataset folder, keyed by size and modification time) and skips

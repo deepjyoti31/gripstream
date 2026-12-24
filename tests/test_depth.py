@@ -476,3 +476,83 @@ def test_lerobot_export_and_adapter_skip_depth(tmp_path: Path) -> None:
     pack([ep], tmp_path / "gsx")
     m = json.loads((tmp_path / "gsx" / "manifest.json").read_text())
     assert "observation.depth.cam0" not in feature_specs(m)
+
+
+# -- one unit per stream -------------------------------------------------------------------------
+
+DEPTH = "observation.depth.cam0"
+
+
+def _depth_in(unit: float, index: int = 0) -> Episode:
+    """An episode whose depth camera sees a wall 1 m away, in values of `unit` metres."""
+    ep = _depth_episode(index, frames=6)
+    s = ep.streams[DEPTH]
+    wall = np.full(s.data.shape, round(1 / unit), np.uint16)
+    ep.streams[DEPTH] = Stream(DEPTH, StreamKind.DEPTH, wall, s.timestamps)
+    ep.metadata["depth_units"] = {DEPTH: unit}
+    return ep
+
+
+def test_datasets_with_other_depth_units_are_not_merged(tmp_path: Path) -> None:
+    from gripstream.loader import GsxFrameDataset, MixtureDataset
+    from gripstream.tools import merge
+
+    roots = [tmp_path / "mm", tmp_path / "tenth", tmp_path / "also_mm"]
+    for root, unit in zip(roots, (0.001, 0.0001, 0.001 * (1 + 5e-8)), strict=True):
+        pack([_depth_in(unit)], root, name=root.name)
+    with pytest.raises(ValueError, match="0.001 m per value in mm but 0.0001 in tenth"):
+        merge(roots[:2], tmp_path / "x")
+    assert not (tmp_path / "x").exists()
+    lowdim = ["action", "observation.state"]
+    assert merge(roots[:2], tmp_path / "y", streams=lowdim)["num_episodes"] == 2
+    assert merge([roots[0], roots[2]], tmp_path / "z")["num_episodes"] == 2  # rounding aside
+    mix = MixtureDataset([GsxFrameDataset(r) for r in roots[:2]])  # what the error suggests
+    np.testing.assert_allclose(mix[0][DEPTH], 1.0)
+    np.testing.assert_allclose(mix[6][DEPTH], 1.0)
+
+
+def test_an_episode_in_another_unit_is_not_appended(tmp_path: Path) -> None:
+    from gripstream.format.writer import DatasetWriter
+
+    for first, others in (([], [0.001, 0.0001]), ([0.001], [0.0001])):
+        root = tmp_path / str(len(first))
+        if first:
+            pack([_depth_in(u) for u in first], root)
+            w = DatasetWriter.resume(root)
+        else:
+            w = DatasetWriter(root)
+        with pytest.raises(ValueError, match="0.0001 m per value, the dataset 0.001"):
+            for i, unit in enumerate(others):
+                w.add(_depth_in(unit, i + 1))
+        w.abort()
+        assert GsxDataset(root).num_episodes == 1
+
+
+def test_mixed_units_of_older_datasets_load_in_metres(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.5.1 merged datasets with other units and kept the first one's in the manifest."""
+    from gripstream import tools
+    from gripstream.loader import GsxFrameDataset
+    from gripstream.review.media import depth_display_range
+
+    for name, unit in (("mm", 0.001), ("tenth", 0.0001)):
+        pack([_depth_in(unit)], tmp_path / name, name=name)
+    monkeypatch.setattr(tools, "same_unit", lambda a, b: True)
+    root = tmp_path / "merged"
+    m = tools.merge([tmp_path / "mm", tmp_path / "tenth"], root)
+    assert m["streams"][DEPTH]["depth_unit"] == 0.001
+    cloud = {"cloud": PointCloudSpec(DEPTH, num_points=32, intrinsics=(30.0, 30.0, 16.0, 12.0))}
+    single = GsxFrameDataset(root, point_clouds=cloud)
+    stacked = GsxFrameDataset(root, delta_timestamps={DEPTH: [-0.1, 0.0]})
+    for i in (0, 5, 6, 11):
+        np.testing.assert_allclose(single[i][DEPTH], 1.0, rtol=1e-6)
+        np.testing.assert_allclose(stacked[i][DEPTH], 1.0, rtol=1e-6)
+        np.testing.assert_allclose(single[i]["cloud"][:, 2], 1.0, rtol=1e-6)
+    ds = GsxDataset(root)
+    assert [ds.depth_unit(e, DEPTH) for e in (0, 1)] == [0.001, 0.0001]
+    assert [ds.episode(e).metadata["depth_units"] for e in (0, 1)] == [
+        {DEPTH: 0.001},
+        {DEPTH: 0.0001},
+    ]
+    assert depth_display_range(ds, 0, DEPTH) == depth_display_range(ds, 1, DEPTH)

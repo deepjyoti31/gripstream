@@ -21,6 +21,7 @@ Needs `pip install 'gripstream[hub]'` (`huggingface_hub`).
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import re
@@ -29,6 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, unquote
+
+from gripstream.sidecars import MASKS_DIR
 
 CARD_MARKER = "<!-- gripstream:card -->"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -306,9 +309,9 @@ def dataset_card(manifest: dict[str, Any], repo_id: str, path_in_repo: str = "")
 def dataset_files(root: str | Path) -> list[str]:
     """The files of a packed dataset that a push uploads, relative to `root`.
 
-    Every top-level file that is not hidden (manifest, norm stats, sidecars, README.md) and
-    the shards the manifest lists. Shard files the manifest does not list (left by an
-    interrupted pack) and caches are not uploaded.
+    Every top-level file that is not hidden (manifest, norm stats, sidecars, README.md), the
+    object masks in `masks/` and the shards the manifest lists. Shard files the manifest does not
+    list (left by an interrupted pack) and caches are not uploaded.
     """
     root = Path(root)
     manifest = json.loads((root / "manifest.json").read_text())
@@ -317,6 +320,12 @@ def dataset_files(root: str | Path) -> list[str]:
         for p in root.iterdir()
         if p.is_file() and not p.name.startswith(".") and not p.name.endswith((".tmp", "~"))
     )
+    if (root / MASKS_DIR).is_dir():
+        files += sorted(
+            f"{MASKS_DIR}/{p.name}"
+            for p in (root / MASKS_DIR).glob("*.json")
+            if not p.name.startswith(".")
+        )
     shards = [str(s["file"]) for s in manifest.get("shards", [])]
     missing = [s for s in shards if not (root / s).is_file()]
     if missing:
@@ -510,7 +519,8 @@ def pull(
     endpoint: str | None = None,
     max_workers: int = 8,
 ) -> dict[str, Any]:
-    """Download a pushed dataset into `out` (resumable; files already there are kept).
+    """Download a pushed dataset into `out` (resumable; files already there are kept): everything
+    `push` uploads, which is what `dataset_files` lists.
 
     shards: False downloads only the manifest, norm stats, sidecars and card, for a look
         before a full download (stream the shards with `hf://` instead).
@@ -524,10 +534,8 @@ def pull(
     hub = _hub()
     out = Path(out)
     prefix = path_in_repo.strip("/")
-    base = f"{prefix}/" if prefix else ""
-    patterns = [f"{base}*.json", f"{base}README.md"]
-    if shards:
-        patterns.append(f"{base}shards/*")
+    api = hub.HfApi(token=token, endpoint=endpoint, **_library())
+    patterns = _pull_patterns(api, repo_id, prefix, revision, shards)
     stage = out / ".hub-download" if prefix else out
 
     def download() -> dict[str, Any]:
@@ -581,6 +589,29 @@ def pull(
             more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
             raise OSError(f"{out}: hash check failed: {'; '.join(problems[:3])}{more}")
     return manifest
+
+
+def _pull_patterns(
+    api: Any, repo_id: str, prefix: str, revision: str | None, shards: bool
+) -> list[str]:
+    """What to download of a dataset folder in a repo. The files at its top are named one by one,
+    because `*` matches `/` too and would take in datasets in the folders below."""
+    from huggingface_hub.errors import EntryNotFoundError
+
+    base = f"{prefix}/" if prefix else ""
+    try:
+        tree = api.list_repo_tree(
+            repo_id, path_in_repo=prefix or None, repo_type="dataset", revision=revision
+        )
+        top = [e.path[len(base) :] for e in tree if hasattr(e, "blob_id")]  # files, not folders
+    except EntryNotFoundError:
+        top = []
+    if "manifest.json" not in top:
+        where = f" under {prefix!r}" if prefix else "; is it a gripstream dataset?"
+        raise FileNotFoundError(f"{repo_id}: no manifest.json{where}")
+    names = [glob.escape(name) for name in top if not name.startswith(".")]
+    folders = [f"{MASKS_DIR}/*", *(["shards/*"] if shards else [])]
+    return [glob.escape(base) + name for name in names + folders]
 
 
 def _bad_shards(root: Path, manifest: dict[str, Any]) -> tuple[set[int], list[str]]:

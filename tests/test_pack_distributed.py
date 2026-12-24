@@ -240,3 +240,79 @@ def test_cli_distributed(tmp_path: Path) -> None:
     assert json.loads((out / "manifest.json").read_text())["lineage"][-1]["distributed"]
     r = CliRunner().invoke(app, ["pack", src, "-o", str(out), "--distributed", "nope"])
     assert r.exit_code != 0
+
+
+def test_resume_retries_units_that_were_given_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error of a failed pack says to run it with --resume once its cause is put right."""
+    src = _source(tmp_path, n=4, depth=False)
+    out, spec = tmp_path / "dist", dist.SourceSpec(src)
+    plan = dist.create_plan(spec, out, PackOptions(**FFV1), workers=1, unit_episodes=2)
+    units = len(plan["units"])
+
+    def full(*_: Any) -> int:
+        raise OSError("no space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dist, "pack_unit", full)
+        dist.run_worker(out, worker_id="w")
+    assert dist.status(out)["failed"] == list(range(units))
+    assert dist.run_worker(out, worker_id="w")["units"] == 0  # workers leave them alone
+    m = dist.pack_distributed(spec, out, workers=1, resume=True)
+    assert m["fingerprint"] == _single(src, tmp_path / "single")["fingerprint"]
+    step = m["lineage"][-1]["distributed"]  # every attempt is on record
+    assert step["lost_units"] == units * dist.MAX_ATTEMPTS
+    assert step["attempts"] == units * (dist.MAX_ATTEMPTS + 1)
+
+
+def test_cli_packs_sensors_as_one_process_does(tmp_path: Path) -> None:
+    """The audio codec, the norm stats of force-torque and the sidecars of the dataset that was
+    in the folder are treated the same with and without --distributed."""
+    h5py = pytest.importorskip("h5py")
+    from typer.testing import CliRunner
+
+    from gripstream.annotations import Annotations, EpisodeAnnotation
+    from gripstream.cli import app
+
+    rng = np.random.default_rng(0)
+    src = tmp_path / "demos.hdf5"
+    with h5py.File(src, "w") as f:
+        for i in range(3):
+            g = f.create_group(f"data/demo_{i}")
+            g["actions"] = rng.normal(size=(8, 4))
+            g["obs/wrist_ft"] = rng.normal(size=(8, 6))
+            tone = 9000 * np.sin(np.arange(8 * 400) / 9)
+            g["obs/mic"] = tone.astype(np.int16).reshape(8, 400)  # 8 kHz at 20 steps per second
+    single, out = tmp_path / "single", tmp_path / "dist"
+    cmd = ["pack", str(src), "--codec", "ffv1", "--audio-codec", "opus"]
+    r = CliRunner().invoke(app, [*cmd, "-o", str(single)])
+    assert r.exit_code == 0, r.output
+    many = [*cmd, "-o", str(out), "--distributed", "local", "--procs", "2"]
+    for _ in range(2):  # the second one replaces a dataset that was reviewed
+        r = CliRunner().invoke(app, many)
+        assert r.exit_code == 0, r.output
+        Annotations(out).set(0, EpisodeAnnotation(rating="bad"))
+    assert "annotations.json moved to" in " ".join(r.output.split())
+    a, b = (json.loads((d / "manifest.json").read_text()) for d in (single, out))
+    assert a["pack"]["audio_codec"] == b["pack"]["audio_codec"] == "opus"
+    assert a["fingerprint"] == b["fingerprint"] and a["streams"] == b["streams"]
+    stats = [json.loads((d / "norm_stats.json").read_text()) for d in (single, out)]
+    assert stats[0] == stats[1] and "observation.wrench.wrist_ft" in stats[1]
+
+
+def test_cli_resume_keeps_the_options_of_the_plan(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from gripstream.cli import app
+
+    src, out = _source(tmp_path, n=4, depth=False), tmp_path / "o"
+    dist.create_plan(dist.SourceSpec(src), out, PackOptions(**FFV1), workers=1, unit_episodes=2)
+    dist.run_worker(out, max_units=1)
+    cmd = ["pack", src, "-o", str(out), "--distributed", "local", "--procs", "1", "--resume"]
+    r = CliRunner().invoke(app, [*cmd, "--codec", "h264"])
+    assert r.exit_code == 2 and "options differ" in " ".join(r.output.split())
+    r = CliRunner().invoke(app, cmd)
+    assert r.exit_code == 0, r.output
+    m = json.loads((out / "manifest.json").read_text())
+    assert m["num_episodes"] == 4 and m["pack"]["codec"] == "ffv1"

@@ -18,9 +18,13 @@ gripstream merge  data/day1_gsx data/day2_gsx -o data/all_gsx --rename cam_top=c
 Filters (all commands that select): `--episodes 0,3,5-9`, `--task REGEX`, `--select` (review
 ratings and tags; join with `+`), `--quality pass|warn`, `--min-length N`. `split` shuffles
 with `--seed` and can `--stratify-task`; it writes `splits.json` with the source positions of
-every split. `merge` needs the same streams (kind, shape, dtype) in every source: rename them,
-pick some with `--streams`, or keep the shared ones with `--common-streams`. Episode indices
-are renumbered when they collide. The same tools are in `gripstream.tools` for Python.
+every split. `merge` needs the same streams (kind, shape, dtype, depth unit) in every source:
+rename them, pick some with `--streams`, or keep the shared ones with `--common-streams`. Episode
+indices are renumbered when they collide. The same tools are in `gripstream.tools` for Python.
+
+`--overwrite` replaces everything in an output folder that is not empty. The new dataset takes the
+old one's place once it is complete, so an error or a refused merge leaves the old one as it was; the
+disk needs room for both. An output folder that is a source, or has one in it, is refused.
 
 ## Versioning and lineage
 

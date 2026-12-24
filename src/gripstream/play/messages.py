@@ -22,6 +22,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.schema import StreamKind
+from gripstream.sensors import pcm_to_float
 
 IMAGE = "sensor_msgs/msg/Image"
 COMPRESSED = "sensor_msgs/msg/CompressedImage"
@@ -287,13 +288,8 @@ class MessageBuilder:
     def audio(self, spec: TopicSpec, block: npt.NDArray[Any], stamp_ns: int) -> bytes:
         pcm = block
         if pcm.dtype != np.int16:
-            scale = 1.0
-            if np.issubdtype(pcm.dtype, np.integer):
-                scale = 32767.0 / float(np.iinfo(pcm.dtype).max)
-                pcm = np.round(pcm.astype(np.float64) * scale)
-            else:
-                pcm = np.round(np.clip(pcm.astype(np.float64), -1, 1) * 32767.0)
-            pcm = pcm.astype(np.int16)
+            pcm = pcm_to_float(pcm) if np.issubdtype(pcm.dtype, np.integer) else pcm
+            pcm = np.round(np.clip(pcm.astype(np.float64), -1, 1) * 32767.0).astype(np.int16)
         data = np.frombuffer(np.ascontiguousarray(pcm, dtype="<i2").tobytes(), dtype=np.uint8)
         inner = self.T["audio_common_msgs/msg/AudioData"](data=data)
         if spec.msgtype == AUDIO_STAMPED:

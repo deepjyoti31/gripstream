@@ -20,6 +20,7 @@ from typing import Any
 ANNOTATIONS_FILE = "annotations.json"
 ANNOTATIONS_VERSION = 1
 RATINGS = ("good", "bad")
+# What one person may send. A file can hold more: the reviews of a whole team, put together.
 MAX_TEXT = 10_000
 MAX_TAGS = 64
 MAX_MARKS = 1000
@@ -54,13 +55,14 @@ class EpisodeAnnotation:
         return d
 
     @classmethod
-    def from_json(cls, d: dict[str, Any]) -> EpisodeAnnotation:
-        """Validate and normalise user input; raises ValueError on bad values."""
+    def from_json(cls, d: dict[str, Any], limits: bool = True) -> EpisodeAnnotation:
+        """Validate and normalise user input; raises ValueError on bad values. `limits=False`, for
+        what is stored already, takes any number of tags and marks and notes of any length."""
         rating = d.get("rating")
         if rating not in (None, *RATINGS):
             raise ValueError(f"rating must be one of {RATINGS} or null, got {rating!r}")
         tags_in = d.get("tags") or []
-        if not isinstance(tags_in, list) or len(tags_in) > MAX_TAGS:
+        if not isinstance(tags_in, list) or limits and len(tags_in) > MAX_TAGS:
             raise ValueError(f"tags must be a list of at most {MAX_TAGS} strings")
         tags: list[str] = []
         for t in tags_in:
@@ -73,7 +75,7 @@ class EpisodeAnnotation:
         if not isinstance(notes, str):
             raise ValueError("notes must be a string")
         marks_in = d.get("marks") or []
-        if not isinstance(marks_in, list) or len(marks_in) > MAX_MARKS:
+        if not isinstance(marks_in, list) or limits and len(marks_in) > MAX_MARKS:
             raise ValueError(f"marks must be a list of at most {MAX_MARKS} items")
         marks = []
         for m in marks_in:
@@ -89,7 +91,7 @@ class EpisodeAnnotation:
             index=int(index) if isinstance(index, int) else None,
             rating=rating,
             tags=tags,
-            notes=notes[:MAX_TEXT],
+            notes=notes[:MAX_TEXT] if limits else notes,
             marks=marks,
             updated=d.get("updated") if isinstance(d.get("updated"), str) else None,
         )
@@ -128,7 +130,8 @@ class Annotations:
             raise ValueError(f"{self.path}: version {data['version']} is newer than this reader")
         self.name = data.get("dataset", self.name)
         self.episodes = {
-            int(k): EpisodeAnnotation.from_json(v) for k, v in data.get("episodes", {}).items()
+            int(k): EpisodeAnnotation.from_json(v, limits=False)
+            for k, v in data.get("episodes", {}).items()
         }
         self._mtime = self.path.stat().st_mtime
 

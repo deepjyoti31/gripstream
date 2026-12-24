@@ -14,7 +14,8 @@ are installed with the extra in brackets, for example `pip install 'gripstream[r
 | RLDS (TFDS on disk) | `rlds` | `rlds` | one TFRecord record each |
 | Folder of videos | `video` | `video` | one video, or one subfolder, each |
 
-Low-dim streams are read bit-exact. Camera streams are decoded to `(T, H, W, 3)` uint8 RGB.
+Low-dim streams are read bit-exact. Camera streams are decoded to `(T, H, W, 3)` uint8 RGB (grey
+images are repeated over the three channels, and the alpha channel of RGBA ones is left out).
 Depth images are read as `(T, H, W)` in their source dtype and point clouds as `(T, N, C)`
 float32 (see [Depth and point clouds](guide/depth.md) for how each reader finds them).
 

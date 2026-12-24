@@ -46,6 +46,7 @@ const S = {
   edits: null, // {start, end, cuts, splits, pieces, dropped} of the open episode
   cutFrom: null, // first frame time of a cut in progress
   stepTimer: null,
+  saveStepsNow: null, // what stepTimer will do
 };
 
 // -- helpers -------------------------------------------------------------------------------
@@ -141,7 +142,7 @@ async function init() {
 }
 
 async function openDataset(id, pos, t) {
-  await flushSave();
+  if (!(await leaveEpisode())) { $("dataset").value = S.ds.id; return; }
   S.ds = S.datasets.find((d) => d.id === id);
   const d = S.ds;
   const cams = Object.values(d.streams).filter((s) => s.kind === "camera").length;
@@ -399,7 +400,7 @@ function stepEpisode(delta) {
 // -- episode view ------------------------------------------------------------------------------
 
 async function openEpisode(pos, t) {
-  await flushSave();
+  if (!(await leaveEpisode())) return;
   const token = ++S.loadToken;
   setPlaying(false);
   S.pos = pos;
@@ -1150,7 +1151,18 @@ async function flushSave() {
     const pos = S.pos;
     S.saving = S.saving.then(() => doSave(pos, payload));
   }
+  if (S.stepTimer) {
+    clearTimeout(S.stepTimer);
+    S.saveStepsNow();
+  }
   await S.saving;
+}
+
+// Before another episode or dataset is opened: saves what is still to be saved. False if the user
+// stays, because edited masks could not be.
+async function leaveEpisode() {
+  await flushSave();
+  return typeof masksLeave !== "function" || masksLeave();
 }
 
 // -- episode edits (edits.json) and subtask steps (labels.json) ---------------------------------
@@ -1399,14 +1411,14 @@ function afterStepsChange() {
 function saveSteps(delay = 0) {
   if (!S.ep || !canEdit()) return;
   clearTimeout(S.stepTimer);
-  const pos = S.pos;
+  const pos = S.pos, url = `${epURL(pos)}/steps`;
   const payload = JSON.stringify({ segments: stepSegments().map((s) => ({ t_start: s.t_start, t_end: s.t_end, label: s.label || "" })) });
   const run = () => {
     S.stepTimer = null;
     $("edit-state").textContent = "Saving steps...";
     S.saving = S.saving.then(async () => {
       try {
-        const saved = await api(`${epURL(pos)}/steps`, {
+        const saved = await api(url, {
           method: "PUT", headers: { "Content-Type": "application/json" }, body: payload,
         });
         if (S.pos === pos) $("edit-state").textContent = `Steps saved ${new Date().toLocaleTimeString()}`;
@@ -1422,6 +1434,7 @@ function saveSteps(delay = 0) {
       }
     });
   };
+  S.saveStepsNow = run;
   if (delay) S.stepTimer = setTimeout(run, delay);
   else run();
 }
@@ -1861,7 +1874,10 @@ function bindUI() {
   $("step-add").addEventListener("click", addStepBoundary);
   bindTimeline();
   window.addEventListener("resize", () => { for (const p of S.plots) drawPlot(p); drawCursor(); });
-  window.addEventListener("beforeunload", () => { if (S.saveTimer) flushSave(); });
+  window.addEventListener("beforeunload", (e) => {
+    if (S.saveTimer || S.stepTimer) flushSave();
+    if (typeof Masks !== "undefined" && Masks.dirty.size) { e.preventDefault(); e.returnValue = ""; } // the browser asks first
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && typing(e.target)) { e.target.blur(); return; }
     if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey || !S.ep) return;

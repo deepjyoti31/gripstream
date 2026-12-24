@@ -58,7 +58,10 @@ def repeat_dataset(src: Path, out: Path, episodes: int) -> Path:
     m["num_episodes"] = episodes
     m["num_frames"] = sum(e["length"] for e in m["episodes"])
     (out / "manifest.json").write_text(json.dumps(m))
-    shutil.copyfile(src / "norm_stats.json", out / "norm_stats.json")
+    stats = json.loads((src / "norm_stats.json").read_text())
+    for s in stats.values():  # the same values, of as many samples as there are now
+        s["count"] = m["num_frames"]
+    (out / "norm_stats.json").write_text(json.dumps(stats))
     return out
 
 

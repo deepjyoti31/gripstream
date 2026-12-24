@@ -321,7 +321,8 @@ class Reviews:
             for k, e in (data.get("episodes") or {}).items():
                 p = int(k)
                 self.episodes[p] = {
-                    u: EpisodeAnnotation.from_json(r) for u, r in (e.get("reviews") or {}).items()
+                    u: EpisodeAnnotation.from_json(r, limits=False)
+                    for u, r in (e.get("reviews") or {}).items()
                 }
                 if isinstance(e.get("index"), int):
                     self.index[p] = e["index"]

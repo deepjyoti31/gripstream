@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import stat
 import threading
 import time
@@ -18,6 +19,7 @@ from typer.testing import CliRunner
 from gripstream.annotations import Annotations, EpisodeAnnotation
 from gripstream.cli import app as cli_app
 from gripstream.review.agreement import agreement, cohen_kappa, krippendorff_alpha
+from gripstream.review.server import ReviewApp, TeamConfig
 from gripstream.review.team import (
     Queues,
     Reviews,
@@ -126,6 +128,45 @@ def test_reviews_consensus(tmp_path: Path) -> None:
     ann = Annotations(tmp_path, "d")
     again.write_consensus(ann)
     assert Annotations.load(tmp_path).get(0).tags == ["x", "y"]
+
+
+def test_the_reviews_of_a_team_may_pass_the_limits_of_one_person(tmp_path: Path) -> None:
+    """Together they can hold more tags, marks and text than one review: annotations.json must
+    still load, whole, and a restart must not take it for somebody's own work."""
+    from gripstream.format import PackOptions, pack
+
+    root, state = tmp_path / "d", tmp_path / "state"
+    pack([make_episode(0, num_frames=8, image_size=(16, 16))], root, PackOptions(codec="ffv1"))
+    UserStore(state).add("ada", PW, "admin")
+
+    def app() -> ReviewApp:
+        return ReviewApp([root], cache_dir=tmp_path / "cache", team=TeamConfig(state))
+
+    first = app()
+    rev = next(iter(first.datasets.values())).reviews
+    for who in ("ada", "bob"):
+        marks = [{"t": i / 100, "label": f"{who} {i}"} for i in range(600)]
+        tags = [f"{who}-{i}" for i in range(40)]
+        rev.set(0, who, _ann("good", tags=tags, marks=marks, notes=who * 3000))
+    rev.write_consensus(next(iter(first.datasets.values())).annotations)
+    first.close()
+    got = Annotations.load(root).get(0)
+    assert (len(got.tags), len(got.marks), len(got.notes)) == (80, 1200, 18011)
+    assert Annotations.load(root).select(tags=["bob-39"]) == [0]
+    again = app()
+    reviews = next(iter(again.datasets.values())).reviews
+    assert sorted(reviews.of(0)) == ["ada", "bob"]  # nobody was "imported"
+    again.close()
+
+    alone = tmp_path / "alone"  # a single-user dataset that such a file was copied to
+    shutil.copytree(root, alone)
+    (alone / "reviews.json").unlink()
+    team = ReviewApp([alone], cache_dir=tmp_path / "cache2", team=TeamConfig(state))
+    assert list(next(iter(team.datasets.values())).reviews.of(0)) == ["imported"]
+    team.close()
+    assert len(Reviews(alone).of(0)["imported"].tags) == 80  # and that loads again too
+    with pytest.raises(ValueError, match="at most 64"):  # one person's limits stay
+        _ann("good", tags=[str(i) for i in range(65)])
 
 
 # -- queues ----------------------------------------------------------------------------------

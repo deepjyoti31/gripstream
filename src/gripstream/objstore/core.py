@@ -6,12 +6,12 @@
     ds = GsxTorchDataset("s3://lab-data/so101", storage_options={"endpoint_url": ...})
 
 The dataset folder is copied as is under the URL's prefix: the shards the manifest lists,
-`manifest.json`, `norm_stats.json`, the sidecars and any other top-level files. Next to them
-the push keeps an index, `.gripstream-index.json`, with the SHA-256, size and server ETag of
-every file it uploaded. A later push hashes the local files and uploads only those whose
-content changed (an entry counts only while the server still reports the ETag it recorded,
-so an object replaced by someone else is uploaded again). Pulls use the same hashes to skip
-files already on disk and to check every download.
+`manifest.json`, `norm_stats.json`, the sidecars (with the object masks in `masks/`) and any
+other top-level files. Next to them the push keeps an index, `.gripstream-index.json`, with the
+SHA-256, size and server ETag of every file it uploaded. A later push hashes the local files and
+uploads only those whose content changed (an entry counts only while the server still reports the
+ETag it recorded, so an object replaced by someone else is uploaded again). Pulls use the same
+hashes to skip files already on disk and to check every download.
 
 Order matters for readers that stream while a push runs: shards go first, then the sidecars,
 then `manifest.json`, so a reader never sees a manifest that names a missing shard. Stale
@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from gripstream.objstore.uploads import DEFAULT_PART, SessionState, uploader_for
+from gripstream.sidecars import MASKS_DIR
 
 INDEX = ".gripstream-index.json"
 STATE_DIR = ".gripstream"
@@ -457,6 +458,7 @@ def pull(
     files = sorted(
         r for r in listing if "/" not in r and not r.startswith(".") and r != "manifest.json"
     )
+    files += sorted(r for r in listing if r.startswith(f"{MASKS_DIR}/") and r.endswith(".json"))
     if shards:
         files += [str(s["file"]) for s in manifest.get("shards", [])]
         missing = [f for f in files if f not in listing]

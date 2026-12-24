@@ -409,3 +409,55 @@ def test_a_missing_yuv_camera_is_black(same_size: tuple[Path, Path, Path]) -> No
         assert all(frame.any() for frame in batch[cam][~lacks])
         missing += int(lacks.sum())
     assert missing > 10
+
+
+@pytest.mark.parametrize("floats", [{"image_dtype": "float"}, {"normalize": {}}])
+def test_uint8_frames_are_scaled_next_to_float_ones(
+    two: tuple[Path, Path], floats: dict[str, Any]
+) -> None:
+    """Every source's frames reach the model in the same range, whichever of them are float."""
+    a, b = two
+    cam = "observation.images.cam0"
+    if "normalize" in floats:  # a normalised camera is float too: here mapped to [-1, 1]
+        half = {"mean": [0.5] * 3, "std": [0.5] * 3}
+        floats = {"normalize": {cam: "mean_std"}, "norm_stats": {cam: half}}
+    maps: list[Any] = [{cam: "observation.image"}, {cam: "observation.image", "*.cam1": None}]
+    first, second = GsxFrameDataset(a, **floats), GsxFrameDataset(b)
+    for sources, order in (([first, second], maps), ([second, first], maps[::-1])):
+        mix = MixtureDataset(sources, key_maps=order, image_size=(24, 32))
+        assert mix.specs["observation.image"].dtype == np.float32
+        assert mix.image_keys == ()  # nothing left for the loaders to scale
+        start = int(mix.offsets[sources.index(second)])
+        plain = GsxFrameDataset(b, image_dtype="float")
+        for i in range(0, len(plain), 7):
+            np.testing.assert_array_equal(mix[start + i]["observation.image"], plain[i][cam])
+        batch = next(iter(NumpyLoader(mix, batch_size=32, num_workers=0)))
+        for d in (0, 1):
+            frames = batch["observation.image"][batch["dataset_index"] == d]
+            assert len(frames) and 0.5 < frames.max() <= 1.0
+
+
+def test_tactile_frames_are_scaled_like_images(tmp_path: Path) -> None:
+    from gripstream.schema import Episode, Stream, StreamKind
+
+    name = "observation.tactile.gel"
+    t = np.arange(6) / FPS
+    data = np.full((6, 8, 8, 3), 255, np.uint8)
+    action = Stream("action", StreamKind.ACTION, np.zeros((6, 2), np.float32), t)
+    ep = Episode(0, {"action": action, name: Stream(name, StreamKind.TACTILE, data, t.copy())})
+    pack([ep], tmp_path / "t", PackOptions())
+    plain = GsxFrameDataset(tmp_path / "t")
+    mix = MixtureDataset([GsxFrameDataset(tmp_path / "t", image_dtype="float"), plain])
+    assert mix[0][name].max() == mix[6][name].max() == 1.0
+    assert MixtureDataset([plain, plain])[0][name].max() == 255  # one dtype: as the source has it
+
+
+def test_image_size_leaves_pad_masks_alone(two: tuple[Path, Path]) -> None:
+    cam = "observation.images.cam0"
+    sources = [GsxFrameDataset(p, delta_timestamps={cam: [-0.2, -0.1, 0.0]}) for p in two]
+    kept = {"observation.images.cam1": None}
+    mix = MixtureDataset(sources, key_maps=[None, kept], image_size=(16, 16))
+    for d in (0, 1):
+        item = mix[int(mix.offsets[d])]
+        assert item[cam].shape == (3, 3, 16, 16)
+        assert item[f"{cam}_is_pad"].tolist() == [True, True, False]

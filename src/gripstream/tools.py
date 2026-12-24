@@ -15,16 +15,20 @@ that are kept.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import random
 import re
 import shutil
+import uuid
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from gripstream.depth import same_unit
 from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.evals.sidecar import remap_evals
 from gripstream.format.floor import stream_quality
@@ -242,6 +246,14 @@ def _check_compatible(
                         f"stream {n!r}: {key} {a[key]} in {sources[0].name} "
                         f"but {b[key]} in {sources[i].name}"
                     )
+            units = a.get("depth_unit"), b.get("depth_unit")
+            if not same_unit(*units):
+                raise ValueError(
+                    f"stream {n!r}: {units[0]:g} m per value in {sources[0].name} but "
+                    f"{units[1]:g} in {sources[i].name}, and a dataset has one depth unit per "
+                    "stream. Load the datasets side by side with MixtureDataset, which gives "
+                    "metres for each, or leave the stream out with streams="
+                )
     out = {n: specs[0][n] for n in names}
     for n, sp in out.items():  # keep the renditions every source has, in the same mode
         common_r = {
@@ -279,6 +291,19 @@ def _pack_info(sources: Sequence[Source]) -> dict[str, Any]:
     return first
 
 
+def _check_output(out: Path, sources: Sequence[Source]) -> None:
+    """Refuse an output folder that a source is stored in: replacing it would delete the source."""
+    out = out.resolve()
+    for s in sources:
+        root = s.dataset.root.resolve()
+        if out == root:
+            raise ValueError("the output folder is one of the sources")
+        if out in root.parents:
+            raise ValueError(f"the output folder {out} holds the source {root}")
+        if root / "shards" in (out, *out.parents):
+            raise ValueError(f"the output folder {out} is among the shards of the source {root}")
+
+
 def write_episodes(
     sources: Sequence[Source],
     out_dir: str | Path,
@@ -299,6 +324,8 @@ def write_episodes(
     streams:        keep only these (output) stream names
     common_streams: keep the streams every source has instead of requiring equal sets
     renumber:       give episodes new indices 0..N-1; default only when source indices collide
+    overwrite:      replace what is in a non-empty `out_dir`. That happens once the new dataset is
+                    complete, so an error leaves the old one as it was
     chunk_hook:     `(position, source stream, rendition key or None, chunk index)` returns
                     bytes to store instead of that chunk (same samples), or None to copy it
                     (one source only; not with edits)
@@ -306,19 +333,70 @@ def write_episodes(
     """
     if not sources:
         raise ValueError("no sources")
-    out = Path(out_dir)
-    for s in sources:
-        if out.resolve() == s.dataset.root.resolve():
-            raise ValueError("the output folder is one of the sources")
-    if out.exists() and any(out.iterdir()):
-        if not overwrite:
-            raise FileExistsError(f"{out} is not empty (pass overwrite=True to replace it)")
-        shutil.rmtree(out)
-    (out / "shards").mkdir(parents=True, exist_ok=True)
-
     if chunk_hook is not None and (len(sources) != 1 or sources[0].pieces is not None):
         raise ValueError("chunk_hook takes one source without edits")
+    out = Path(out_dir)
+    _check_output(out, sources)
     spec = _check_compatible(sources, streams, common_streams)
+
+    def copy(to: Path) -> dict[str, Any]:
+        return _copy_episodes(
+            sources,
+            to,
+            spec,
+            name=name or out.name,
+            renumber=renumber,
+            shard_bytes=shard_bytes,
+            operation=operation,
+            progress=progress,
+            carry_edits=carry_edits,
+            chunk_hook=chunk_hook,
+        )
+
+    if not (out.exists() and any(out.iterdir())):
+        return copy(out)
+    if not overwrite:
+        raise FileExistsError(f"{out} is not empty (pass overwrite=True to replace it)")
+    with _replacing(out) as new:
+        return copy(new)
+
+
+@contextlib.contextmanager
+def _replacing(out: Path) -> Iterator[Path]:
+    """A new folder whose content takes the place of everything in `out` when the block ends
+    without an error. It lies in `out`, so that nothing is copied to put it in place."""
+    token = uuid.uuid4().hex[:8]
+    new, old = out / f".new-{token}", out / f".old-{token}"
+    try:
+        yield new
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    replaced = [p for p in out.iterdir() if p != new]
+    old.mkdir()
+    for p in replaced:
+        os.rename(p, old / p.name)
+    for p in list(new.iterdir()):
+        os.rename(p, out / p.name)
+    new.rmdir()
+    shutil.rmtree(old)
+
+
+def _copy_episodes(
+    sources: Sequence[Source],
+    out: Path,
+    spec: dict[str, dict[str, Any]],
+    *,
+    name: str,
+    renumber: bool | None,
+    shard_bytes: int,
+    operation: dict[str, Any] | None,
+    progress: Callable[[int], None] | None,
+    carry_edits: bool,
+    chunk_hook: Callable[[int, str, str | None, int], bytes | None] | None,
+) -> dict[str, Any]:
+    """`write_episodes` into the empty folder `out`, once everything has been checked."""
+    (out / "shards").mkdir(parents=True, exist_ok=True)
     refs = [(si, p) for si, s in enumerate(sources) for p in s.positions]
     cuts: list[Piece | None] = [
         s.pieces[j] if s.pieces is not None else None
@@ -465,7 +543,7 @@ def write_episodes(
     manifest: dict[str, Any] = {
         "format": "gsx",
         "version": FORMAT_VERSION,
-        "name": name or out.name,
+        "name": name,
         "source_format": first.get("source_format")
         if all(
             s.dataset.manifest.get("source_format") == first.get("source_format") for s in sources

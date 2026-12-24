@@ -20,6 +20,8 @@ the data; one with a positive score pulls it towards it.
    on half of the episodes and holds out the other half, then swaps the halves (`--folds`),
    so every episode is scored by a model that never trained on its held-out set. Give a
    clean validation set with `--heldout-data` or `--heldout 0-19` instead when you have one.
+   Another dataset needs the same state, action and camera streams; its values are standardised
+   with the mean and spread of the training data, as the probe learned them.
 2. **Held-out influence (gradient similarity).** At 3 checkpoints during training it
    computes the held-out loss gradient and each episode's loss gradient; their dot product,
    weighted by the learning rate and summed over checkpoints, is the first-order change of

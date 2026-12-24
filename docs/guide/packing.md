@@ -23,6 +23,11 @@ pays off when reading is slower than encoding (network storage, many cores); on 
 AV1 sources both sides already use every core. A crash loses at most the open shard
 (`--shard-mb`, default 256).
 
+Without `--append` or `--resume`, packing into a folder that holds a dataset replaces it. Its
+reviews, edits, labels, masks and other sidecars name episodes by their position and would apply to
+the new ones, so they move to `replaced-<UTC time>/` in that folder, and `pack` says so. Delete that
+folder once you do not need them.
+
 Depth images pack losslessly as 16-bit FFV1 (`--depth-codec`, `--depth-unit`,
 `--depth-resolution`); see [Depth and point clouds](depth.md).
 
@@ -89,7 +94,8 @@ writes one manifest with the episodes in source order and recomputes the norm st
   stopped two minutes ago is taken over from any host. A unit that fails three times is left
   out and reported by `gripstream distributed status`.
 - **Resumable.** Run the same command with `--resume` to keep committed units and pack the
-  rest; `gripstream distributed merge <out>` finishes a pack whose merge did not run.
+  rest, with three new attempts for the units that had failed; `gripstream distributed merge
+  <out>` finishes a pack whose merge did not run.
 - **Any scheduler.** Workers are `python -m gripstream.format.distributed worker <out>`
   (or `gripstream distributed worker <out>`) on as many machines as you like, followed by one
   `... merge <out>`. On a single machine, `local` gives each worker CPUs / procs encoder

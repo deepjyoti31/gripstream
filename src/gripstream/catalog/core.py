@@ -30,7 +30,7 @@ import re
 import sqlite3
 import tempfile
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Container, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -180,7 +180,9 @@ class Query:
     eval_success: bool | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {k: v for k, v in asdict(self).items() if v not in (None, False, "")}
+        """The fields that are set. False and 0 can be: `success=False` asks for failures."""
+        unset = Query()
+        return {k: v for k, v in asdict(self).items() if v != "" and v is not getattr(unset, k)}
 
     @classmethod
     def from_json(cls, d: dict[str, Any]) -> Query:
@@ -870,15 +872,16 @@ class Catalog:
 
     # -- lineage ---------------------------------------------------------------------------------
 
-    def lineage(self) -> dict[str, Any]:
+    def lineage(self, locations: Container[str] | None = None) -> dict[str, Any]:
         """The lineage graph: catalogued datasets and the datasets they were made from.
 
         Nodes are keyed by fingerprint (or a source path or name when there is none); an edge
-        goes from each parent to the dataset an operation made from it.
+        goes from each parent to the dataset an operation made from it. `locations` draws only
+        the datasets there, with what their own manifests say of where they came from.
         """
         nodes: dict[str, dict[str, Any]] = {}
         edges: list[dict[str, Any]] = []
-        ds = self.datasets()
+        ds = [d for d in self.datasets() if locations is None or d["location"] in locations]
         for d in ds:
             key = d["fingerprint"] or d["location"]
             nodes[key] = {

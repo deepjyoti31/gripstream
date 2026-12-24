@@ -368,3 +368,48 @@ def test_ros_bridge_client_matches_offline_pack(
     assert lines[0]["op"] == "discover" and lines[1]["op"] == "subscribe"
     replies = [x for x in lines if x.get("op") == "reply"]
     assert [r["id"] for r in replies] == [7, 7] and all(r["ok"] for r in replies)
+
+
+def _send(port: int, body: Any, **headers: str) -> tuple[int, dict[str, Any]]:
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    names = {k.replace("_", "-"): v for k, v in headers.items()}
+    url = f"http://127.0.0.1:{port}/command"
+    req = urllib.request.Request(url, data=data, headers=names, method="POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_other_sites_cannot_command_the_recorder(tmp_path: Path) -> None:
+    """Any page in a browser on this machine can post to localhost without being asked."""
+    rec = Recorder(tmp_path / "d", options=PackOptions(codec="h264"), quality=None)
+    server = svc.StatusServer(dict, EpisodeControl(rec), port=0).start()
+    port = server.port
+    discard = {"command": "discard"}
+    try:
+        assert _send(port, {"command": "start"})[1]["ok"]  # a script, as curl sends it
+        for headers in (
+            {"Origin": "http://evil.example", "Content_Type": "text/plain"},
+            {"Origin": "null"},  # a sandboxed frame
+            {"Sec_Fetch_Site": "cross-site"},
+            {"Origin": f"http://evil.example:{port}", "Host": f"evil.example:{port}"},  # rebinding
+            {"Host": f"evil.example:{port}"},
+        ):
+            status, reply = _send(port, discard, **headers)
+            assert status == 403 and not reply["ok"], headers
+        assert rec.recording
+        assert [_send(port, b)[0] for b in (b"[1]", b"nope")] == [400, 400]
+        # the page of the recorder itself, also through an SSH tunnel to another port
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", "localhost:9000"):
+            own = {"Origin": f"http://{host}", "Host": host, "Sec_Fetch_Site": "same-origin"}
+            assert _send(port, {"command": "toggle"}, **own)[1]["ok"], host
+        # with a token, whoever has it may
+        server.token = "s3cret"
+        evil = {"Origin": "http://robot.lab"}
+        assert _send(port, discard, **evil)[0] == 403
+        assert _send(port, {"command": "start", "token": "s3cret"}, **evil)[0] == 200
+    finally:
+        server.stop()
+        rec.close()

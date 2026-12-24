@@ -34,6 +34,10 @@ dataset/
 A shard holds whole episodes. The writer closes a shard once it passes `shard_bytes`
 (default 256 MB), so episodes never span shards.
 
+The optional files name episodes by their position in the manifest, so they belong to the dataset
+they were written for. A pack that replaces the dataset in a folder moves them to
+`replaced-<UTC time>/` there (`gripstream.sidecars`); readers ignore such folders.
+
 `manifest.json` stream entries carry an optional `"names"` list with one name per column when
 the source names them (LeRobot `info.json` names, ALOHA joint names). Readers ignore it if
 absent; the quality checks use it to find gripper columns and label flags.
@@ -81,7 +85,9 @@ Sensor stream entries (v5) add: `wrench` entries get default `"names"` (`force.x
 Depth stream entries (v2) add:
 
 ```
-"depth_unit":  float   metres per depth value as read (0.001 for millimetres)
+"depth_unit":  float   metres per depth value as read (0.001 for millimetres), for every episode;
+                       older versions could append or merge episodes in another unit, so readers
+                       take the unit in an episode's footer, where it has one
 "depth_step":  float   float depth only: source units per stored step in stepped chunks
                        (kept for the whole dataset so appended episodes match)
 "intrinsics":  {"fx", "fy", "cx", "cy", "width", "height"}   optional, from ROS CameraInfo
@@ -344,6 +350,7 @@ dashboard shows the caption, the steps (on the timeline and in a list) and the s
  "episodes": {
    "<position>": {"index": int, "caption": str,
                   "segments": [{"t_start": s, "t_end": s, "label": str}],
+                  "segments_by": "human" | null,   "human": a person marked or changed them
                   "success": true | false | null, "success_p": float | null,
                   "success_answer": str, "camera": str, "model": str,
                   "seconds": float, "created": ISO-8601 UTC}}}
@@ -351,8 +358,10 @@ dashboard shows the caption, the steps (on the timeline and in a list) and the s
 
 `success_p` is the model's probability of answering "yes" when the backend exposes token
 probabilities (the in-process `transformers` backend does); `success` is `success_p >= 0.5`,
-or parsed from the text answer otherwise. Segment times use the camera's timestamps. The
-version is the file's own and is independent of `FORMAT_VERSION`.
+or parsed from the text answer otherwise. Segment times use the camera's timestamps.
+`gripstream label` keeps segments that a person marked (`"segments_by"`, or `"model": "human"`)
+unless `--overwrite` is given. The version is the file's own and is independent of
+`FORMAT_VERSION`.
 
 ### Object masks
 
@@ -468,15 +477,15 @@ with `gripstream.edits.Edits`:
                   "updated": ISO-8601 UTC, "by": str | null}}}
 ```
 
-Times are the episode's stream timestamps; each stream is cut by its own. The kept ranges,
-cut again at every split, are the episodes of the edited view ("pieces"); a cut separates the
-parts on its sides. A piece in which some stream has no sample is dropped. Episodes without
-edits are left out and the file is removed when none are left, so reverting every edit leaves
-the dataset as packed. Loaders and `export` apply the edits; `gripstream apply-edits` writes a
-clean copy whose manifest episodes record `"origin": {..., "edit": {"pos", "part", "t_start",
-"t_end", "length", "index"}}`. Subtask boundaries made in the dashboard are `labels.json`
-segments (with `"model": "human"` on episodes that had no model labels). The version is the
-file's own and is independent of `FORMAT_VERSION`.
+Times are the episode's stream timestamps; each stream is cut by its own. The kept ranges, cut again
+at every split, are the episodes of the edited view ("pieces"); a cut separates the parts on its
+sides. A piece in which some stream has no sample is dropped. Episodes without edits are left out
+and the file is removed when none are left, so reverting every edit leaves the dataset as packed.
+Loaders and `export` apply the edits; `gripstream apply-edits` writes a clean copy whose manifest
+episodes record `"origin": {..., "edit": {"pos", "part", "t_start", "t_end", "length", "index"}}`.
+Subtask boundaries made in the dashboard are `labels.json` segments with `"segments_by": "human"`
+(and `"model": "human"` on episodes that had no model labels). The version is the file's own and is
+independent of `FORMAT_VERSION`.
 
 `embeddings.npz` is written by `gripstream embed` and read with
 `gripstream.embed.EmbeddingIndex`. It is a NumPy `.npz` archive (no pickles) with one row per

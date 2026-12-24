@@ -26,7 +26,8 @@ closes, while the next one records.
 
 The first packed episode fixes the dataset's streams. A later episode in which one of them got
 no samples (a camera that stopped publishing, say) is not packed: it moves to
-`.recording/rejected/` with the reason, and recording carries on.
+`.recording/rejected/` with the reason, and recording carries on. The recorder never deletes what is
+there, and later episodes do not reuse its numbers.
 
 ## ROS 2 topics
 
@@ -118,12 +119,13 @@ gripstream record /data/robot_gsx --service --auto-start --idle-stop 5 \
   Takes survive restarts.
 - **Disk**: below `--min-free` (default 2 GB) new episodes are refused, and below half of it
   the open episode is stopped and packed.
-- **Status**: with `--status-port`, `http://<robot>:8765/` shows the state with start, stop,
-  discard and save buttons, and `GET /status` returns JSON (episode, samples, packing queue,
-  takes, disk, encoder, uploads). The node publishes the same JSON on `~/status` once a second.
-  `--status-file` writes it to a file. The page listens on 127.0.0.1 unless `--status-host
-  0.0.0.0`; commands from another machine then need `--status-token` (or
-  `GRIPSTREAM_STATUS_TOKEN`) sent as `{"command": "save", "token": "..."}`.
+- **Status**: with `--status-port`, `http://<robot>:8765/` shows the state with start, stop, discard
+  and save buttons, and `GET /status` returns JSON (episode, samples, packing queue, takes, disk,
+  encoder, uploads). The node publishes the same JSON on `~/status` once a second. `--status-file`
+  writes it to a file. The page listens on 127.0.0.1 unless `--status-host 0.0.0.0`; commands from
+  another machine then need `--status-token` (or `GRIPSTREAM_STATUS_TOKEN`) sent as `{"command":
+  "save", "token": "..."}`. Without a token, commands are taken from this page and from scripts on
+  the robot, not from other web pages open in a browser there.
 - **Uploads** (`--upload`, repeatable): a folder or mounted share, `file://`, `sftp://` and other
   fsspec URLs, object storage (`s3://`, `gs://`, `az://`) or a Hub dataset repo
   (`hf://datasets/<owner>/<repo>`, through `gripstream push`). Each shard goes up as

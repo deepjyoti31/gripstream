@@ -7,7 +7,7 @@ Flags are for review; nothing is deleted.
 
 | Check | Severity | Catches |
 | --- | --- | --- |
-| `non_finite` | fail | NaN or inf in any numeric stream |
+| `non_finite` | fail | NaN or inf in any numeric stream, tactile and audio included (not in point clouds) |
 | `too_short` | fail / warn | under `min_frames` or `min_seconds`; warn if under 25% of the median episode (aborted take) |
 | `truncated_stream` | warn | a stream starts late, ends early or is empty |
 | `timestamp_gap`, `dropped_frames` | warn | gaps in low-dim or camera timestamps |

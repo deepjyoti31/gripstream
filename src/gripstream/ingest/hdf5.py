@@ -16,7 +16,7 @@ import numpy.typing as npt
 
 from gripstream.depth import as_depth
 from gripstream.frames import Frames
-from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
+from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader, rgb_channels
 from gripstream.schema import Episode, Stream, StreamKind
 from gripstream.sensors import (
     audio_rate,
@@ -92,8 +92,9 @@ class HDF5Frames(Frames):
 
 
 def _pixels(raw: npt.NDArray[Any]) -> npt.NDArray[Any]:
-    """Camera rows as frames: rows of encoded images are decoded."""
-    return _decode_jpeg_rows(raw) if raw.ndim == 2 else np.asarray(raw)
+    """Camera rows as (T, H, W, 3) frames: rows of encoded images are decoded, and grey and RGBA
+    images become RGB."""
+    return _decode_jpeg_rows(raw) if raw.ndim == 2 else rgb_channels(np.asarray(raw))
 
 
 def _images(

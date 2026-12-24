@@ -20,7 +20,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.depth import as_depth
-from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader
+from gripstream.ingest.base import EXPORT_MAP_KEY, ExportMap, Reader, rgb_channels
 from gripstream.schema import SENSOR_KINDS, Episode, Stream, StreamKind
 from gripstream.sensors import guess_sensor, per_step_sensor, sensor_stream_name
 
@@ -102,11 +102,7 @@ def to_uint8_frames(data: npt.NDArray[Any]) -> npt.NDArray[np.uint8]:
         if arr.size and float(arr.max()) <= 1.0 + 1e-6:
             arr = arr * 255.0
         data = np.clip(np.rint(arr), 0, 255).astype(np.uint8)
-    if data.shape[-1] == 1:
-        data = np.repeat(data, 3, axis=-1)
-    elif data.shape[-1] == 4:
-        data = data[..., :3]
-    return np.ascontiguousarray(data)
+    return np.ascontiguousarray(rgb_channels(data))
 
 
 @dataclass

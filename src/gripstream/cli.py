@@ -274,6 +274,34 @@ def pack(
 
     if append and resume:
         raise typer.BadParameter("use --append or --resume, not both")
+    given = any(
+        v is not None
+        for v in (
+            profile,
+            codec,
+            crf,
+            min_psnr,
+            depth_resolution,
+            depth_unit,
+            depth_codec,
+            rendition_mode,
+            audio_codec,
+        )
+    ) or bool(rendition)
+    asked = PackOptions(
+        profile=profile or "",
+        codec=codec or "",
+        crf=-1 if crf is None else crf,
+        min_psnr=min_psnr,
+        shard_bytes=shard_mb * 1024 * 1024,
+        depth_codec=depth_codec or "ffv1",
+        depth_resolution=depth_resolution,
+        depth_unit=depth_unit,
+        renditions=tuple(rendition or ()),
+        rendition_mode=rendition_mode or "stretch",
+        audio_codec=audio_codec or "flac",
+        encoder=encoder,
+    )
     if distributed is not None:
         if distributed not in ("local", "slurm", "ray"):
             raise typer.BadParameter("--distributed takes local, slurm or ray")
@@ -294,19 +322,8 @@ def pack(
             slurm_arg or [],
             no_submit,
             ray_address,
-            PackOptions(
-                profile=profile or "",
-                codec=codec or "",
-                crf=-1 if crf is None else crf,
-                min_psnr=min_psnr,
-                shard_bytes=shard_mb * 1024 * 1024,
-                depth_codec=depth_codec or "ffv1",
-                depth_resolution=depth_resolution,
-                depth_unit=depth_unit,
-                renditions=tuple(rendition or ()),
-                rendition_mode=rendition_mode or "stretch",
-                encoder=encoder,
-            ),
+            asked,
+            given,
         )
         return
     if workers != "auto" and not workers.isdigit():
@@ -317,37 +334,8 @@ def pack(
     n = reader.num_episodes if max_episodes is None else min(max_episodes, reader.num_episodes)
     source_bytes = 0
     t0 = time.perf_counter()
-    given = any(
-        v is not None
-        for v in (
-            profile,
-            codec,
-            crf,
-            min_psnr,
-            depth_resolution,
-            depth_unit,
-            depth_codec,
-            rendition_mode,
-            audio_codec,
-        )
-    ) or bool(rendition)
-    opts = (
-        None  # keep the existing dataset's settings
-        if (append or resume) and not given
-        else PackOptions(
-            profile=profile or "",
-            codec=codec or "",
-            crf=-1 if crf is None else crf,
-            min_psnr=min_psnr,
-            shard_bytes=shard_mb * 1024 * 1024,
-            depth_codec=depth_codec or "ffv1",
-            depth_resolution=depth_resolution,
-            depth_unit=depth_unit,
-            renditions=tuple(rendition or ()),
-            rendition_mode=rendition_mode or "stretch",
-            audio_codec=audio_codec or "flac",
-        )
-    )
+    # without options of its own, an append or resume keeps the existing dataset's settings
+    opts = None if (append or resume) and not given else asked
     collector = None
     if check and not (append or resume):
         from gripstream.quality import QualityCollector, QualityConfig
@@ -388,6 +376,7 @@ def pack(
                 on_plan=plan,
                 encoder=encoder,
                 collector=collector,
+                on_replace=_note_replaced,
             )
         except (ValueError, FileNotFoundError) as e:
             console.print(f"[red]error[/red]: {escape(str(e))}")
@@ -428,6 +417,13 @@ def pack(
         )
 
 
+def _note_replaced(sidecars: Path) -> None:
+    """Say that a pack replaced a dataset, and where that one's sidecars are now."""
+    from gripstream.sidecars import moved_note
+
+    console.print(f"[yellow]note[/yellow]: {escape(moved_note(sidecars))}")
+
+
 def _print_floor(manifest: dict[str, Any]) -> None:
     """The quality floor of a pack, and what each camera was stored at."""
     floor = manifest["pack"].get("min_psnr")
@@ -459,6 +455,7 @@ def _pack_distributed(
     no_submit: bool,
     ray_address: str | None,
     opts: Any,
+    given: bool,
 ) -> None:
     from gripstream.format import distributed as dist
     from gripstream.format.writer import human_bytes
@@ -467,7 +464,9 @@ def _pack_distributed(
     t0 = time.perf_counter()
     reader = None
     positions = None
-    if not (resume and (dist.plan_dir(out) / "plan.json").exists()):
+    if resume and (dist.plan_dir(out) / "plan.json").exists():
+        opts = opts if given else None  # keep the plan's options
+    else:
         reader = _open(source, fmt, layout, mapping, fps)
         n = reader.num_episodes
         positions = range(n if max_episodes is None else min(max_episodes, n))
@@ -492,6 +491,7 @@ def _pack_distributed(
                 submit=not no_submit,
                 ray_address=ray_address,
                 reader=reader,
+                on_replace=_note_replaced,
             )
         except (ValueError, FileNotFoundError, RuntimeError, ImportError) as e:
             console.print(f"[red]error[/red]: {escape(str(e))}")

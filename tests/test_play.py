@@ -134,6 +134,27 @@ def test_generic_message_types() -> None:
         b.message(bad, np.zeros(4), 0)
 
 
+@pytest.mark.parametrize(
+    ("samples", "want"),
+    [
+        (np.array([128, 255, 0], np.uint8), [0, 32511, -32767]),  # 8-bit PCM: silence is 128
+        (np.array([0, 127, -128], np.int8), [0, 32511, -32767]),
+        (np.array([0, 2**31 - 1, -(2**31)], np.int32), [0, 32767, -32767]),
+        (np.array([0.0, 1.0, -2.0], np.float32), [0, 32767, -32767]),
+        (np.array([5, 32767, -32768], np.int16), [5, 32767, -32768]),
+    ],
+)
+def test_audio_is_published_as_16_bit_pcm(samples: np.ndarray, want: list[int]) -> None:
+    from gripstream.play.messages import TopicSpec
+
+    kind = "audio_common_msgs/msg/AudioDataStamped"
+    b = MessageBuilder()
+    spec = TopicSpec("observation.audio.mic", "/mic/audio", kind, StreamKind.AUDIO)
+    msg = b.store.deserialize_cdr(b.audio(spec, samples[:, None], 0), kind)
+    got = np.frombuffer(np.asarray(msg.audio.data, np.uint8).tobytes(), dtype="<i2")
+    assert got.tolist() == want
+
+
 def _ros_python() -> str | None:
     """python3.12 with rclpy from /opt/ros/jazzy, if this machine has it."""
     if not Path("/opt/ros/jazzy/setup.bash").exists() or not shutil.which("python3.12"):

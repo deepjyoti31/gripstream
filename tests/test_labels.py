@@ -248,3 +248,58 @@ def test_openai_backend_and_cli(dataset: Path) -> None:
         assert res.exit_code != 0  # --server needs --model
     finally:
         srv.shutdown()
+
+
+def _segments(root: Path, pos: int) -> list[str]:
+    ep = Labels.load(root).get(pos)
+    assert ep is not None
+    return [s.label for s in ep.segments]
+
+
+def test_steps_that_people_marked_survive_labelling(tmp_path: Path) -> None:
+    """Steps from the dashboard are kept; the model adds what they lack."""
+    from gripstream.review.server import ReviewApp
+
+    root = _pack(tmp_path / "d", n=4)
+    label_dataset(root, ScriptedVLM(name="first"), episodes=[2, 3])
+    app = ReviewApp([root], cache_dir=tmp_path / "cache")
+    ds_id = next(iter(app.datasets))
+    mine = [
+        {"t_start": 0.0, "t_end": 1.0, "label": "mine"},
+        {"t_start": 1.0, "t_end": 2.9, "label": "too"},
+    ]
+
+    def mark(pos: int, steps: list[dict[str, Any]]) -> None:
+        app.save_steps(ds_id, pos, {"segments": steps})
+
+    mark(0, mine)  # an episode without labels
+    mark(2, mine)  # the steps of a model, corrected
+    entry = Labels.load(root).get(0)
+    assert entry is not None and entry.model == "human" and entry.steps_by_person
+
+    vlm = ScriptedVLM(name="second", p_yes=0.9)
+    ask = vlm.ask
+
+    def someone_is_quicker(images: list[Any], prompt: str, tokens: int = 64) -> str:
+        if "step 1 of" in prompt and Labels.load(root).get(1) is None:
+            mark(1, mine)  # while the model works on that episode
+        return ask(images, prompt, tokens)
+
+    vlm.ask = someone_is_quicker  # type: ignore[method-assign]
+    label_dataset(root, vlm)
+    for pos in (0, 1, 2):
+        ep = Labels.load(root).get(pos)
+        assert ep is not None and _segments(root, pos) == ["mine", "too"], pos
+        assert ep.caption and ep.success is True and ep.model == "second" and ep.steps_by_person
+    assert len(_segments(root, 3)) == 3 and "mine" not in _segments(root, 3)
+    asked = [p for _, _, p in vlm.calls if "step 1 of" in p]
+    assert len(asked) == 2  # of episodes 1 and 3: the others had steps before the model came
+
+    calls = len(vlm.calls)
+    label_dataset(root, vlm)  # and the next run has nothing left to do
+    assert len(vlm.calls) == calls
+    label_dataset(root, vlm, overwrite=True)
+    assert all("mine" not in _segments(root, pos) for pos in range(4))
+    again = Labels.load(root).get(0)
+    assert again is not None and not again.steps_by_person
+    app.close()

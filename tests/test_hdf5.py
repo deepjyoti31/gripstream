@@ -105,3 +105,30 @@ def test_unknown_layout_raises(tmp_path: Path) -> None:
         f.create_dataset("x", data=np.zeros(3))
     with pytest.raises(ValueError, match="layout"):
         HDF5Reader(p)
+
+
+@pytest.mark.parametrize("kind", ["rgba", "grey", "grey without a channel axis"])
+def test_cameras_become_rgb(tmp_path: Path, kind: str) -> None:
+    """Whatever channels a camera was written with, its stream is RGB, whole or in windows."""
+    pytest.importorskip("av")
+    from gripstream.format import GsxDataset, PackOptions
+    from gripstream.format.writer import pack_reader
+
+    rgb = np.random.default_rng(0).integers(0, 256, (12, 16, 24, 3), dtype=np.uint8)
+    if kind == "rgba":
+        stored, want = np.concatenate([rgb, np.full((12, 16, 24, 1), 7, np.uint8)], -1), rgb
+    else:
+        want = np.repeat(rgb[..., :1], 3, axis=-1)
+        stored = rgb[..., :1] if kind == "grey" else rgb[..., 0]
+    p, cam = tmp_path / "episode_0.hdf5", "observation.images.top"
+    with h5py.File(p, "w") as f:
+        f["action"] = np.zeros((12, 14), np.float32)
+        f["observations/qpos"] = np.zeros((12, 14), np.float32)
+        f["observations/images/top"] = stored
+    r = HDF5Reader(p)
+    np.testing.assert_array_equal(r.read_episode(0).streams[cam].data, want)
+    frames = r.open_episode(0).streams[cam].data
+    assert frames.shape == want.shape
+    np.testing.assert_array_equal(np.concatenate(list(frames.windows(5))), want)
+    pack_reader(r, tmp_path / "ds", PackOptions(codec="ffv1"))
+    np.testing.assert_array_equal(GsxDataset(tmp_path / "ds").read(0, cam), want)

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import struct
+import warnings
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -35,7 +36,8 @@ from gripstream.frames import (
 )
 from gripstream.renditions import rendition_meta, rendition_shape
 from gripstream.schema import IMAGE_KINDS, DatasetSpec, Episode, StreamKind
-from gripstream.stats import StatsAccumulator
+from gripstream.sidecars import moved_note, set_aside
+from gripstream.stats import STAT_KINDS, StatsAccumulator
 from gripstream.versioning import (
     HASH_ALGO,
     StreamHasher,
@@ -449,8 +451,6 @@ class DatasetWriter:
         `continue_last`, the last lineage step (an interrupted pack) is continued instead of
         starting an "append" step. Norm stats are recomputed over old and new episodes.
         """
-        from gripstream.format.reader import GsxDataset
-
         out = Path(out_dir)
         m = json.loads((out / "manifest.json").read_text())
         if m.get("format") != "gsx":
@@ -459,7 +459,9 @@ class DatasetWriter:
         w = cls(out, opts, m["name"])
         w._shards = list(m["shards"])
         w._episodes = list(m["episodes"])
-        w._streams = dict(m["streams"]) or None
+        # a pack that stopped before it stored an episode leaves a stream table of none
+        streams = dict(m["streams"]) if w._episodes else {}
+        w._streams = streams or None
         w._lineage = list(m.get("lineage", []))
         w.source_format = m.get("source_format")
         if continue_last and w._lineage and w._lineage[-1].get("op") in ("pack", "append"):
@@ -468,7 +470,7 @@ class DatasetWriter:
         w._pack_info = dict(m["pack"])
         if _pack_dict(opts) != {k: v for k, v in m["pack"].items() if k != "mixed"}:
             w._pack_info["mixed"] = True
-        for n, sp in m["streams"].items():
+        for n, sp in streams.items():
             if sp["kind"] == StreamKind.DEPTH.value and sp.get("depth_step") is not None:
                 if opts.depth_resolution is None:
                     w._depth_steps[n] = float(sp["depth_step"])
@@ -477,15 +479,21 @@ class DatasetWriter:
             if f"shards/{f.name}" not in known:
                 f.unlink()
         if w._episodes:
-            ds = GsxDataset(out, cache_bytes=0)
-            stat_names = [
-                n for n, sp in m["streams"].items() if sp["kind"] in ("state", "action", "wrench")
-            ]
-            for ep in range(len(w._episodes)):
-                for n in stat_names:
-                    w._stats.add_array(n, ds.read(ep, n))
-            ds.close()
+            w._stats_from_disk()
         return w
+
+    def _stats_from_disk(self) -> None:
+        """Collect the norm stats of the episodes that are stored already."""
+        from gripstream.format.reader import GsxDataset
+
+        ds = GsxDataset(self.out, cache_bytes=0)
+        names = [
+            n for n, sp in (self._streams or {}).items() if StreamKind(sp["kind"]) in STAT_KINDS
+        ]
+        for ep in range(len(self._episodes)):
+            for n in names:
+                self._stats.add_array(n, ds.read(ep, n))
+        ds.close()
 
     @property
     def num_episodes(self) -> int:
@@ -975,13 +983,20 @@ class DatasetWriter:
 
     def _depth_unit(self, episode: Episode, name: str, data: Any) -> float:
         """Metres per depth value: from the reader, else the dataset, else the pack option,
-        else 1 mm for integers and a guess for floats. Recorded in the manifest stream."""
-        from gripstream.depth import guess_unit
+        else 1 mm for integers and a guess for floats. Recorded in the manifest stream, which
+        holds for every episode: one in another unit is refused."""
+        from gripstream.depth import guess_unit, same_unit
 
         assert self._streams is not None
         unit = _metadata_map(episode, "depth_units").get(name)
+        have = self._streams.get(name, {}).get("depth_unit")
+        if not same_unit(unit, have):
+            raise ValueError(
+                f"episode {episode.index}: depth stream {name!r} has {unit:g} m per value, the "
+                f"dataset {have:g}; pack episodes in another unit into a dataset of their own"
+            )
         if unit is None:
-            unit = self._streams.get(name, {}).get("depth_unit")
+            unit = have
         if unit is None:
             unit = self.opts.depth_unit
         if unit is None:
@@ -1229,6 +1244,26 @@ def options_from_manifest(manifest: dict[str, Any], shard_bytes: int | None = No
     return opts
 
 
+def clear_dataset(out_dir: str | Path, on_replace: Callable[[Path], None] | None = None) -> None:
+    """Make room for a new dataset in `out_dir`: the manifest, norm stats and shards of the one
+    there are deleted, and its sidecars are moved to a folder of their own, or its edits, ratings
+    and labels would apply to the new episodes (`gripstream.sidecars`). `on_replace` is called with
+    that folder; without it a warning names it."""
+    out = Path(out_dir)
+    for name in ("manifest.json", "norm_stats.json"):
+        (out / name).unlink(missing_ok=True)
+    if (out / "shards").is_dir():
+        for f in (out / "shards").glob("shard-*.gsx"):
+            f.unlink()
+    moved = set_aside(out)
+    if moved is None:
+        return
+    if on_replace is not None:
+        on_replace(moved)
+    else:
+        warnings.warn(moved_note(moved), stacklevel=3)
+
+
 def pack(
     episodes: Iterable[Episode],
     out_dir: str | Path,
@@ -1238,7 +1273,9 @@ def pack(
     progress: Callable[[int], None] | None = None,
     source: str | None = None,
 ) -> dict[str, Any]:
-    """Pack an iterable of episodes (for example a Reader) into `out_dir`. Returns the manifest."""
+    """Pack an iterable of episodes (for example a Reader) into `out_dir`. Returns the manifest.
+    A dataset that is there already is replaced (see `clear_dataset`)."""
+    clear_dataset(out_dir)
     writer = DatasetWriter(out_dir, options, name)
     writer.source_format = source_format
     writer.source = source
@@ -1392,6 +1429,7 @@ def pack_reader(
     on_plan: Callable[[int, int], None] | None = None,
     encoder: str | None = None,
     collector: Any = None,
+    on_replace: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
     """Pack episodes of a `Reader`, reading ahead on threads while the encoders work.
 
@@ -1402,6 +1440,9 @@ def pack_reader(
                    `memory_budget` (bytes) allows, judged from what the first episode takes
     append:        add the episodes after the existing ones in `out_dir`
     resume:        continue an interrupted pack of the same source (no-op if it finished)
+    on_replace:    without `append` or `resume` a dataset in `out_dir` is replaced; called with
+                   the folder that its sidecars were moved to, if it had any (see
+                   `clear_dataset`)
     shard_bytes:   shard size when `options` is None (append and resume reuse the dataset's
                    own settings)
     on_plan:       called once with (episodes read ahead, decoded bytes of the first episode)
@@ -1422,6 +1463,11 @@ def pack_reader(
             resume = False  # nothing to resume: start fresh
     if resume:
         m = json.loads(existing.read_text())
+        if m.get("in_progress") and not m["episodes"]:
+            # stopped before its first episode was stored: start again, with the same settings
+            options = options or options_from_manifest(m, shard_bytes)
+            resume = False
+    if resume:
         last = (m.get("lineage") or [{}])[-1]
         same = last.get("op") in ("pack", "append") and last.get("source") == source
         if not same:
@@ -1440,10 +1486,9 @@ def pack_reader(
         writer = DatasetWriter.resume(out, options, shard_bytes=shard_bytes)
         writer.source = source
     else:
-        if existing.exists():  # a fresh pack replaces an old one in the same folder
-            existing.unlink()
-            for f in (out / "shards").glob("shard-*.gsx"):
-                f.unlink()
+        clear_dataset(out, on_replace)
+        if options is None and shard_bytes is not None:
+            options = PackOptions(shard_bytes=shard_bytes)
         writer = DatasetWriter(out, options, reader.name)
         writer.source_format = getattr(reader, "format_name", None)
         writer.source = source

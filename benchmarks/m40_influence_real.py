@@ -360,7 +360,7 @@ def main() -> None:
         pr = results.setdefault("probe_retrain", {})
         cfg0 = ProbeConfig(threads=max(1, args.probe_threads))
         pdata = load_probe_data(bad, cfg0)
-        phold = load_probe_data(held, cfg0)
+        phold = load_probe_data(held, cfg0, like=pdata)
         hidx = phold.indices(sorted({int(p) for p in phold.pos}))
         for sd in range(args.probe_seeds):
             for arm, gone in probe_arms.items():

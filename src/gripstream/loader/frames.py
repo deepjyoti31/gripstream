@@ -22,6 +22,7 @@ from gripstream.loader.sampling import FrameIndex, nearest_indices
 from gripstream.normalize import Normalizer, resolve_modes
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
+from gripstream.sensors import pcm_to_float
 
 _INV_255 = np.float32(255.0)
 _MAX_ALIGNED = 65536  # streams remembered as sharing (or not) the anchor's timestamps
@@ -224,12 +225,12 @@ class GsxFrameDataset:
                 if plan.edited:
                     self.plan = plan
         if self.plan is None:
-            self.index = FrameIndex(self._anchor_lengths(meta), episodes)
+            self.index = FrameIndex(self.ds.stream_lengths(self.anchor), episodes)
         else:
             # one sample per anchor frame of each piece (a piece's own length counts its
-            # longest stream, which may run faster than the anchor)
+            # longest stream, which may have more samples than the anchor)
             pieces = self.plan.pieces
-            full = self._anchor_lengths(meta)
+            full = self.ds.stream_lengths(self.anchor)
             lengths = [
                 full[p.pos]
                 if p.ranges is None
@@ -333,21 +334,6 @@ class GsxFrameDataset:
             raise ValueError("normalising cameras is not supported with video_decode='device'")
         return modes
 
-    def _anchor_lengths(self, meta: dict[str, Any]) -> list[int]:
-        """Frames of the anchor stream per episode. The manifest's episode length counts the
-        longest frame stream, so when another stream runs faster than the anchor (500 Hz
-        force-torque next to 10 Hz actions) the anchor's own length is read from the footers."""
-        lengths = [int(e["length"]) for e in self.ds.episodes]
-        rate = float(meta[self.anchor].get("rate_hz") or 0.0)
-        faster = any(
-            float(m.get("rate_hz") or 0.0) > rate * 1.01
-            for m in meta.values()
-            if m["kind"] != StreamKind.AUDIO.value
-        )
-        if not faster:
-            return lengths
-        return [self.ds._stream(pos, self.anchor).length for pos in range(len(lengths))]
-
     @property
     def image_keys(self) -> tuple[str, ...]:
         """Sample keys that hold camera frames (uint8 unless `image_dtype="float"`); the keys
@@ -441,9 +427,9 @@ class GsxFrameDataset:
                 seg_bytes += int(int(h) * int(w) * per) * frames
         return max(1, round(gop_s * anchor_rate)), seg_bytes
 
-    def convert(self, name: str, arr: npt.NDArray[Any]) -> npt.NDArray[Any]:
-        """Turn raw stream samples into model inputs: size, image layout and dtype,
-        normalisation."""
+    def convert(self, name: str, arr: npt.NDArray[Any], ep: int | None = None) -> npt.NDArray[Any]:
+        """Turn raw stream samples (of episode `ep`, whose depth unit counts) into model inputs:
+        size, image layout and dtype, normalisation."""
         kind = self.kinds[name]
         if name in self.yuv_streams:
             return arr  # raw I420 planes, converted to RGB on the device
@@ -457,18 +443,15 @@ class GsxFrameDataset:
                 return self._norm[name](out) if name in self._norm else out
             return arr  # a strided view is fine: collation copies it once into the batch
         if kind is StreamKind.DEPTH:
-            m = depth_in_metres(arr, self.depth_units.get(name))
+            unit = self.depth_units.get(name) if ep is None else self.ds.depth_unit(ep, name)
+            m = depth_in_metres(arr, unit)
             return np.ascontiguousarray(
                 m[..., None, :, :] if self.image_layout == "chw" else m[..., None]
             )
         if kind is StreamKind.POINTS:
             return np.nan_to_num(np.asarray(arr, dtype=np.float32), copy=False)
         if kind is StreamKind.AUDIO:
-            if arr.dtype.kind in "iu":
-                scale = np.float32(2 ** (8 * arr.dtype.itemsize - 1))
-                pcm: npt.NDArray[np.float32] = arr.astype(np.float32) / scale
-                return pcm
-            return np.ascontiguousarray(arr, dtype=np.float32)
+            return pcm_to_float(arr)
         if kind is StreamKind.TACTILE:
             if self._tactile_2d.get(name, False):
                 arr = arr[..., None]
@@ -533,7 +516,8 @@ class GsxFrameDataset:
                 else:
                     src = self._src.get(name, name)
                     yuv = name in self.yuv_streams
-                    item[name] = self.convert(name, self.ds.read_indices(ep, src, idx, yuv=yuv))
+                    raw = self.ds.read_indices(ep, src, idx, yuv=yuv)
+                    item[name] = self.convert(name, raw, ep)
                 item[f"{name}_is_pad"] = pad
                 if name in self.mask_cameras:
                     item[f"{name}_mask"] = np.stack([self._mask(ep, name, int(x)) for x in idx])
@@ -560,7 +544,8 @@ class GsxFrameDataset:
                 else:
                     src = self._src.get(name, name)
                     yuv = name in self.yuv_streams
-                    item[name] = self.convert(name, self.ds.read(ep, src, j, j + 1, yuv=yuv)[0])
+                    raw = self.ds.read(ep, src, j, j + 1, yuv=yuv)[0]
+                    item[name] = self.convert(name, raw, ep)
                 if name in self.mask_cameras:
                     item[f"{name}_mask"] = self._mask(ep, name, j)
         for pc_name, spec in self.point_clouds.items():
@@ -594,13 +579,13 @@ class GsxFrameDataset:
         (j,), _ = nearest_indices(ts, np.array([t0]), 0.0)
         end = int(j) + 1
         start = end - n_win
-        got = self.ds.read(ep, name, lo + max(start, 0), lo + end)
+        got = self.convert(name, self.ds.read(ep, name, lo + max(start, 0), lo + end))
         pad = np.zeros(n_win, dtype=bool)
         if start < 0:
             pad[:-start] = True
-            fill = np.zeros((-start, *got.shape[1:]), dtype=got.dtype)
+            fill = np.zeros((-start, *got.shape[1:]), dtype=got.dtype)  # silence
             got = np.concatenate([fill, got])
-        item[name] = self.convert(name, got)
+        item[name] = got
         item[f"{name}_is_pad"] = pad
 
     def _frame_at(
@@ -625,7 +610,7 @@ class GsxFrameDataset:
         times = t0 + (offsets if offsets is not None else np.zeros(1))
         depth, pad = self._frame_at(ep, piece, spec.depth, times)
         rgb = self._frame_at(ep, piece, spec.rgb, times)[0] if spec.rgb is not None else None
-        unit = self.depth_units.get(spec.depth)
+        unit = self.ds.depth_unit(ep, spec.depth)
         rng = np.random.default_rng([spec.seed, i])
         clouds, valid = [], []
         for k in range(depth.shape[0]):

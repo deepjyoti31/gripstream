@@ -14,7 +14,9 @@ and writes, per episode, a one-sentence caption, named steps with start and end 
 success guess, to `labels.json` next to the manifest. The review dashboard shows them in a
 side panel (click a step to jump there; copy the caption to notes or the steps to marks), as a
 band on the timeline, in the episode search, and as an outcome filter. The file is saved after
-every episode, so a stopped run resumes where it left off.
+every episode, so a stopped run resumes where it left off. Steps that a person marked or changed in
+the dashboard stay: such an episode gets a caption and a success guess only, unless you pass
+`--overwrite`.
 
 How it works: step boundaries come from the gripper signal (each open or close, found by
 column name or `--gripper STREAM:DIM`), or equal steps when there is no gripper; each step is

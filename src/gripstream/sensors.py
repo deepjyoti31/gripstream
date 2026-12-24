@@ -45,6 +45,7 @@ __all__ = [
     "decode_audio",
     "audio_rate",
     "pcm_from_bytes",
+    "pcm_to_float",
 ]
 
 WRENCH_NAMES = ["force.x", "force.y", "force.z", "torque.x", "torque.y", "torque.z"]
@@ -85,9 +86,16 @@ def timestamp_runs(
     runs: list[tuple[float, float]] = []
     s = 0
     while s < n:
-        guess = float(ts[s]) + np.arange(n - s, dtype=np.float64) / rate
-        bad = np.flatnonzero(guess != ts[s:])
-        e = n if bad.size == 0 else s + int(bad[0])
+        # look ahead in growing windows: many short runs must not each read the whole rest
+        e, width = s, 256
+        while e < n:
+            stop = min(n, e + width)
+            guess = float(ts[s]) + np.arange(e - s, stop - s, dtype=np.float64) / rate
+            bad = np.flatnonzero(guess != ts[e:stop])
+            if bad.size:
+                e += int(bad[0])
+                break
+            e, width = stop, width * 2
         runs.append((float(s), float(ts[s])))
         if len(runs) > limit:
             return None
@@ -322,6 +330,23 @@ def pcm_from_bytes(data: bytes, sample_format: str, channels: int) -> npt.NDArra
     arr = np.frombuffer(data, dtype=dt)
     usable = (arr.shape[0] // channels) * channels
     return arr[:usable].reshape(-1, channels).astype(np.dtype(dt).newbyteorder("="))
+
+
+def pcm_to_float(samples: npt.NDArray[Any]) -> npt.NDArray[np.float32]:
+    """PCM samples as float32, with silence at 0.
+
+    Integers are scaled by their full range to [-1, 1). Unsigned ones (`U8`, 8-bit WAV files)
+    hold silence as the middle of theirs, which is taken off first. Floats stay as they are.
+    """
+    dt = samples.dtype
+    if dt.kind not in "iu":
+        return np.ascontiguousarray(samples, dtype=np.float32)
+    half = 2.0 ** (8 * dt.itemsize - 1)
+    x = samples.astype(np.float32 if dt.itemsize <= 2 else np.float64)
+    if dt.kind == "u":
+        x -= half
+    x /= half
+    return x.astype(np.float32, copy=False)
 
 
 # -- per-step sources (RLDS, Zarr, HDF5) --------------------------------------------------

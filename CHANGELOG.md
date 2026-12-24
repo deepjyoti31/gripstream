@@ -7,6 +7,76 @@ its own version (see `docs/FORMAT.md`).
 
 - The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the package link to it.
 
+A review of the whole code base found the bugs below. The shard format is still v7, and a source
+packs to the same fingerprint as before.
+
+### Security
+- **Recorder**: without a token, `POST /command` on the status port takes commands from scripts on
+  the recorder's machine and from its own page only. Any web page open in a browser there could
+  start, stop or discard a recording.
+- **On-prem server**: lineage and evaluations in the catalog show only datasets the person has a
+  role on. They listed the names, folders and success rates of all of them.
+- **On-prem server**: a crafted sign-in link (`/auth/login?next=`) can no longer lead to another
+  site or add headers to the response.
+
+### Changed
+- A pack that replaces the dataset in a folder moves that one's reviews, edits, labels, masks and
+  other sidecars to `replaced-<UTC time>/` there, and says so. They stayed and applied to the new
+  episodes: an old trim could cut a new episode short.
+- `--overwrite` of `subset`, `split`, `merge` and `apply-edits` puts the new dataset in place once
+  it is complete, so an error leaves the old one as it was. The disk needs room for both. An output
+  folder with a source in it is refused; it used to be deleted together with the source.
+- `merge` and `pack --append` refuse depth in another unit than the dataset's. In datasets that hold
+  two units already, the loaders and the dashboard now read each episode in its own; one of them was
+  off by the ratio of the units, 10 times for 1 mm and 0.1 mm.
+- `gripstream label` keeps steps that a person marked or changed in the dashboard, and adds only the
+  caption and the success guess, unless `--overwrite` is given. `labels.json` says who made the
+  steps (`"segments_by"`). Steps saved in the dashboard while it runs are kept too.
+
+### Fixed
+- **Loading**: an episode whose anchor stream (`action`) has fewer samples than another stream at
+  the same rate, as in ROS bags and live recordings, no longer ends in an `IndexError` or in samples
+  that cannot be collated.
+- **Loading**: a `MixtureDataset` gives images in [0, 1] when only some of its sources do
+  (`image_dtype="float"`, a normalised camera). The frames of the others stayed in [0, 255]. Its
+  `image_size` no longer resizes the `<camera>_is_pad` masks.
+- **Loading**: `LeRobotAdapter` with a camera in `rename_map` gives images on a GPU. They came out
+  as raw YUV bytes, since loaders for a GPU convert on the device, or with `video_decode="device"`
+  as references to the stored video.
+- **Loading**: unsigned 8-bit audio is centred on 0, in the dashboard and in ROS playback too.
+  Silence was 1.0. Playback of 8-bit signed audio no longer wraps around at the loudest samples.
+- **Packing**: HDF5 datasets with greyscale or RGBA cameras pack, as Zarr ones do.
+- **Packing**: `--resume` works for a pack that stopped before it had stored an episode.
+- **Packing**: `--distributed ... --resume` tries units again that had failed three times, for
+  example while the disk was full. It asked for a resume each time and never packed them. Options
+  need not be repeated.
+- **Packing**: `--distributed` writes norm stats for force-torque streams and follows
+  `--audio-codec`. `gripstream subset` adds the stats to a dataset packed without them.
+- **Packing**: `--encoder jetson` and `auto` without `--codec` store H.264 on a Jetson, as
+  documented. `jetson` was refused, and `auto` encoded AV1 on the CPU.
+- **Packing and trimming audio** with uneven timestamps takes time in proportion to its length. It
+  grew with the square: an episode with 20 s of audio at 48 kHz took 48 s to pack and takes 0.4 s
+  now.
+- **Recording**: a rejected or failed episode no longer replaces an earlier one in
+  `.recording/rejected/` or `.recording/failed/` after the recorder was started again.
+- **Quality checks** hold 0.03 MB instead of 115 MB for 20 s of tactile images and audio (15 MB in
+  the source), so a long recording session or `pack --check` does not run out of memory. An
+  episode's length in the report no longer counts audio samples, as in the manifest.
+- **Catalog**: a visual search with `success`, `edited` or another filter set to False applies it.
+  It returned every episode, and mixture files left the filter out.
+- **Dashboard**: masks that were painted are saved when another episode is opened, and the browser
+  asks before the page is closed with masks that are not saved. A step's name that was typed just
+  before going to another dataset is saved in the right one.
+- **Team review**: many different tags from several reviewers on one episode no longer make
+  `annotations.json` unreadable.
+- **On-prem server**: people in many directory groups can sign in. The session cookie held all
+  groups and grew past what browsers accept.
+- **Influence**: with `--heldout-data`, the held-out states and actions are on the scale of the
+  training data. Each dataset was standardised on its own, so a difference between them could not be
+  seen. Scores from such runs should be computed again.
+- **Hub and object storage**: `push` and `pull` include object masks (`masks/`), and `pull` from the
+  Hub brings `embeddings.npz` too.
+
 ## 0.5.1
 
 Released 2026-12-23. Packaging for PyPI, so that `pip install gripstream` works. The code is that of

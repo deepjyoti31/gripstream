@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -144,6 +145,34 @@ def test_discard_reject_and_errors(tmp_path: Path) -> None:
     assert "no samples for ['b']" in (folder / "reason.txt").read_text()
     with pytest.raises(RuntimeError):
         rec.start_episode()
+
+
+def test_rejected_recordings_are_never_replaced(tmp_path: Path) -> None:
+    out = tmp_path / "d"
+    rejected = out / ".recording" / "rejected"
+
+    def record(value: float, *streams: str) -> int:
+        with Recorder(out, quality=None) as rec:  # the recorder is started again each time
+            index = rec.start_episode()
+            for i in range(5):
+                rec.add_frame({s: [value + i] for s in streams}, t=i / 10)
+            rec.stop_episode()
+        return index
+
+    def kept() -> dict[str, float]:
+        return {f.name: float(load_spilled(f).streams["a"].data[0, 0]) for f in rejected.iterdir()}
+
+    assert record(0.0, "a", "b") == 0
+    assert [record(10.0, "a"), record(20.0, "a")] == [1, 2]  # no "b": rejected
+    assert kept() == {"episode-000001": 10.0, "episode-000002": 20.0}
+    # a crash left another recording with a number that is taken, from an older version
+    left = out / ".recording" / "episode-000001"
+    shutil.copytree(rejected / "episode-000002", left)
+    (left / "reason.txt").unlink()
+    Recorder(out, quality=None).close()
+    assert kept() == {"episode-000001": 10.0, "episode-000001-2": 20.0, "episode-000002": 20.0}
+    assert record(30.0, "a", "b") == 3
+    assert [e["index"] for e in GsxDataset(out).manifest["episodes"]] == [0, 3]
 
 
 def test_append_to_existing_dataset(tmp_path: Path) -> None:

@@ -84,6 +84,7 @@ class _Spec:
         self.shape: tuple[int, ...] = ()
         self.dtype: np.dtype[Any] = np.dtype(np.float32)
         self.image = False
+        self.scaled: list[bool] = []  # per source: uint8 frames that become float in [0, 1]
         self.present: list[bool] = []
         self.widths: list[int] = []  # last-axis width per source (low-dim keys)
         self.padded = False
@@ -104,10 +105,12 @@ class MixtureDataset:
         the widest, with zeros, and add `<key>_mask` (True on real dimensions).
 
     A key that a source lacks is filled with zeros (and `<key>_is_pad` with True) and
-    `<key>_present` is False for its samples. Text keys (such as `language` instructions) pass
-    through unchanged, as "" for sources without them. Global index `offsets[d] + i` is sample
-    `i` of source `d`. `__len__` is the total over sources; a `MixtureInterleaveSampler` (the
-    loaders' default) or a `MixtureSampler` decides the mix.
+    `<key>_present` is False for its samples. Frames that one source gives as uint8 and another
+    as float (`image_dtype="float"`, or a normalised camera) come out as float: the uint8 ones
+    are scaled to [0, 1], as loaders scale a batch of them. Text keys (such as `language`
+    instructions) pass through unchanged, as "" for sources without them. Global index
+    `offsets[d] + i` is sample `i` of source `d`. `__len__` is the total over sources; a
+    `MixtureInterleaveSampler` (the loaders' default) or a `MixtureSampler` decides the mix.
     """
 
     def __init__(
@@ -194,10 +197,20 @@ class MixtureDataset:
         layout = getattr(self.sources[d], "image_layout", "chw")
         return (ndim - 2, ndim - 1) if layout == "chw" else (ndim - 3, ndim - 2)
 
+    def _kind(self, d: int, src_key: str) -> str | None:
+        """The stream kind of a source's key; None for keys that hold no stream's samples,
+        such as the pad mask next to one."""
+        kind = getattr(self.sources[d], "kinds", {}).get(src_key)
+        return None if kind is None else str(getattr(kind, "value", kind))
+
     def _is_camera(self, d: int, src_key: str) -> bool:
-        kinds = getattr(self.sources[d], "kinds", {})
-        kind = kinds.get(_base(src_key)[0])
-        return kind is not None and str(getattr(kind, "value", kind)) in ("camera", "depth")
+        return self._kind(d, src_key) in ("camera", "depth")
+
+    def _is_frames(self, d: int, src_key: str) -> bool:
+        """Whether uint8 values of a key are pixels: camera frames, or those of a tactile
+        sensor."""
+        frames = getattr(self.sources[d], "image_keys", ()) or ()
+        return src_key in frames or self._kind(d, src_key) in ("camera", "tactile")
 
     def _mapped(self, d: int, item: Mapping[str, Any]) -> dict[str, tuple[str, Any]]:
         out: dict[str, tuple[str, Any]] = {}
@@ -226,6 +239,7 @@ class MixtureDataset:
             dtypes = []
             for d, probe in enumerate(probes):
                 spec.present.append(k in probe)
+                spec.scaled.append(False)
                 if k not in probe:
                     spec.widths.append(0)
                     continue
@@ -238,8 +252,11 @@ class MixtureDataset:
                         arr = _resize_nearest(arr, self.image_size, axes)
                 shapes.append(arr.shape)
                 dtypes.append(arr.dtype)
+                spec.scaled[d] = arr.dtype == np.uint8 and self._is_frames(d, src_key)
                 spec.widths.append(arr.shape[-1] if arr.ndim else 0)
             spec.dtype = np.result_type(*dtypes)
+            if spec.dtype.kind != "f":  # every source gives them as uint8: loaders scale batches
+                spec.scaled = [False] * len(spec.scaled)
             if len(set(shapes)) == 1:
                 spec.shape = shapes[0]
                 if k in self.yuv_streams and not all(spec.present):  # black in limited range
@@ -308,6 +325,8 @@ class MixtureDataset:
                 if spec.image and self.image_size is not None and k not in self.yuv_streams:
                     arr = _resize_nearest(arr, self.image_size, self._image_axes(d, arr.ndim))
                 arr = arr.astype(spec.dtype, copy=False)
+                if spec.scaled[d]:
+                    arr = arr / spec.dtype.type(255)
                 if spec.padded:
                     width = arr.shape[-1]
                     if width < spec.shape[-1]:

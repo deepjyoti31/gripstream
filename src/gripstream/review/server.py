@@ -65,6 +65,7 @@ from gripstream.annotations import Annotations, EpisodeAnnotation
 from gripstream.edits import EDITS_FILE, EditPlan, Edits, EpisodeEdits
 from gripstream.format.reader import GsxDataset
 from gripstream.schema import StreamKind
+from gripstream.sensors import pcm_to_float
 
 QUALITY_FILE = "quality.json"
 LABELS_FILE = "labels.json"
@@ -588,11 +589,8 @@ class _Dataset:
 
 
 def _audio_float(data: Any) -> Any:
-    """Audio samples scaled to about [-1, 1] as float32 (integers by their full range)."""
-
-    if np.issubdtype(data.dtype, np.integer):
-        return (data.astype(np.float32) / float(np.iinfo(data.dtype).max)).astype(np.float32)
-    return np.nan_to_num(data.astype(np.float32))
+    """Audio samples as float32 in about [-1, 1], as the loader gives them, without NaN."""
+    return np.nan_to_num(pcm_to_float(data))
 
 
 class ReviewApp:
@@ -1064,7 +1062,7 @@ class ReviewApp:
             ep = labels.get(pos) or EpisodeLabels(
                 index=int(ds.manifest["episodes"][pos]["index"]), model="human"
             )
-            ep.segments = segs
+            ep.segments, ep.segments_by = segs, "human"
             if not segs and not ep.caption and ep.success is None:
                 labels.episodes.pop(pos, None)
                 labels.save()
@@ -1191,6 +1189,11 @@ class ReviewApp:
             d["review_id"] = ids.get(d["location"])
             dsets.append(d)
         return {"summary": cat.summary(), "datasets": dsets}
+
+    def catalog_lineage(self) -> dict[str, Any]:
+        """Which datasets were made from which: `nodes` and `edges`."""
+        graph: dict[str, Any] = self._need_catalog().lineage()
+        return graph
 
     def catalog_evals(self) -> dict[str, Any]:
         """Evaluation runs across the catalog, with dashboard ids to open rollouts and the
@@ -1593,7 +1596,7 @@ class _Handler(BaseHTTPRequestHandler):
         if parts == ["catalog", "search"]:
             return self._json(app.catalog_search(self._query()))
         if parts == ["catalog", "lineage"]:
-            return self._json(app._need_catalog().lineage())
+            return self._json(app.catalog_lineage())
         if parts == ["catalog", "evals"]:
             return self._json(app.catalog_evals())
         if len(parts) >= 2 and parts[0] == "datasets":

@@ -25,10 +25,10 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.masks import rle
+from gripstream.sidecars import MASKS_DIR
 
 __all__ = ["MASKS_DIR", "EpisodeMasks", "Masks", "MaskObject"]
 
-MASKS_DIR = "masks"
 MASKS_VERSION = 1
 
 

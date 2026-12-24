@@ -65,7 +65,9 @@ def label(
     dtype: str = typer.Option("auto", help="auto, bfloat16, float16 or float32."),
     max_side: int = typer.Option(448, help="Frames are shrunk to this many pixels per side."),
     overwrite: bool = typer.Option(
-        False, help="Label again episodes that this model already labelled."
+        False,
+        help="Label again episodes that this model already labelled, and replace steps that "
+        "people marked in the dashboard.",
     ),
 ) -> None:
     """Caption episodes, name their steps and guess success with a local vision-language model.

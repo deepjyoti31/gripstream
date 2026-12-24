@@ -39,6 +39,7 @@ class EpisodeLabels:
     index: int | None = None  # source episode index, kept so the file reads on its own
     caption: str = ""
     segments: list[Segment] = field(default_factory=list)
+    segments_by: str | None = None  # "human" when a person marked or changed the steps
     success: bool | None = None
     success_p: float | None = None  # P(yes) when the backend exposes token probabilities
     success_answer: str = ""  # the raw answer the success guess was parsed from
@@ -46,6 +47,12 @@ class EpisodeLabels:
     model: str | None = None
     seconds: float | None = None  # wall time spent labelling this episode
     created: str | None = None
+
+    @property
+    def steps_by_person(self) -> bool:
+        """Whether the steps are somebody's work. Up to 0.5.1 only an episode without labels of
+        a model said so, in `model`."""
+        return "human" in (self.segments_by, self.model)
 
     def to_json(self) -> dict[str, Any]:
         d = asdict(self)
@@ -72,6 +79,7 @@ class EpisodeLabels:
             index=index if isinstance(index, int) else None,
             caption=str(d.get("caption") or ""),
             segments=segs,
+            segments_by="human" if d.get("segments_by") == "human" else None,
             success=success if isinstance(success, bool) else None,
             success_p=float(sp) if isinstance(sp, (int, float)) else None,
             success_answer=str(d.get("success_answer") or ""),

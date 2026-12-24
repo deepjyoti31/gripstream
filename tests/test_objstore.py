@@ -131,6 +131,22 @@ def test_push_pull_local_url(copy: Path, tmp_path: Path) -> None:
     assert (out / "manifest.json").read_bytes() == (copy / "manifest.json").read_bytes()
 
 
+def test_masks_travel_with_the_dataset(copy: Path, tmp_path: Path) -> None:
+    url = f"file://{tmp_path / 'bucket' / 'd'}"
+    (copy / "masks").mkdir()
+    for name in ("index.json", "0.json", ".0-x1.json"):  # the last is a save under way
+        (copy / "masks" / name).write_text(json.dumps({"name": name}))
+    r = push(copy, url)
+    assert {"masks/index.json", "masks/0.json"} <= set(r.uploaded)
+    assert "masks/.0-x1.json" not in r.uploaded
+    for shards in (True, False):
+        out = tmp_path / f"pulled-{shards}"
+        pull(url, out, shards=shards)
+        assert (out / "masks" / "0.json").read_bytes() == (copy / "masks/0.json").read_bytes()
+        assert (out / "masks" / "index.json").exists() and (out / "shards").exists() == shards
+    assert push(copy, url).uploaded == []
+
+
 def test_pull_resumes_and_checks_hashes(copy: Path, tmp_path: Path) -> None:
     url = f"file://{tmp_path / 'bucket' / 'd'}"
     push(copy, url)

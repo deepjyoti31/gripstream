@@ -287,3 +287,38 @@ def test_pull_resume_and_hash_check(
     with pytest.raises(OSError, match="hash check failed: episode"):
         pull("me/d", out, token=TOKEN, endpoint=hub.url)
     pull("me/d", out, token=TOKEN, endpoint=hub.url, verify=False)
+
+
+def _with_masks_and_embeddings(root: Path) -> set[str]:
+    """Sidecars that are not JSON at the top of the folder; returns what a push must send."""
+    np.savez(root / "embeddings.npz", vectors=np.ones((2, 3), np.float16))
+    (root / "masks").mkdir()
+    (root / "masks" / "index.json").write_text('{"format": "gsx-masks", "version": 1}')
+    (root / "masks" / "0.json").write_text('{"format": "gsx-masks-episode", "version": 1}')
+    (root / "masks" / ".0-x1.json").write_text("half a save")
+    (root / "notes [1].txt").write_text("brackets mean something in patterns")
+    return {"embeddings.npz", "masks/index.json", "masks/0.json", "notes [1].txt"}
+
+
+def test_a_pull_brings_back_every_file_of_a_push(
+    dataset: Path, hub: FakeHub, tmp_path: Path
+) -> None:
+    src = tmp_path / "src"
+    shutil.copytree(dataset, src)
+    extra = _with_masks_and_embeddings(src)
+    auth = {"token": TOKEN, "endpoint": hub.url}
+    r = push(src, "me/d", **auth)
+    assert extra <= set(r.uploaded) and "masks/.0-x1.json" not in r.uploaded
+    push(src, "me/d", path_in_repo="nested/other", **auth)  # a second dataset in the repo
+    for folder, out in (("", tmp_path / "top"), ("nested/other", tmp_path / "nested")):
+        pull("me/d", out, path_in_repo=folder, **auth)
+        for f in dataset_files(src):
+            assert (out / f).read_bytes() == (src / f).read_bytes(), f
+        assert sorted(dataset_files(out)) == sorted([*dataset_files(src), "README.md"])
+    assert not (tmp_path / "top" / "nested").exists()
+    meta = tmp_path / "meta"
+    pull("me/d", meta, shards=False, **auth)
+    assert all((meta / f).exists() for f in extra) and not (meta / "shards").exists()
+    for repo_folder in ("nested", "nope"):
+        with pytest.raises(FileNotFoundError, match="no manifest.json under"):
+            pull("me/d", tmp_path / "x", path_in_repo=repo_folder, **auth)
