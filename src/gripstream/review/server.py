@@ -541,7 +541,7 @@ class _Dataset:
 
         ts = self.gsx.timestamps(pos, name)
         n = len(ts)
-        rate = float(self.gsx._stream(pos, name).sample_rate or 0.0)
+        rate = self.gsx.sample_rate(pos, name)
         if not rate and n > 1:
             rate = (n - 1) / float(ts[-1] - ts[0]) if ts[-1] > ts[0] else 0.0
         shape = meta["shape"]
@@ -574,7 +574,7 @@ class _Dataset:
 
         with self.lock:
             data = self.gsx.read(pos, name)
-            rate = self.gsx._stream(pos, name).sample_rate
+            rate = self.gsx.sample_rate(pos, name)
         if data.ndim == 1:
             data = data[:, None]
         if data.dtype != np.int16:
@@ -998,7 +998,9 @@ class ReviewApp:
         ds = self.dataset(ds_id)
         if ds.reviews is not None and user is None:
             raise Unauthorized("log in first")
-        ann = EpisodeAnnotation.from_json(body)
+        # without a team, reviews that a team made together may hold more than one person sends
+        stored = ds.annotations.get(pos) if ds.reviews is None else None
+        ann = EpisodeAnnotation.from_json(body, stored=stored)
         ann.index = int(ds.manifest["episodes"][pos]["index"])
         if ds.reviews is not None:
             with ds.review_lock:  # else a slower thread could write an older consensus

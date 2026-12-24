@@ -22,7 +22,7 @@ from gripstream.loader.sampling import FrameIndex, nearest_indices
 from gripstream.normalize import Normalizer, resolve_modes
 from gripstream.renditions import MODES, parse_size, resize_frames, size_key
 from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, StreamKind
-from gripstream.sensors import pcm_to_float
+from gripstream.sensors import WindowResampler, pcm_to_float, same_rate
 
 _INV_255 = np.float32(255.0)
 _MAX_ALIGNED = 65536  # streams remembered as sharing (or not) the anchor's timestamps
@@ -240,12 +240,15 @@ class GsxFrameDataset:
         anchor_rate = float(meta[self.anchor]["rate_hz"]) or 10.0
         self.audio_window = float(audio_window) if audio_window is not None else 1.0 / anchor_rate
         self._audio_n: dict[str, int] = {}
+        self._audio_rate: dict[str, float] = {}  # of the windows: the first episode's
+        self._resamplers: dict[tuple[str, float], WindowResampler] = {}
         for s in self.streams:
             if self.kinds[s] is StreamKind.AUDIO:
                 if s in self.delta:
                     raise ValueError(f"{s!r} is audio: use audio_window, not delta_timestamps")
                 sr = float(meta[s].get("sample_rate") or meta[s]["rate_hz"] or 1.0)
                 self._audio_n[s] = max(1, int(round(self.audio_window * sr)))
+                self._audio_rate[s] = sr
         self.tolerance = 0.5 / max(rates) if rates else 1e-4
         self._aligned: dict[tuple[Any, ...], bool] = {}
         self._tactile_2d = {  # tactile frames stored as (H, W): one channel is added
@@ -567,10 +570,19 @@ class GsxFrameDataset:
         name: str,
     ) -> None:
         """The `audio_window` seconds of audio that end at the sample nearest `t0`: `name` is
-        (samples, channels) float32 and `<name>_is_pad` marks samples before the start."""
-        n_win = self._audio_n[name]
+        (samples, channels) float32 and `<name>_is_pad` marks samples before the start. Audio at
+        another rate than the first episode's is resampled to that."""
+        n_win, want = self._audio_n[name], self._audio_rate[name]
         (j,), _ = nearest_indices(ts, np.array([t0]), 0.0)
         end = int(j) + 1
+        rate = self.ds.sample_rate(ep, name)
+        if not same_rate(rate, want):
+            to_want = self._resamplers.get((name, rate))
+            if to_want is None:
+                to_want = self._resamplers[name, rate] = WindowResampler(n_win, want, rate)
+            past = self.ds.read(ep, name, lo + max(end - to_want.history, 0), lo + end)
+            item[name], item[f"{name}_is_pad"] = to_want(self.convert(name, past))
+            return
         start = end - n_win
         got = self.convert(name, self.ds.read(ep, name, lo + max(start, 0), lo + end))
         pad = np.zeros(n_win, dtype=bool)

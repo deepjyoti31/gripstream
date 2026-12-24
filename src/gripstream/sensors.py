@@ -17,6 +17,7 @@ Everything here imports PyAV lazily.
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 from typing import Any
 
@@ -226,7 +227,12 @@ def encode_audio(samples: npt.NDArray[Any], sample_rate: float, codec: str) -> b
     ctx.sample_rate = sr
     ctx.format = fmt
     ctx.layout = _layout(ch)
-    ctx.open()
+    try:
+        ctx.open()
+    except av.FFmpegError:
+        if codec == "flac":
+            return None  # a rate it does not have, above 1 MHz
+        raise
     fs = ctx.frame_size or 1152
     packets: list[bytes] = []
     for i in range(0, n, fs):
@@ -310,6 +316,58 @@ def audio_rate(ts: npt.NDArray[np.float64]) -> float:
         return 0.0
     rate = 1.0 / gap
     return float(round(rate)) if rate > 1000 else rate
+
+
+def same_rate(a: float | None, b: float | None) -> bool:
+    """Whether two audio sample rates agree, give or take the 1% that a drifting clock or measuring
+    a rate from timestamps can make. 0 and None, a rate nobody knows, agree with any."""
+    return not a or not b or math.isclose(a, b, rel_tol=0.01)
+
+
+class WindowResampler:
+    """The last `n` samples at `rate` of audio that was recorded at `source_rate`.
+
+    Each one is a weighted sum of the recorded samples around its time (a sinc under a Hann
+    window). That is a low-pass filter too: tones that `rate` cannot hold disappear instead of
+    coming back as lower ones. Nothing after the window's last sample is looked at.
+    """
+
+    ZEROS = 16  # zero crossings of the sinc on each side
+    CUTOFF = 0.95  # of the filter, as a share of what the lower of the two rates can hold
+    PHASES = 4096  # times between two recorded samples that are told apart
+
+    def __init__(self, n: int, rate: float, source_rate: float) -> None:
+        self._at = -(source_rate / rate) * np.arange(n - 1, -1, -1)  # 0: the last sample
+        base, phase = np.divmod(np.round(self._at * self.PHASES).astype(np.int64), self.PHASES)
+        used, self._phase = np.unique(phase, return_inverse=True)
+        cut = min(1.0, rate / source_rate) * self.CUTOFF
+        self._half = half = math.ceil(self.ZEROS / cut)
+        away = used[:, None] / self.PHASES - np.arange(1 - half, half + 1)
+        weights = np.sinc(cut * away) * np.cos(np.pi * away / (2 * half)) ** 2
+        self._weights = (weights / weights.sum(axis=1, keepdims=True)).astype(np.float32)
+        self._first = base - base[0]  # the first recorded sample each one is made of
+        self.history = half - int(base[0])  # recorded samples a whole window is made of
+
+    def __call__(
+        self, x: npt.NDArray[np.float32]
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.bool_]]:
+        """`x` (T, channels) ends with the sample the window ends at, and has the `history`
+        samples up to it, or as many as there are. Returns the window, and which of its samples
+        are from before `x` starts (silence)."""
+        t, n = x.shape[0], self._at.shape[0]
+        before = np.repeat(x[:1], max(self.history - t, 0), axis=0)  # hold both ends
+        held = np.concatenate([before, x[-self.history :], np.repeat(x[-1:], self._half, axis=0)])
+        around = np.lib.stride_tricks.sliding_window_view(
+            np.ascontiguousarray(held.T), self._weights.shape[1], axis=1
+        )
+        out = np.empty((n, x.shape[1]), dtype=np.float32)
+        for a in range(0, n, 8192):  # all of a long window at once would take much memory
+            part = slice(a, a + 8192)
+            weights = self._weights[self._phase[part]]
+            np.einsum("nk,cnk->nc", weights, around[:, self._first[part]], out=out[part])
+        pad: npt.NDArray[np.bool_] = self._at < -(t - 1) - 1e-6
+        out[pad] = 0
+        return out, pad
 
 
 def pcm_from_bytes(data: bytes, sample_format: str, channels: int) -> npt.NDArray[Any]:

@@ -207,6 +207,7 @@ class GsxDataset:
         self.cursor_keep = 2
         self.max_cursors = 256
         self._cursors: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        self._rates: dict[tuple[int, str], float] = {}  # audio rates measured from timestamps
 
     def set_video_access(self, mode: str, keep: int = 2, max_cursors: int = 256) -> None:
         """How video chunks are decoded for reads.
@@ -302,6 +303,25 @@ class GsxDataset:
         if unit is None:
             unit = self.manifest["streams"].get(name, {}).get("depth_unit")
         return None if unit is None else float(unit)
+
+    def sample_rate(self, ep: int, name: str) -> float:
+        """Samples per second of audio stream `name` in episode `ep` (0.0 if nothing tells).
+
+        The stream table has the rate of the first episode, and the footer of each episode its
+        own. 0.5.1 and older wrote the first one's there too: then the timestamps tell."""
+        from gripstream.sensors import audio_rate, same_rate
+
+        idx = self._stream(ep, name)
+        if idx.timestamp_runs:  # which are samples spaced at exactly this rate
+            return idx.sample_rate
+        rate = self._rates.get((ep, name))
+        if rate is None:
+            said = idx.sample_rate or self.manifest["streams"][name].get("sample_rate") or 0.0
+            rate = audio_rate(self.timestamps(ep, name))
+            if said and same_rate(said, rate):
+                rate = float(said)
+            self._rates[ep, name] = rate
+        return rate
 
     def intrinsics(self, ep: int, name: str) -> dict[str, Any] | None:
         """Pinhole intrinsics of camera or depth stream `name` in episode `ep` (fx, fy, cx and cy,
@@ -761,6 +781,8 @@ class GsxDataset:
             got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
             if key == "depth_units":
                 got = {n: self.depth_unit(ep, n) for n in got if n in streams}
+            elif key == "sample_rates":
+                got = {n: self.sample_rate(ep, n) for n in got if n in streams}
             elif key == "intrinsics":  # None: known for other episodes, but not for this one
                 got = {n: self.intrinsics(ep, n) for n in self._with_intrinsics}
             if got:

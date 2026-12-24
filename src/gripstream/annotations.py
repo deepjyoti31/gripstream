@@ -55,15 +55,21 @@ class EpisodeAnnotation:
         return d
 
     @classmethod
-    def from_json(cls, d: dict[str, Any], limits: bool = True) -> EpisodeAnnotation:
+    def from_json(
+        cls, d: dict[str, Any], limits: bool = True, stored: EpisodeAnnotation | None = None
+    ) -> EpisodeAnnotation:
         """Validate and normalise user input; raises ValueError on bad values. `limits=False`, for
-        what is stored already, takes any number of tags and marks and notes of any length."""
+        reading what is stored, takes any number of tags and marks and notes of any length.
+        `stored` is what the input takes the place of: as much as there is now may stay."""
+        have = stored or cls()
+        max_tags = max(MAX_TAGS, len(have.tags))
+        max_marks = max(MAX_MARKS, len(have.marks))
         rating = d.get("rating")
         if rating not in (None, *RATINGS):
             raise ValueError(f"rating must be one of {RATINGS} or null, got {rating!r}")
         tags_in = d.get("tags") or []
-        if not isinstance(tags_in, list) or limits and len(tags_in) > MAX_TAGS:
-            raise ValueError(f"tags must be a list of at most {MAX_TAGS} strings")
+        if not isinstance(tags_in, list) or limits and len(tags_in) > max_tags:
+            raise ValueError(f"tags must be a list of at most {max_tags} strings")
         tags: list[str] = []
         for t in tags_in:
             if not isinstance(t, str):
@@ -75,8 +81,8 @@ class EpisodeAnnotation:
         if not isinstance(notes, str):
             raise ValueError("notes must be a string")
         marks_in = d.get("marks") or []
-        if not isinstance(marks_in, list) or limits and len(marks_in) > MAX_MARKS:
-            raise ValueError(f"marks must be a list of at most {MAX_MARKS} items")
+        if not isinstance(marks_in, list) or limits and len(marks_in) > max_marks:
+            raise ValueError(f"marks must be a list of at most {max_marks} items")
         marks = []
         for m in marks_in:
             if not isinstance(m, dict) or not isinstance(m.get("t"), (int, float)):
@@ -91,7 +97,7 @@ class EpisodeAnnotation:
             index=int(index) if isinstance(index, int) else None,
             rating=rating,
             tags=tags,
-            notes=notes[:MAX_TEXT] if limits else notes,
+            notes=notes[: max(MAX_TEXT, len(have.notes))] if limits else notes,
             marks=marks,
             updated=d.get("updated") if isinstance(d.get("updated"), str) else None,
         )

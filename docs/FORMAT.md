@@ -80,7 +80,8 @@ absent; it is not part of the fingerprint), used by `gripstream play`:
 
 Sensor stream entries (v5) add: `wrench` entries get default `"names"` (`force.x`,
 `force.y`, `force.z`, `torque.x`, `torque.y`, `torque.z`) when the source has none, and
-`audio` entries add `"sample_rate": float` (samples per second).
+`audio` entries add `"sample_rate": float` (samples per second). It is that of the first episode;
+the footer entry of every episode has its own.
 
 Depth stream entries (v2) add:
 
@@ -214,9 +215,13 @@ Tactile streams stored with FFV1 (v5) add `"pix_fmt": "gray" | "gray16le" | "bgr
 `"intra": true`. Audio streams (v5) add:
 
 ```
-"sample_rate":     float    samples per second
+"sample_rate":     float    samples per second in this episode
 "timestamp_runs":  true     the timestamps segment holds runs, not one stamp per sample
 ```
+
+Up to 0.5.1 packing wrote the stream entry's rate for every episode, also where the audio of one was
+recorded at another. Such an episode has no `"timestamp_runs"`, and its timestamps tell its rate:
+`GsxDataset.sample_rate(episode, stream)` looks at them.
 
 With `"timestamp_runs"`, the timestamps segment is a (runs, 2) float64 array of
 `[first sample, time of that sample]`; sample `i` of the run that starts at sample `s` with

@@ -529,12 +529,16 @@ def _copy_episodes(
         if isinstance(info.get("eval"), dict):
             entry["eval"] = dict(info["eval"])
         cameras = {n: ds.intrinsics(pos, inverse[si][n]) for n in spec}
-        if k == 0:  # as in a pack: the stream table has those of the first episode
+        if k == 0:  # as in a pack: the stream table has what holds for the first episode
             for n, intr in cameras.items():
                 if intr is None:
                     spec[n].pop("intrinsics", None)
                 else:
                     spec[n]["intrinsics"] = intr
+                if spec[n]["kind"] == StreamKind.AUDIO.value:
+                    rate = ds.sample_rate(pos, inverse[si][n])
+                    if rate:
+                        spec[n]["sample_rate"] = rate
         own = {n: intr for n, intr in cameras.items() if intr != spec[n].get("intrinsics")}
         if own:
             entry["intrinsics"] = own

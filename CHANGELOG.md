@@ -8,7 +8,7 @@ its own version (see `docs/FORMAT.md`).
 - The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the package link to it.
 
 A review of the whole code base found the bugs below. The shard format is still v7, and a source
-packs to the same fingerprint as before.
+packs to the same fingerprint as before, unless its episodes have audio at different sample rates.
 
 ### Security
 - **Recorder**: without a token, `POST /command` on the status port takes commands from scripts on
@@ -52,6 +52,13 @@ packs to the same fingerprint as before.
   Datasets made before hold the first camera's only: pack or merge them again from their sources. A
   merge with a dataset that has no intrinsics marks its episodes as such, and the loader refuses to
   build point clouds from them. `GsxDataset.intrinsics(episode, stream)` is new.
+- **Audio at different sample rates** in one dataset, after a merge or an append, keeps its speed
+  and pitch. Every episode was taken to have the first one's rate: in a dataset that began with
+  16 kHz audio, a 440 Hz tone recorded at 48 kHz reached the model as 146 Hz, and the dashboard or
+  ROS playback were three times too slow. The loader resamples such episodes to the first one's
+  rate. Datasets made before load correctly too. `GsxDataset.sample_rate(episode, stream)` is new.
+- **ROS playback** sends depth as ROS defines it, 16-bit millimetres or float metres. Depth in
+  another unit went out unconverted: 0.1 mm integers looked 10 times too far away.
 - **Packing**: HDF5 datasets with greyscale or RGBA cameras pack, as Zarr ones do.
 - **Packing**: `--resume` works for a pack that stopped before it had stored an episode.
 - **Packing**: `--distributed ... --resume` tries units again that had failed three times, for
@@ -75,7 +82,7 @@ packs to the same fingerprint as before.
   asks before the page is closed with masks that are not saved. A step's name that was typed just
   before going to another dataset is saved in the right one.
 - **Team review**: many different tags from several reviewers on one episode no longer make
-  `annotations.json` unreadable.
+  `annotations.json` unreadable. The dashboard without a team can save such an episode again, too.
 - **On-prem server**: people in many directory groups can sign in. The session cookie held all
   groups and grew past what browsers accept.
 - **Influence**: with `--heldout-data`, the held-out states and actions are on the scale of the

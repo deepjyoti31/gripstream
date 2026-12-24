@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -617,3 +618,147 @@ def test_audio_alone_has_a_length() -> None:
 
     mic = _sensor_episode().streams["observation.audio.mic"]
     assert from_episode(Episode(0, {mic.name: mic}), 0).length == mic.num_samples
+
+
+# -- a sample rate per episode -------------------------------------------------------------------
+
+MIC = "observation.audio.mic"
+
+
+def _tone_episode(index: int, rate: int, hz: float = 440.0) -> Episode:
+    """2 s of a tone that a microphone recorded at `rate`."""
+    ep = make_episode(index, num_frames=20, fps=10.0, num_cameras=0)
+    t = even_times(2 * rate, float(rate))
+    pcm = np.round(8192 * np.sin(2 * np.pi * hz * t)).astype(np.int16)[:, None]
+    ep.streams[MIC] = Stream(MIC, StreamKind.AUDIO, pcm, t)
+    ep.metadata["sample_rates"] = {MIC: float(rate)}
+    return ep
+
+
+def _check_tone(root: Path, rates: tuple[int, ...], window_rate: int, **kwargs: Any) -> None:
+    """Every episode's window has the tone at its own pitch, and ends at the frame's time."""
+    from gripstream.loader import GsxFrameDataset
+
+    ds = GsxFrameDataset(root, audio_window=0.5, **kwargs)
+    n = window_rate // 2
+    before_end = np.arange(n - 1, -1, -1) / window_rate
+    for k in range(len(rates)):
+        item = ds[20 * k + 15]  # 1.5 s into the episode
+        want = 0.25 * np.sin(2 * np.pi * 440 * (1.5 - before_end))
+        assert item[MIC].shape == (n, 1) and item[MIC].dtype == np.float32
+        assert not item[f"{MIC}_is_pad"].any()
+        away = np.abs(item[MIC][:, 0] - want)
+        assert away.max() < 0.01 and away[: -n // 100].max() < 1e-4
+        early = ds[20 * k + 1]  # 0.1 s: what is before the recording is silence
+        pad = early[f"{MIC}_is_pad"]
+        assert pad.sum() == n - 1 - window_rate // 10 and not pad[-1]
+        assert not early[MIC][pad].any() and np.abs(early[MIC][~pad]).max() > 0.24
+
+
+@pytest.mark.parametrize("rates", [(16000, 48000), (48000, 16000), (44100, 8000)])
+@pytest.mark.parametrize("how", ["pack", "append", "merge"])
+def test_audio_at_two_rates_keeps_its_pitch(
+    how: str, rates: tuple[int, int], tmp_path: Path
+) -> None:
+    from gripstream.edits import Edits, EpisodeEdits
+    from gripstream.format.writer import DatasetWriter
+    from gripstream.loader import GsxFrameDataset
+    from gripstream.tools import apply_edits, merge, subset
+
+    eps = [_tone_episode(i, r) for i, r in enumerate(rates)]
+    root = tmp_path / "both"
+    if how == "pack":
+        pack(eps, root)
+    elif how == "append":
+        pack(eps[:1], root)
+        with DatasetWriter.resume(root) as w:
+            w.add(eps[1])
+    else:
+        for i in (0, 1):
+            pack([eps[i]], tmp_path / str(i))
+        merge([tmp_path / "0", tmp_path / "1"], root)
+    _check_tone(root, rates, window_rate=rates[0])
+    ds = GsxDataset(root)
+    assert ds.manifest["streams"][MIC]["sample_rate"] == rates[0]
+    for i, rate in enumerate(rates):
+        assert ds.sample_rate(i, MIC) == rate
+        stored = ds._episode_footer(i)["streams"][MIC]
+        assert (stored["codec"], stored["sample_rate"], stored["timestamp_runs"]) == (
+            "flac",
+            rate,
+            1,
+        )
+        assert ds.episode(i).metadata["sample_rates"] == {MIC: rate}
+        np.testing.assert_array_equal(ds.read(i, MIC), eps[i].streams[MIC].data)
+    # a copy that starts with the second episode has windows at its rate
+    subset(root, tmp_path / "second", [1])
+    _check_tone(tmp_path / "second", rates[1:], window_rate=rates[1])
+    # a window does not reach over a cut into what was before
+    Edits.load(root).set(1, EpisodeEdits(splits=[1.0]))
+    apply_edits(root, tmp_path / "edited")
+    for path in (root, tmp_path / "edited"):
+        pieces = GsxFrameDataset(path, audio_window=0.5)
+        assert len(pieces) == 40
+        assert pieces[30][f"{MIC}_is_pad"].sum() == rates[0] // 2 - 1  # 1.0 s, the first frame
+
+
+def test_audio_rates_of_older_datasets_come_from_the_timestamps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.5.1 wrote the rate of the first episode into the footers of all."""
+    import io
+    import wave
+
+    from gripstream.format.writer import DatasetWriter
+    from gripstream.review.server import ReviewApp
+
+    rates = (16000, 48000)
+    monkeypatch.setattr(
+        DatasetWriter, "_audio_rate", lambda self, ep, name: self._streams[name]["sample_rate"]
+    )
+    pack([_tone_episode(i, r) for i, r in enumerate(rates)], tmp_path / "old")
+    ds = GsxDataset(tmp_path / "old")
+    footers = [ds._episode_footer(i)["streams"][MIC] for i in (0, 1)]
+    assert [f["sample_rate"] for f in footers] == [16000, 16000]
+    assert "timestamp_runs" not in footers[1]
+    assert [ds.sample_rate(i, MIC) for i in (0, 1)] == [16000, 48000]
+    _check_tone(tmp_path / "old", rates, window_rate=16000)
+    app = ReviewApp([tmp_path / "old"], cache_dir=tmp_path / "cache")
+    (shown,) = app.datasets.values()
+    for i, rate in enumerate(rates):  # and the dashboard plays each at its own speed
+        with wave.open(io.BytesIO(shown.audio_wav(i, MIC))) as w:
+            assert (w.getframerate(), w.getnframes()) == (rate, 2 * rate)
+    app.close()
+
+
+def test_tones_the_window_cannot_hold_disappear(tmp_path: Path) -> None:
+    from gripstream.loader import GsxFrameDataset
+
+    pack([_tone_episode(0, 16000), _tone_episode(1, 48000, hz=11000.0)], tmp_path / "ds")
+    ds = GsxFrameDataset(tmp_path / "ds", audio_window=0.5)
+    assert np.abs(ds[35][MIC][:-40]).max() < 1e-4  # taking every third sample gives 5 kHz
+    assert np.abs(ds[15][MIC]).max() > 0.24
+
+
+def test_an_odd_audio_rate_does_not_stop_a_pack(tmp_path: Path) -> None:
+    """Readers work out the rate of per-step audio from its samples, and are wrong about silence:
+    such an episode is stored with a codec that takes its rate."""
+    silence = _tone_episode(1, 48000)
+    s = silence.streams[MIC]
+    n = 60 * 48000 // 40  # 2 s at 1.44 MHz would be large: a twentieth of that is enough
+    s.data, s.timestamps = np.zeros((n, 1), np.int16), even_times(n, 1_440_000.0)
+    silence.metadata["sample_rates"] = {MIC: 1_440_000.0}
+    assert encode_audio(s.data[:4000], 1_440_000.0, "flac") is None
+    for codec, want in (("flac", "zstd-shuffle"), ("opus", "zstd-shuffle")):
+        root = tmp_path / codec
+        pack(
+            [_tone_episode(0, 48000), silence, _tone_episode(2, 44100)],
+            root,
+            PackOptions(audio_codec=codec),
+        )
+        ds = GsxDataset(root)
+        assert [ds._stream(i, MIC).codec for i in range(3)] == [codec, want, "flac"]
+        np.testing.assert_array_equal(ds.read(1, MIC), s.data)
+        assert ds.sample_rate(1, MIC) == 1_440_000.0
+    with pytest.raises(ValueError, match="Opus takes"):  # the first episode says so at once
+        pack([_tone_episode(0, 44100)], tmp_path / "x", PackOptions(audio_codec="opus"))

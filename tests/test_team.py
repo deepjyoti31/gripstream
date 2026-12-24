@@ -165,6 +165,19 @@ def test_the_reviews_of_a_team_may_pass_the_limits_of_one_person(tmp_path: Path)
     assert list(next(iter(team.datasets.values())).reviews.of(0)) == ["imported"]
     team.close()
     assert len(Reviews(alone).of(0)["imported"].tags) == 80  # and that loads again too
+
+    (alone / "reviews.json").unlink()  # one person goes on with it, without a team
+    solo = ReviewApp([alone], cache_dir=tmp_path / "cache3")
+    (ds_id,) = solo.datasets
+    had = Annotations.load(alone).get(0)
+    assert len(had.tags) == 80 and len(had.marks) == 1200 and len(had.notes) > 18000
+    body = {**had.to_json(), "rating": "bad"}  # what the dashboard sends for another rating
+    solo.save_annotation(ds_id, 0, body)
+    got = Annotations.load(alone).get(0)
+    assert (got.rating, got.tags, got.marks, got.notes) == ("bad", had.tags, had.marks, had.notes)
+    with pytest.raises(ValueError, match="at most 80"):
+        solo.save_annotation(ds_id, 0, {**body, "tags": [*body["tags"], "one more"]})
+    solo.close()
     with pytest.raises(ValueError, match="at most 64"):  # one person's limits stay
         _ann("good", tags=[str(i) for i in range(65)])
 

@@ -812,7 +812,7 @@ class DatasetWriter:
                 if got is not None:
                     sensor_meta[name], encoded[name] = got
             elif s.kind is StreamKind.AUDIO and s.num_samples:
-                got = self._encode_audio(name, np.asarray(s.data))
+                got = self._encode_audio(name, np.asarray(s.data), self._audio_rate(episode, name))
                 if got is not None:
                     sensor_meta[name], encoded[name] = got
         streams_meta: dict[str, Any] = {}
@@ -830,10 +830,11 @@ class DatasetWriter:
 
             ts64 = s.timestamps.astype(np.float64)
             runs = None
+            rate = 0.0
             if s.kind is StreamKind.AUDIO and s.num_samples:
                 from gripstream.sensors import timestamp_runs
 
-                rate = float(self._streams[name].get("sample_rate") or 0.0)
+                rate = self._audio_rate(episode, name)
                 runs = timestamp_runs(ts64, rate) if rate > 0 else None
             if runs is not None:  # evenly spaced audio: a few numbers instead of every stamp
                 ts_off, ts_len = put(encode_array(runs, self.opts.zstd_level))
@@ -853,6 +854,7 @@ class DatasetWriter:
             }
             if runs is not None:
                 meta["timestamp_runs"] = int(runs.shape[0])
+            if rate > 0:
                 meta["sample_rate"] = rate
             if name in started.tracks:
                 track, coded = started.tracks[name], started.meta[name]
@@ -883,7 +885,7 @@ class DatasetWriter:
                 chunks = []
                 per = self.opts.lowdim_chunk
                 if s.kind is StreamKind.AUDIO:  # about a second of audio per chunk
-                    per = max(per, int(self._streams[name].get("sample_rate") or 0))
+                    per = max(per, int(rate))
                 step = lowdim_step(tuple(s.data.shape[1:]), s.data.dtype, per)
                 for start in range(0, s.num_samples, step):
                     part = np.asarray(s.data[start : start + step])
@@ -957,8 +959,21 @@ class DatasetWriter:
         ]
         return {"codec": "ffv1", "pix_fmt": pix_fmt, "intra": True}, futs
 
+    def _audio_rate(self, episode: Episode, name: str) -> float:
+        """Samples per second of an audio stream in this episode: what its source says, else what
+        its timestamps say, which is the stream table's rate if they come close to that."""
+        from gripstream.sensors import audio_rate, same_rate
+
+        assert self._streams is not None
+        said = _metadata_map(episode, "sample_rates").get(name)
+        if said:
+            return float(said)
+        have = float(self._streams[name].get("sample_rate") or 0.0)
+        rate = audio_rate(episode.streams[name].timestamps)
+        return have if have and same_rate(rate, have) else rate
+
     def _encode_audio(
-        self, name: str, data: np.ndarray[Any, Any]
+        self, name: str, data: np.ndarray[Any, Any], rate: float
     ) -> tuple[dict[str, Any], list[tuple[Future[Any], int, int]]] | None:
         """Encode an audio stream's chunks with FLAC or Opus (None: store it with zstd)."""
         from concurrent.futures import Future as _Future
@@ -968,10 +983,14 @@ class DatasetWriter:
         assert self._streams is not None and self._pool is not None
         if data.ndim != 2:
             raise ValueError(f"audio stream {name!r} must be (T, channels), got {data.shape}")
-        rate = float(self._streams[name].get("sample_rate") or 0.0)
         if rate <= 0:
             return None
-        codec = audio_codec_for(data.dtype, self.opts.audio_codec, rate)
+        try:
+            codec = audio_codec_for(data.dtype, self.opts.audio_codec, rate)
+        except ValueError:
+            if rate == self._streams[name].get("sample_rate"):
+                raise
+            codec = audio_codec_for(data.dtype, "flac", rate)  # Opus has only some rates
         if codec == "zstd-shuffle":
             return None
         step = max(1, int(round(AUDIO_CHUNK_SECONDS * rate)))
