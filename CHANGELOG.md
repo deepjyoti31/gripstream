@@ -3,6 +3,36 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased
+
+The loaders' defaults are now the fast settings. Measured on `lerobot/svla_so101_pickplace` (two
+480x640 cameras, batches of 16, 4 CPU cores, no GPU), against 0.5.2 on the same machine:
+
+| Loader | 0.5.2 | Now |
+| --- | --- | --- |
+| `make_dataloader(ds, num_workers=4)`, float images | 240 samples/s | 365 samples/s |
+| `LeRobotAdapter(root).dataloader(cfg)` | 56 samples/s | 355 samples/s |
+| `NumpyLoader(ds, num_workers=4)`, float images | 70 samples/s | 180 samples/s |
+
+### Changed
+- **Float images are scaled after the workers.** Without `device=`, workers turned every batch into
+  float32 and sent four times the bytes. They send uint8 now, and a background thread scales the
+  batches on the CPU; the values are the same. `make_dataloader` returns a `DeviceLoader` in this
+  case, as with `device=`, and no longer a `torch.utils.data.DataLoader`. For one of those pass
+  `image_dtype="uint8", shm_ring=False`. With `device=` nothing changes.
+- **`LeRobotAdapter.dataloader`** shuffles with "interleave" and starts 4 workers, as
+  `make_dataloader` does. It used "global" and 2. Pass `shuffle="global"` for uniformly random
+  samples and to resume a run whose state was saved before.
+- `gripstream bench` measures the default shuffle, "interleave". It measured "block", which training
+  does not use unless asked to.
+
+### Fixed
+- A script that ends inside an epoch, for example after a fixed number of steps, no longer crashes
+  as it exits (`Aborted`, exit code 134). It happened with `device=`, in 3 of 6 runs that ended while
+  the next batches were being prepared.
+- A loader dropped inside an epoch, such as a validation loader made anew each time, no longer
+  makes its workers print `terminate called without an active exception`.
+
 ## 0.5.2
 
 Released 2026-12-24. Bug fixes, most of them from a review of the whole code base: data that loaded

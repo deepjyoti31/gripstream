@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,21 @@ def test_dataloader_batches_and_rename(dataset: Path) -> None:
     )
 
 
+def test_dataloader_uses_the_default_shuffle(dataset: Path) -> None:
+    """A global shuffle made the adapter several times slower than `make_dataloader`."""
+    from gripstream.loader import make_dataloader
+
+    a = LeRobotAdapter(dataset)
+    ours = a.dataloader(_cfg(), num_workers=0, batch_size=4)
+    plain = make_dataloader(a.dataset(_cfg(), image_dtype=None), num_workers=0, batch_size=4)
+    assert ours.state_dict()["order"] == plain.state_dict()["order"]
+    params = inspect.signature(a.dataloader).parameters
+    default = inspect.signature(make_dataloader).parameters
+    assert params["num_workers"].default == default["num_workers"].default
+    uniform = a.dataloader(_cfg(), num_workers=0, batch_size=4, shuffle="global")
+    assert uniform.state_dict()["order"] != plain.state_dict()["order"]
+
+
 def test_real_lerobot_policy_forward(dataset: Path) -> None:
     pytest.importorskip("lerobot")
     pytest.importorskip("diffusers")
@@ -170,7 +186,7 @@ def test_example_policies_train_step(dataset: Path) -> None:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"image_format": "yuv420"},  # converted in the workers' collate step
+        {"image_format": "yuv420"},  # converted in the collate step
         {"image_format": "yuv420", "device": "cpu"},  # what a GPU loader does by default
         {"device": "cpu", "dataset_kwargs": {"video_decode": "device"}},
         {"device": "cpu", "dataset_kwargs": {"video_decode": "device"}, "resize": (24, 24)},

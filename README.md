@@ -358,6 +358,11 @@ for batch in adapter.dataloader(cfg, batch_size=64):
     loss, _ = policy.forward(pre(batch))
 ```
 
+The adapter shuffles as `make_dataloader` does by default, so a batch spans many episodes and every
+decoded frame is used. `adapter.dataloader(cfg, shuffle="global")` draws uniformly, as LeRobot's own
+loader does, but is several times slower on large cameras. `device="cuda"` scales the images on the
+GPU.
+
 `examples/train_lerobot_policy.py --policy diffusion|act` is the full loop (tested with
 lerobot 0.7.1). Install gripstream next to lerobot; lerobot's PyAV pin works with gripstream.
 

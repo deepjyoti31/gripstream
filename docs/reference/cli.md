@@ -474,7 +474,7 @@ gripstream bench [OPTIONS] PATH
 | `--num-workers` | `4` |  |
 | `--batches` | `100` | Batches to time after warm-up. |
 | `--chunk-len` | `16` | Action chunk length (0 to disable). |
-| `--shuffle` | `block` | interleave, block, chunk, global or none. |
+| `--shuffle` | `interleave` | interleave, block, chunk, global or none. |
 | `--image-size` |  | Resize cameras and depth to height x width (uses a stored rendition). |
 | `--resize-mode` | `stretch` | stretch, pad or crop. |
 | `--no-renditions` |  | Decode full frames and resize even if a rendition fits. |

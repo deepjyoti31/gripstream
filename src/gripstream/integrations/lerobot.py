@@ -226,16 +226,19 @@ class LeRobotAdapter:
         self,
         config: Any,
         batch_size: int = 64,
-        shuffle: str | None = "global",
-        num_workers: int = 2,
+        shuffle: str | None = "interleave",
+        num_workers: int = 4,
         seed: int = 0,
         dataset_kwargs: dict[str, Any] | None = None,
         language: Any = None,
         **kwargs: Any,
     ) -> Any:
-        """`make_dataloader` over `dataset(config, language)`; uniform shuffling by default, as
-        LeRobot. Workers send uint8 frames and batches are scaled to float32 in [0, 1] after
-        them (on the device with `device=`), unless `dataset_kwargs` sets `image_dtype`."""
+        """`make_dataloader` over `dataset(config, language)`, with its default shuffle: a batch
+        spans many episodes and every decoded frame is used. `shuffle="global"` draws uniformly, as
+        LeRobot's own loader does, and is several times slower on large cameras, since every
+        sample decodes its way into a video chunk. Workers send uint8 frames and batches are
+        scaled to float32 in [0, 1] after them (on the device with `device=`), unless
+        `dataset_kwargs` sets `image_dtype`."""
         from gripstream.loader.torch import make_dataloader
 
         dkw = {"image_dtype": None, **(dataset_kwargs or {})}

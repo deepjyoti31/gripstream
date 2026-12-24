@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
+import threading
+import time
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, overload
 
@@ -131,10 +134,28 @@ class _GlobalShuffle(Resumable, torch.utils.data.RandomSampler):
 Batch = dict[str, Any]
 
 
+def _finish_sending() -> None:
+    """Wait up to 2 s for the threads that send this worker's batches."""
+    deadline = time.monotonic() + 2.0
+    for t in threading.enumerate():
+        if t.name == "QueueFeederThread":
+            t.join(max(0.0, deadline - time.monotonic()))
+
+
+def _init_worker(worker_id: int) -> None:
+    """torch has workers exit without waiting for the thread that sends their batches. Python (up
+    to 3.13) then kills it, which aborts the worker if the thread is just freeing a tensor: a
+    loader dropped inside an epoch printed "terminate called without an active exception"."""
+    atexit.register(_finish_sending)
+
+
 class GsxDataLoader(ResumableLoader, DataLoader[Batch]):
     """The DataLoader of `make_dataloader`: torch's, with `set_epoch`, and with `state_dict` and
     `load_state_dict` to save the place in an epoch and go back to it (see
     `gripstream.loader.resume`)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **{"worker_init_fn": _init_worker, **kwargs})
 
     def _planner(self) -> tuple[Any, int, dict[str, Any]]:
         if isinstance(self.batch_sampler, Resumable):
@@ -178,7 +199,7 @@ def make_dataloader(
     image_format: str | None = ...,
     shm_ring: bool | None = ...,
     run_chunks: int | None = ...,
-) -> GsxDataLoader | RingLoader: ...
+) -> GsxDataLoader | RingLoader | DeviceLoader: ...
 
 
 @overload
@@ -269,13 +290,13 @@ def make_dataloader(
         ready.
     image_dtype: "float" hands the model camera frames as float32 in [0, 1]; "uint8" leaves
         them as uint8. None (default) follows the dataset: "float" unless it was made with
-        `image_dtype="uint8"`. With `device` set, workers send uint8 (a quarter of the bytes,
-        no conversion work in the workers) and whole batches are scaled on the device: the
-        fast path. Without it, batches are scaled in the workers, which costs what scaling
-        every sample did; for speed pass `device`, or take "uint8" and scale in the model.
+        `image_dtype="uint8"`. Workers send uint8 (a quarter of the bytes, no conversion work
+        in the workers) and whole batches are scaled after them: on `device`, or without one on
+        the CPU, by the background thread of a `DeviceLoader`. For a GPU pass `device`, or take
+        "uint8" and scale in the model: either way the floats are not made on the CPU.
     image_format: "yuv420" has the workers send 4:2:0 camera streams as raw I420 planes
         (half the bytes of RGB, no colour conversion in the workers; see `GsxFrameDataset`)
-        and converts them to RGB on `device`, or in the workers' collate step without one.
+        and converts them to RGB on `device`, or without one on the CPU after the workers.
         "rgb" decodes to RGB in the workers. None (default): "yuv420" when `device` is not
         the CPU, else whatever the dataset was made with. Sets the dataset's format.
     shm_ring: move batches from the workers through a ring of preallocated shared-memory
@@ -298,8 +319,18 @@ def make_dataloader(
     if image_dtype not in ("float", "uint8"):
         raise ValueError("image_dtype must be None, 'float' or 'uint8'")
     keys = image_keys(dataset) if image_dtype == "float" else ()
-    collate_fn: Any = ScaledCollate(default_collate, keys) if keys and device is None else None
-    if yuv and device is None:
+    # Without a device, a background thread of this process scales the workers' uint8 batches.
+    # Not the workers: they would send four times the bytes, and spend decoding time on it.
+    on_cpu = (
+        bool(keys or yuv)
+        and device is None
+        and num_workers > 0
+        and getattr(dataset, "image_dtype", None) != "float"  # scaled in every item already
+        and getattr(dataset, "video_decode", "worker") != "device"  # references, not frames
+    )
+    scale_in_collate = bool(keys) and device is None and not on_cpu
+    collate_fn: Any = ScaledCollate(default_collate, keys) if scale_in_collate else None
+    if yuv and device is None and not on_cpu:
         from gripstream.loader.device import YuvCollate
 
         layout = getattr(dataset, "image_layout", "chw")
@@ -312,14 +343,13 @@ def make_dataloader(
         ring = BatchRing.for_dataset(dataset, batch_size, num_workers, prefetch_factor, mp_context)
         if ring is not None:
             collate_fn = RingCollate(ring)
-            pin_memory = False
     loader: Any = _make_dataloader(
         dataset,
         batch_size,
         shuffle,
         num_workers,
         prefetch_factor,
-        pin_memory,
+        pin_memory and ring is None and not on_cpu,
         drop_last,
         seed,
         block_episodes,
@@ -334,18 +364,18 @@ def make_dataloader(
         from gripstream.loader.ring import RingLoader
 
         loader = RingLoader(loader, ring)
-    if device is None:
+    if device is None and not on_cpu:
         return loader  # type: ignore[no-any-return]
     from gripstream.loader.device import DeviceLoader
-    from gripstream.loader.ring import RingLoader
 
     return DeviceLoader(
         loader,
         dataset,
-        device,
+        "cpu" if device is None else device,
         prefetch=device_prefetch,
         decode_threads=decode_threads,
         scale_keys=keys,
+        pin_memory=on_cpu and pin_memory and torch.cuda.is_available(),
     )
 
 

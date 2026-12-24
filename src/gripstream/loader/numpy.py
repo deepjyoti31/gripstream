@@ -7,6 +7,7 @@ for putting batches on device.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import multiprocessing as mp
 import queue
@@ -16,7 +17,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any
 
 from gripstream.loader.distributed import resolve_replicas
-from gripstream.loader.frames import ScaledCollate, collate
+from gripstream.loader.frames import collate, scale_images
 from gripstream.loader.resume import ResumableLoader
 from gripstream.loader.sampling import (
     BlockSampler,
@@ -108,10 +109,11 @@ class NumpyLoader(ResumableLoader):
     mp_context: worker start method. Keep "spawn": FFmpeg decoder threads in the parent can
         deadlock workers started with "fork".
     image_dtype: "float" gives camera frames as float32 in [0, 1], scaled per batch in the
-        workers; "uint8" leaves them as uint8, a quarter of the bytes to move and no scaling
-        work on the CPU (the fast path: scale on the accelerator). None (default) follows the
-        dataset: "float" unless it was made with `image_dtype="uint8"`. For JAX take "uint8" and let
-        `prefetch_to_device(..., image_keys=loader.image_keys)` scale on the device.
+        calling thread after the workers have sent them as uint8; "uint8" leaves them as uint8,
+        with no scaling work on the CPU (the fast path: scale on the accelerator). None
+        (default) follows the dataset: "float" unless it was made with `image_dtype="uint8"`.
+        For JAX take "uint8" and let `prefetch_to_device(..., image_keys=loader.image_keys)`
+        scale on the device.
     sampler / batch_sampler: override the sampler made from `shuffle`. Anything with
         `set_epoch` gets it called by `set_epoch`. To resume inside an epoch it has to give the
         same order again for the same epoch.
@@ -152,8 +154,6 @@ class NumpyLoader(ResumableLoader):
         self.dataset = dataset
         self.image_dtype = image_dtype
         self.image_keys: tuple[str, ...] = tuple(getattr(dataset, "image_keys", ()) or ())
-        if image_dtype == "float" and self.image_keys:
-            collate_fn = ScaledCollate(collate_fn, self.image_keys)
         self.batch_size = batch_size
         self.drop_last = drop_last
         self.num_workers = num_workers
@@ -265,6 +265,8 @@ class NumpyLoader(ResumableLoader):
                 self._pool = _Pool(self.dataset, self.collate_fn, self.num_workers, self.mp_context)
             self._generation += 1
             it = self._iter_workers(self._pool, self._generation, ids_iter)
+        if self.image_dtype == "float" and self.image_keys:  # here, as workers send fewer bytes
+            it = map(functools.partial(scale_images, keys=self.image_keys), it)
         return self._counted(it, start)
 
     def _iter_workers(self, pool: _Pool, gen: int, batches: Iterator[list[int]]) -> Iterator[Batch]:

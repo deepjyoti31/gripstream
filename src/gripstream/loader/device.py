@@ -22,9 +22,11 @@ stream are synchronised with an event.
 
 from __future__ import annotations
 
+import atexit
 import queue
 import threading
 import warnings
+import weakref
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -481,6 +483,17 @@ class DeviceFrameDecoder:
         return {k: self.decode(k, v) if k in self.sizes else v for k, v in batch.items()}
 
 
+_LOADERS: weakref.WeakSet[DeviceLoader] = weakref.WeakSet()  # those that started a thread
+
+
+@atexit.register
+def _stop_threads() -> None:
+    """Python kills daemon threads as it exits, and one that is inside torch then takes the whole
+    process down with it (SIGABRT), so a script that stops inside an epoch would seem to fail."""
+    for loader in list(_LOADERS):
+        loader._join(timeout=10.0)
+
+
 class DeviceLoader(ResumableLoader):
     """Puts every batch of `loader` on `device`, decoding camera frame references there.
 
@@ -492,6 +505,8 @@ class DeviceLoader(ResumableLoader):
     decode_threads, cache_bytes: passed to `DeviceFrameDecoder`.
     scale_keys: uint8 camera keys turned into float32 in [0, 1] once on the device (see
         `make_dataloader`'s `image_dtype`).
+    pin_memory: hand out batches of a CPU `device` in pinned memory, for a training loop that
+        moves them to a GPU itself.
 
     Camera keys the dataset hands out as raw I420 planes (`yuv_streams`, from
     `image_format="yuv420"`) are converted to RGB on the device first.
@@ -511,9 +526,11 @@ class DeviceLoader(ResumableLoader):
         decode_threads: int = 2,
         cache_bytes: int | None = None,
         scale_keys: tuple[str, ...] = (),
+        pin_memory: bool = False,
     ) -> None:
         self.loader = loader
         self.scale_keys = tuple(scale_keys)
+        self.pin_memory = pin_memory
         self.dataset = dataset if dataset is not None else getattr(loader, "dataset", None)
         # I420 camera keys (`image_format="yuv420"`) become RGB here, before scaling
         self.yuv_streams: dict[str, tuple[int, int, int, int]] = dict(
@@ -566,7 +583,11 @@ class DeviceLoader(ResumableLoader):
                 out[k] = v
         if self.yuv_streams:
             out = convert_yuv(out, self.yuv_streams, self.image_layout)
-        return scale_images(out, self.scale_keys) if self.scale_keys else out
+        if self.scale_keys:
+            out = scale_images(out, self.scale_keys)
+        if self.pin_memory and self.device.type == "cpu":
+            out = {k: v.pin_memory() if isinstance(v, torch.Tensor) else v for k, v in out.items()}
+        return out
 
     def __iter__(self) -> Iterator[Batch]:
         if self.prefetch == 0:
@@ -612,6 +633,7 @@ class DeviceLoader(ResumableLoader):
 
         thread = threading.Thread(target=produce, name="gripstream-device-loader", daemon=True)
         self._thread, self._stop = thread, stop
+        _LOADERS.add(self)
         thread.start()
         try:
             while True:
@@ -632,11 +654,11 @@ class DeviceLoader(ResumableLoader):
         finally:
             stop.set()
 
-    def _join(self) -> None:
+    def _join(self, timeout: float | None = None) -> None:
         if self._thread is not None:
             assert self._stop is not None
             self._stop.set()
-            self._thread.join()
+            self._thread.join(timeout)
             self._thread = None
 
     def close(self) -> None:

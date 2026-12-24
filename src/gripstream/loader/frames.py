@@ -41,8 +41,8 @@ class GsxFrameDataset:
     image_dtype: None (default) keeps camera frames uint8 in every item, while
         `make_dataloader` and `NumpyLoader` still hand the model float32 in [0, 1] by
         scaling whole batches: on the device with `make_dataloader(device=...)` (workers
-        then send a quarter of the bytes and do no conversion work), otherwise in the
-        workers after collation (see `image_keys` and `scale_images`). "uint8" gives
+        then send a quarter of the bytes and do no conversion work), otherwise on the CPU
+        after the workers (see `image_keys` and `scale_images`). "uint8" gives
         uint8 everywhere, loaders included: scale in the model. "float" gives float32 in
         [0, 1] straight from the dataset (LeRobot's convention), at about 2.4x the worker
         CPU per sample.
