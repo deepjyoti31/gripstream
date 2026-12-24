@@ -98,6 +98,7 @@ class SourceSpec:
 def options_to_json(opts: PackOptions) -> dict[str, Any]:
     d = dataclasses.asdict(opts)
     d["renditions"] = list(opts.renditions)
+    del d["copy_video"]  # never set here, and plans of older versions do not have it
     return d
 
 
@@ -222,6 +223,8 @@ def create_plan(
     `on_replace` called, as in `pack_reader`)."""
     out = Path(out)
     opts = options or PackOptions()
+    if opts.copy_video:
+        raise ValueError("copying video takes no workers: pack without distributing it")
     reader = reader if reader is not None else spec.open()
     todo = list(range(reader.num_episodes)) if positions is None else [int(p) for p in positions]
     if not todo:

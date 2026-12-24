@@ -9,6 +9,11 @@ for batch in loader:
     ...  # batch["observation.image"] uint8 (B, 3, H, W), batch["action"] (B, 16, D)
 ```
 
+Without `image_dtype="uint8"`, images arrive as float32 in [0, 1]. The workers send uint8 either way,
+and a background thread scales each batch after them, which still takes time and memory on the CPU:
+when you train on a GPU, pass `device="cuda"` to `make_dataloader` to scale there, or take uint8 and
+scale in the model.
+
 Without PyTorch, `NumpyLoader` takes the same arguments as `make_dataloader` (same samplers,
 spawn workers and prefetch) and yields dicts of numpy arrays, equal to the PyTorch batches for
 the same indices. For JAX, ask for channels-last images and prefetch onto the device

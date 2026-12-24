@@ -218,7 +218,9 @@ def test_batches_prefetched_by_workers_do_not_count(packed: Path) -> None:
 
     ds = GsxTorchDataset(packed, image_dtype="uint8", image_size=(160, 160))
     kinds = []
-    for kw in ({"shm_ring": True}, {"shm_ring": False}, {"device": "cpu", "shuffle": "global"}):
+    as_float = {"image_dtype": "float"}  # scaled by a thread that reads ahead of the loop too
+    on_cpu = {"device": "cpu", "shuffle": "global"}
+    for kw in ({"shm_ring": True}, {"shm_ring": False}, as_float, on_cpu):
 
         def make(kw: dict[str, Any] = kw) -> Any:
             loader = make_dataloader(ds, 8, num_workers=2, **kw)  # type: ignore[call-overload]

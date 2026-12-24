@@ -121,6 +121,7 @@ def smolvla(root: Path, positions: list[int], steps: int, batch_size: int) -> di
     loader = adapter.dataloader(
         cfg,
         batch_size=batch_size,
+        shuffle="global",  # the adapter's default when the results were written
         num_workers=2,
         language=lang,
         dataset_kwargs={"episodes": positions},

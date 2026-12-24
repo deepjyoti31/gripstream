@@ -66,6 +66,7 @@ machines without internet access.
 ```bash
 gripstream inspect lerobot/pusht                  # Hub repo id or local folder, LeRobot or HDF5
 gripstream pack lerobot/pusht --out data/pusht_gsx
+gripstream pack lerobot/pusht --out data/pusht_copy --copy-video   # keep the video as it is, in seconds
 gripstream info data/pusht_gsx
 gripstream verify data/pusht_gsx
 gripstream bench data/pusht_gsx --shuffle interleave
@@ -357,6 +358,11 @@ pre, post = make_pre_post_processors(cfg, dataset_stats=adapter.stats())
 for batch in adapter.dataloader(cfg, batch_size=64):
     loss, _ = policy.forward(pre(batch))
 ```
+
+The adapter shuffles as `make_dataloader` does by default, so a batch spans many episodes and every
+decoded frame is used. `adapter.dataloader(cfg, shuffle="global")` draws uniformly, as LeRobot's own
+loader does, but is several times slower on large cameras. `device="cuda"` scales the images on the
+GPU.
 
 `examples/train_lerobot_policy.py --policy diffusion|act` is the full loop (tested with
 lerobot 0.7.1). Install gripstream next to lerobot; lerobot's PyAV pin works with gripstream.

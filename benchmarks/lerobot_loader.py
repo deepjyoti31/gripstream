@@ -24,6 +24,8 @@ def main() -> None:
     ap.add_argument("--num-workers", type=int, default=4)
     ap.add_argument("--batches", type=int, default=200)
     ap.add_argument("--warmup", type=int, default=10)
+    ap.add_argument("--episodes", type=int, help="Only the first N episodes")
+    ap.add_argument("--streaming", action="store_true", help="Time LeRobot's streaming loader")
     ap.add_argument("--dump", help="Instead of timing, save --dump-count items to this .npz")
     ap.add_argument("--dump-count", type=int, default=24)
     args = ap.parse_args()
@@ -31,14 +33,24 @@ def main() -> None:
     probe = LeRobotDataset(args.repo_id, root=args.root)
     fps = float(probe.fps)
     delta = {"action": [i / fps for i in range(args.chunk_len)]}
-    ds = LeRobotDataset(args.repo_id, root=args.root, delta_timestamps=delta, return_uint8=True)
+    kw = {"root": args.root, "delta_timestamps": delta, "return_uint8": True}
+    if args.episodes:
+        kw["episodes"] = list(range(args.episodes))
+    if args.streaming:
+        from lerobot.datasets.streaming_dataset import StreamingLeRobotDataset
+
+        ds = StreamingLeRobotDataset(
+            args.repo_id, repeat=True, max_num_shards=args.num_workers, **kw
+        )
+    else:
+        ds = LeRobotDataset(args.repo_id, **kw)
     if args.dump:
         dump(ds, args.dump, args.dump_count)
         return
     dl = torch.utils.data.DataLoader(
         ds,
         batch_size=args.batch_size,
-        shuffle=True,
+        shuffle=None if args.streaming else True,
         num_workers=args.num_workers,
         persistent_workers=True,
         prefetch_factor=4,
@@ -64,7 +76,7 @@ def main() -> None:
         json.dumps(
             {
                 "loader": "lerobot",
-                "shuffle": "global",
+                "shuffle": "streaming" if args.streaming else "global",
                 "samples_per_s": args.batches * args.batch_size / total,
                 "wait_p50_ms": float(np.percentile(w, 50)),
                 "wait_p95_ms": float(np.percentile(w, 95)),

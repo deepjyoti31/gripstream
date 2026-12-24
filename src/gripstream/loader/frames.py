@@ -41,8 +41,8 @@ class GsxFrameDataset:
     image_dtype: None (default) keeps camera frames uint8 in every item, while
         `make_dataloader` and `NumpyLoader` still hand the model float32 in [0, 1] by
         scaling whole batches: on the device with `make_dataloader(device=...)` (workers
-        then send a quarter of the bytes and do no conversion work), otherwise in the
-        workers after collation (see `image_keys` and `scale_images`). "uint8" gives
+        then send a quarter of the bytes and do no conversion work), otherwise on the CPU
+        after the workers (see `image_keys` and `scale_images`). "uint8" gives
         uint8 everywhere, loaders included: scale in the model. "float" gives float32 in
         [0, 1] straight from the dataset (LeRobot's convention), at about 2.4x the worker
         CPU per sample.
@@ -348,7 +348,9 @@ class GsxFrameDataset:
         about twice the memory, and many of them side by side decode slower (on ALOHA, 8 open
         segments ran 249 samples/s, 23 ran 183)."""
         meta = self.ds.manifest["streams"]
-        frames = 24 if self.ds.manifest.get("pack", {}).get("codec") == "av1" else 6
+        pack = self.ds.manifest.get("pack", {})
+        # copied video (`PackOptions.copy_video`) is in the codec of its source, mostly AV1
+        frames = 24 if pack.get("codec") == "av1" or pack.get("copy_video") else 6
         total = 0
         for s in self.streams:
             if self.kinds[s] is not StreamKind.CAMERA:

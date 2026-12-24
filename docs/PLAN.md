@@ -667,6 +667,23 @@ are independent of the rest.
 Not covered: GPU decoding was not measured (M34 is still open), and `benchmarks/results/` has no
 results from the Jetson board yet (M30 to M32).
 
+## Reaching the fast path (M64)
+
+Agreed 2026-12-24, after trying 0.5.2 as a new user would.
+
+65. **M64 Copy the source's video.** `pack --copy-video` stores the video of a source as it is where
+    every reader can decode it (`format/video_copy.py`), and encodes the other cameras, saying why.
+    Today: packing `lerobot/svla_so101_pickplace` (6.6 minutes of robot time, 2 cameras) takes 109 s
+    on 4 cores, nearly all of it to decode AV1 and encode it again. Done when: that dataset packs at
+    least 20x faster; every copied frame decodes to the same planes as in the source; loading it
+    is faster than both of LeRobot's own loaders; a source with B-frames packs with its cameras
+    encoded and named; trims, renditions, `--append` and `--resume` work on copied video; and 0.5.2
+    reads the result. (done: `benchmarks/m64_copy_video.py`: it packs in 1.3 s against 92 s when
+    encoded, 74x faster, and 10 episodes of ALOHA coffee in 3.1 s against 249 s; all 67,878 frames
+    are identical; copied packs load 1.6x to 2.1x as fast as LeRobot's loaders, and 0.66x and 0.89x
+    as fast as encoded ones. 45 of 65 datasets looked at on the Hub can be copied; B-frames are
+    what rules out most others. Not checked: decoding copied video on a GPU (NVDEC))
+
 ## Risks
 
 - Video decode speed can make the loader slower than raw HDF5: short-GOP profile and decoded cache.

@@ -209,10 +209,18 @@ def choose_crf(
     return good, done[good]
 
 
-def stream_quality(manifest: Mapping[str, Any], name: str) -> tuple[int, float]:
+def stream_quality(
+    manifest: Mapping[str, Any], name: str, codec: str | None = None
+) -> tuple[int, float]:
     """(CRF, floor) a camera stream of a packed dataset is stored with (`"<camera>@224x224"` for
-    a rendition), for tools that encode some of its chunks again."""
+    a rendition), for tools that encode some of its chunks again in `codec`. An episode may be in
+    another codec than the one the dataset's CRFs are for: that of a copied video, or of a dataset
+    merged into this one. It gets the default for that codec."""
+    from gripstream.format.writer import DEFAULT_CRF
+
     pack = manifest.get("pack", {})
+    if codec in DEFAULT_CRF and codec != pack.get("codec", codec):
+        return DEFAULT_CRF[codec], float(pack.get("min_psnr") or 0.0)
     base, _, size = name.partition("@")
     spec = manifest["streams"].get(base, {})
     if size:

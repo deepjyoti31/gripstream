@@ -357,12 +357,15 @@ def encode_chunk(
     return encode_above(coded, fps, codec, crf, t, min_psnr, (h, w)).data
 
 
-def rendition_meta(meta: dict[str, Any], size: Any, mode: str) -> dict[str, Any]:
-    """Footer fields of a rendition of a stream with footer `meta` (without its chunks)."""
+def rendition_meta(
+    meta: dict[str, Any], size: Any, mode: str, codec: str | None = None
+) -> dict[str, Any]:
+    """Footer fields of a rendition of a stream with footer `meta` (without its chunks), stored
+    in `codec` (default: that of the stream)."""
     r: dict[str, Any] = {
         "shape": rendition_shape(meta["shape"], size),
         "mode": mode,
-        "codec": meta["codec"],
+        "codec": codec or meta["codec"],
     }
     if meta["codec"] != "zstd-shuffle":
         r["container"] = "packets"
@@ -474,6 +477,7 @@ def _rendition_crfs(
     ds = GsxDataset(root)
     pack = ds.manifest.get("pack", {})
     crf, floor = int(pack.get("crf", 23)), float(pack.get("min_psnr") or 0.0)
+    codec = str(pack.get("codec", "h264"))
     out = dict.fromkeys(names, crf)
     for name in names if floor > 0 and ds.num_episodes else ():
         idx = ds._stream(0, name)
@@ -485,10 +489,10 @@ def _rendition_crfs(
             for a in probe_starts(idx.length, gop)
         ]
         h, w = small[0].shape[1:3]
-        coded = [np.ascontiguousarray(_even(c, idx.codec)) for c in small]
+        coded = [np.ascontiguousarray(_even(c, codec)) for c in small]
         rate = float(ds.manifest["streams"][name].get("rate_hz") or 0.0) or 30.0
         size_hw = (int(h), int(w))
-        out[name], _ = choose_crf(coded, rate, idx.codec, crf, gop, floor, size_hw, run)
+        out[name], _ = choose_crf(coded, rate, codec, crf, gop, floor, size_hw, run)
     ds.close()
     return out
 
@@ -539,9 +543,11 @@ def add_rendition(
         fps = 1.0 / float(np.median(np.diff(ts))) if ts.size > 1 else 30.0
         plan = depth_plan(m, pack) if m["kind"] == StreamKind.DEPTH.value else None
         codec = str(m.get("codec", "zstd-shuffle"))
+        if m["kind"] == StreamKind.CAMERA.value:  # not that of a copied video (`copy_video`)
+            codec = str(pack.get("codec", codec))
         hasher = StreamHasher()
         chunks = []
-        rmeta = rendition_meta(m, key, mode)
+        rmeta = rendition_meta(m, key, mode, codec)
         futs: deque[tuple[Future[bytes], int, int]] = deque()
 
         def store() -> None:

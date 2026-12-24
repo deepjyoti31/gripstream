@@ -263,7 +263,7 @@ copying them.
 
 | Stream kind | Codec | Notes |
 | --- | --- | --- |
-| camera | AV1 (default for new packs since M51; SVT-AV1 encode, dav1d decode), H.264, H.265, or FFV1 (lossless) | each chunk is one GOP of raw encoded packets that starts on a keyframe (layout below); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
+| camera | AV1 (default for new packs since M51; SVT-AV1 encode, dav1d decode), H.264, H.265, or FFV1 (lossless) | each chunk holds raw encoded packets, starts on a keyframe and decodes on its own (layout below): one GOP, or several of a [copied video](#copied-video); odd frame sizes are edge-padded to even for H.264 and AV1 and cropped on read |
 | depth | FFV1 `gray16le`, all keyframes (default), or byte-shuffle + zstd | (T, H, W); one chunk per GOP; see [Depth chunks](#depth-chunks) |
 | points | zstd array (below) | (T, N, C) with x, y, z first, then optional r, g, b in [0, 1] |
 | state, action, other, wrench | zstd array (below) | lossless and bit-exact; chunked every `lowdim_chunk` samples (default 1024) |
@@ -300,6 +300,17 @@ H.264 and H.265 are Annex B with parameter sets in band, so their extradata is e
 needs its extradata. Chunks from the Jetson's hardware encoder (`--encoder jetson`, see
 `gripstream.hwvideo`) have the same layout, one access unit per packet (they may also carry
 access unit delimiters), and decode with any H.264 or H.265 decoder. Packets go straight into a long-lived decoder, with no container to open per chunk.
+
+#### Copied video
+
+`pack --copy-video` fills camera chunks with the packets of the source's video as they are, one per
+frame and in the order the frames are shown, with the same layout. H.264 and H.265 get their
+parameter sets in band; the extradata of AV1 is the `av1C` record of the source file. A chunk may
+have keyframes inside. The dataset has `"copy_video": true` in `"pack"`, where `"gop_seconds"` is
+the length of its chunks. `"codec"`, `"crf"` and `"min_psnr"` there hold for renditions and for the
+cameras that could not be copied, so a stream's codec has to be read from the shard footer, as it
+may change from episode to episode. This is an optional field that needs no new format version: v7
+readers read these datasets.
 
 Audio chunks use the same packet layout: FLAC packets of the chunk's samples (extradata is
 the FLAC stream info), or Opus packets (extradata is the Opus header; the encoder delay is
@@ -710,4 +721,6 @@ same way.
 | `compact` | 4 s | default with the other codecs: smallest files; fast with the `chunk` or `block` loader shuffle, slow with a global shuffle of large frames |
 | `random_access` | 0.5 s | shuffled training on large or many cameras; about 5x faster than `compact` under a global or block shuffle on 480x640 ALOHA data, for 17% more bytes |
 
-`gop_seconds`, `codec`, `crf` and `min_psnr` can be set directly in `PackOptions`.
+`gop_seconds`, `codec`, `crf` and `min_psnr` can be set directly in `PackOptions`. With
+`copy_video` and no `gop_seconds`, chunks are as long as the profile allows in whole GOPs of the
+source, or one GOP where that is longer.

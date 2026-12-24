@@ -151,7 +151,7 @@ async function openDataset(id, pos, t) {
     `${cams} camera${cams === 1 ? "" : "s"}`,
     humanBytes(d.total_bytes),
   ];
-  if (d.pack) parts.push(`${d.pack.codec}, ${d.pack.profile}`);
+  if (d.pack) parts.push(`${d.pack.copy_video ? "copied video" : d.pack.codec}, ${d.pack.profile}`);
   if (d.source_format) parts.push(`from ${d.source_format}`);
   $("ds-meta").textContent = parts.join(" · ");
   $("ds-meta").title = d.path;

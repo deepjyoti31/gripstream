@@ -184,6 +184,9 @@ def test_uint8_workers_float_batches(packed: Path) -> None:
     b = next(iter(NumpyLoader(as_float, **kw)))
     assert a[cam].dtype == np.float32
     np.testing.assert_array_equal(a[cam], b[cam])
+    with NumpyLoader(default, **{**kw, "num_workers": 1}) as loader:
+        assert loader.collate_fn([default[0]])[cam].dtype == np.uint8  # what the workers send
+        np.testing.assert_array_equal(next(iter(loader))[cam], b[cam])
     raw = next(iter(NumpyLoader(default, image_dtype="uint8", **kw)))
     assert raw[cam].dtype == np.uint8
     kept = next(iter(NumpyLoader(GsxFrameDataset(packed, image_dtype="uint8"), **kw)))

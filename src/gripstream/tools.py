@@ -709,7 +709,7 @@ def _cut_chunks(
         if a == start and b == start + count:
             data = ds._pread(src_shard, off, ln)
         else:
-            quality = stream_quality(ds.manifest, read_name)
+            quality = stream_quality(ds.manifest, read_name, meta.get("codec"))
             data = _encode_like(ds.read(pos, read_name, a, b), meta, pack, fps, quality)
         hasher.update(data)
         new_off, new_len = shard.append(data, read_parts(meta["kind"], meta, data))
