@@ -13,13 +13,14 @@ dtypes and shapes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.depth import same_unit
 from gripstream.ingest.base import ExportMap
 from gripstream.schema import Episode, Stream, StreamKind
 
@@ -143,7 +144,7 @@ class StreamPlan:
                 info["names"] = [str(x) for x in names[name]]
             if name in units:
                 info["depth_unit"] = float(units[name])
-            if name in intrinsics:
+            if intrinsics.get(name):
                 info["intrinsics"] = dict(intrinsics[name])
             self.streams[name] = PlannedStream(
                 name, s.kind, key, tuple(int(d) for d in s.data.shape[1:]), str(s.data.dtype), info
@@ -155,9 +156,16 @@ class StreamPlan:
         if missing:
             raise ValueError(f"episode {ep.index}: missing streams {missing} found in episode 0")
         grid = episode_grid(ep, fps)
+        units = metadata_map(ep, "depth_units")
         out: dict[str, npt.NDArray[Any]] = {}
         for name, p in self.streams.items():
             s = ep.streams[name]
+            unit, first = units.get(name), p.info.get("depth_unit")
+            if not same_unit(unit, first):  # only in datasets that 0.5.1 and older mixed
+                raise ValueError(
+                    f"episode {ep.index}, {name}: {unit:g} m per value, {first:g} in episode 0; "
+                    "export the episodes in each unit on their own (gripstream subset)"
+                )
             if tuple(s.data.shape[1:]) != p.shape:
                 raise ValueError(
                     f"episode {ep.index}, {name}: sample shape {tuple(s.data.shape[1:])}, "
@@ -167,7 +175,24 @@ class StreamPlan:
             out[name] = data if str(data.dtype) == p.dtype else data.astype(p.dtype)
         return int(grid.shape[0]), out
 
-    def export_map(self, fps: float, tasks: list[str | None] | None = None) -> ExportMap:
+    def own_intrinsics(self, ep: Episode) -> dict[str, Any]:
+        """The camera intrinsics of episode `ep` that differ from those of the first episode,
+        which `streams` has (None: not known)."""
+        got = metadata_map(ep, "intrinsics")
+        return {
+            n: got[n]
+            for n, p in self.streams.items()
+            if n in got and got[n] != p.info.get("intrinsics")
+        }
+
+    def export_map(
+        self,
+        fps: float,
+        tasks: list[str | None] | None = None,
+        intrinsics: Sequence[dict[str, Any]] = (),
+    ) -> ExportMap:
+        """The stream map to embed. `tasks` and `intrinsics` (`own_intrinsics`) are those of the
+        exported episodes, in order."""
         streams = {
             p.name: {
                 "key": p.key,
@@ -178,4 +203,5 @@ class StreamPlan:
             }
             for p in self.streams.values()
         }
-        return ExportMap(fps=float(fps), streams=streams, tasks=tasks)
+        own = {i: v for i, v in enumerate(intrinsics) if v}
+        return ExportMap(fps=float(fps), streams=streams, tasks=tasks, episode_intrinsics=own)

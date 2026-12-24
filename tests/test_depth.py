@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -533,6 +534,7 @@ def test_mixed_units_of_older_datasets_load_in_metres(
 ) -> None:
     """0.5.1 merged datasets with other units and kept the first one's in the manifest."""
     from gripstream import tools
+    from gripstream.export import export
     from gripstream.loader import GsxFrameDataset
     from gripstream.review.media import depth_display_range
 
@@ -555,4 +557,105 @@ def test_mixed_units_of_older_datasets_load_in_metres(
         {DEPTH: 0.001},
         {DEPTH: 0.0001},
     ]
+    pytest.importorskip("zarr")
+    with pytest.raises(ValueError, match="0.0001 m per value, 0.001 in episode 0"):
+        export(ds, tmp_path / "out.zarr", "zarr")  # an export has one unit too
     assert depth_display_range(ds, 0, DEPTH) == depth_display_range(ds, 1, DEPTH)
+
+
+# -- a camera per episode ------------------------------------------------------------------------
+
+
+def _intrinsics(f: float) -> dict[str, float]:
+    return {"fx": f, "fy": f, "cx": 15.5, "cy": 11.5, "width": 32, "height": 24}
+
+
+def _camera(f: float | None, index: int = 0) -> Episode:
+    """An episode whose depth camera, of focal length `f`, sees a wall 1 m away: its 32 pixels
+    span 31 / f metres. None: its source does not say."""
+    ep = _depth_in(0.001, index)
+    del ep.metadata["intrinsics"]
+    if f is not None:
+        ep.metadata["intrinsics"] = {DEPTH: _intrinsics(f)}
+    return ep
+
+
+def _widths(root: Path, **kwargs: Any) -> list[float]:
+    """How wide the wall is in a point cloud of each episode."""
+    from gripstream.loader import GsxFrameDataset
+
+    spec = PointCloudSpec(DEPTH, num_points=24 * 32, sampling="uniform")
+    ds = GsxFrameDataset(root, point_clouds={"cloud": spec}, **kwargs)
+    starts = [r.start for r in map(ds.index.episode_range, range(len(ds.index.episodes)))]
+    return [round(float(np.ptp(ds[i]["cloud"][:, 0])), 3) for i in starts]
+
+
+@pytest.mark.parametrize("how", ["pack", "append", "merge"])
+def test_every_episode_keeps_the_intrinsics_of_its_camera(how: str, tmp_path: Path) -> None:
+    from gripstream.edits import Edits, EpisodeEdits
+    from gripstream.format.writer import DatasetWriter
+    from gripstream.tools import apply_edits, merge, subset
+
+    cams = [31.0, 62.0, 31.0]
+    eps = [_camera(f, i) for i, f in enumerate(cams)]
+    root = tmp_path / "all"
+    if how == "pack":
+        pack(eps, root)
+    elif how == "append":
+        pack(eps[:1], root)
+        with DatasetWriter.resume(root) as w:
+            for ep in eps[1:]:
+                w.add(ep)
+    else:
+        singles = [tmp_path / str(i) for i in range(3)]
+        for ep, single in zip(eps, singles, strict=True):
+            pack([ep], single)
+        assert [_widths(s) for s in singles] == [[1.0], [0.5], [1.0]]
+        merge(singles, root)
+    assert _widths(root) == [1.0, 0.5, 1.0]
+    ds = GsxDataset(root)
+    want = [{DEPTH: _intrinsics(f)} for f in cams]
+    assert [{DEPTH: ds.intrinsics(e, DEPTH)} for e in range(3)] == want
+    assert [ds.episode(e).metadata["intrinsics"] for e in range(3)] == want
+    # the stream table has those of the first episode, and only one that differs has its own
+    assert ds.manifest["streams"][DEPTH]["intrinsics"] == _intrinsics(31.0)
+    assert [e.get("intrinsics") for e in ds.manifest["episodes"]] == [None, want[1], None]
+
+    # copies keep them: the first episode copied decides what the new stream table says
+    second = subset(root, tmp_path / "second", [1])
+    assert second["streams"][DEPTH]["intrinsics"] == _intrinsics(62.0)
+    assert "intrinsics" not in second["episodes"][0]
+    merge([tmp_path / "second", root], tmp_path / "four")
+    assert _widths(tmp_path / "four") == [0.5, 1.0, 0.5, 1.0]
+    Edits.load(root).set(1, EpisodeEdits(splits=[0.25]))
+    assert _widths(root) == [1.0, 0.5, 0.5, 1.0]
+    apply_edits(root, tmp_path / "edited")
+    assert _widths(tmp_path / "edited") == [1.0, 0.5, 0.5, 1.0]
+
+
+def test_intrinsics_nobody_stated_are_not_made_up(tmp_path: Path) -> None:
+    from gripstream.tools import merge, subset
+
+    known, unknown = tmp_path / "known", tmp_path / "unknown"
+    pack([_camera(31.0)], known)
+    pack([_camera(None, 1)], unknown)
+    root = tmp_path / "merged"
+    m = merge([known, unknown], root)
+    assert [e.get("intrinsics") for e in m["episodes"]] == [None, {DEPTH: None}]
+    for path in (root, tmp_path / "copy", tmp_path / "packed"):
+        if path.name == "copy":
+            subset(root, path, [0, 1])
+        elif path.name == "packed":
+            pack([GsxDataset(root).episode(i) for i in range(2)], path)
+        assert GsxDataset(path).intrinsics(1, DEPTH) is None
+        with pytest.raises(ValueError, match=r"1 of 2 episodes .* no intrinsics .*\[1\]"):
+            _widths(path)
+        assert _widths(path, episodes=[0]) == [1.0]
+    # the other way round, the stream table has none, and the episode that says has its own
+    m = merge([unknown, known], tmp_path / "turned")
+    assert "intrinsics" not in m["streams"][DEPTH]
+    assert _widths(tmp_path / "turned", episodes=[1]) == [1.0]
+    # within a pack, an episode whose source does not say has the dataset's, as with the unit:
+    # one of many bags without a CameraInfo is most likely from the same camera
+    pack([_camera(31.0), _camera(None, 1)], tmp_path / "bags")
+    assert _widths(tmp_path / "bags") == [1.0, 1.0]

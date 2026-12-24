@@ -28,7 +28,8 @@ packs to the same fingerprint as before.
   folder with a source in it is refused; it used to be deleted together with the source.
 - `merge` and `pack --append` refuse depth in another unit than the dataset's. In datasets that hold
   two units already, the loaders and the dashboard now read each episode in its own; one of them was
-  off by the ratio of the units, 10 times for 1 mm and 0.1 mm.
+  off by the ratio of the units, 10 times for 1 mm and 0.1 mm. Exporting such a dataset is refused,
+  since an export has one unit.
 - `gripstream label` keeps steps that a person marked or changed in the dashboard, and adds only the
   caption and the success guess, unless `--overwrite` is given. `labels.json` says who made the
   steps (`"segments_by"`). Steps saved in the dashboard while it runs are kept too.
@@ -45,6 +46,12 @@ packs to the same fingerprint as before.
   as references to the stored video.
 - **Loading**: unsigned 8-bit audio is centred on 0, in the dashboard and in ROS playback too.
   Silence was 1.0. Playback of 8-bit signed audio no longer wraps around at the loudest samples.
+- **Camera intrinsics** are kept for every episode when episodes of several cameras are packed,
+  appended, merged, exported or played back. All episodes took those of the first one, so point
+  clouds of the others had the wrong width and height, and playback sent the wrong `CameraInfo`.
+  Datasets made before hold the first camera's only: pack or merge them again from their sources. A
+  merge with a dataset that has no intrinsics marks its episodes as such, and the loader refuses to
+  build point clouds from them. `GsxDataset.intrinsics(episode, stream)` is new.
 - **Packing**: HDF5 datasets with greyscale or RGBA cameras pack, as Zarr ones do.
 - **Packing**: `--resume` works for a pack that stopped before it had stored an episode.
 - **Packing**: `--distributed ... --resume` tries units again that had failed three times, for

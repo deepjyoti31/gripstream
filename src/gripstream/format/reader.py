@@ -9,6 +9,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -301,6 +302,23 @@ class GsxDataset:
         if unit is None:
             unit = self.manifest["streams"].get(name, {}).get("depth_unit")
         return None if unit is None else float(unit)
+
+    def intrinsics(self, ep: int, name: str) -> dict[str, Any] | None:
+        """Pinhole intrinsics of camera or depth stream `name` in episode `ep` (fx, fy, cx and cy,
+        and the width and height of the image they are for), or None if they are not known.
+
+        The stream table has those of the first episode. An episode of another camera, as in
+        merged datasets, has its own in its manifest entry."""
+        own = self.manifest["episodes"][ep].get("intrinsics") or {}
+        got = own[name] if name in own else self.manifest["streams"][name].get("intrinsics")
+        return None if got is None else dict(got)
+
+    @cached_property
+    def _with_intrinsics(self) -> list[str]:
+        """Streams whose intrinsics are known for an episode at least."""
+        from gripstream.depth import streams_with_intrinsics
+
+        return sorted(streams_with_intrinsics(self.manifest))
 
     def __len__(self) -> int:
         return self.num_episodes
@@ -743,6 +761,8 @@ class GsxDataset:
             got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
             if key == "depth_units":
                 got = {n: self.depth_unit(ep, n) for n in got if n in streams}
+            elif key == "intrinsics":  # None: known for other episodes, but not for this one
+                got = {n: self.intrinsics(ep, n) for n in self._with_intrinsics}
             if got:
                 meta[key] = {n: list(v) if key == "names" else v for n, v in got.items()}
         return Episode(

@@ -341,3 +341,18 @@ def test_grid_helpers() -> None:
     assert resample_hold(jitter, cam.data, grid) is cam.data  # no copy when nothing moves
     ep2 = make_episode(0, num_frames=30, fps=29.97, image_size=(8, 8))
     assert source_fps(ep2) == pytest.approx(29.97, abs=1e-6)
+
+
+@pytest.mark.parametrize("target", sorted(TARGETS))
+def test_every_episode_keeps_the_intrinsics_of_its_camera(target: str, tmp_path: Path) -> None:
+    """Episodes of several cameras come from merged datasets. None: not known for this one."""
+    name = "observation.depth.cam0"
+    eps = _episodes(4)
+    first = eps[0].metadata["intrinsics"][name]
+    for ep, own in zip(eps, (first, {**first, "fx": 99.0}, None, first), strict=True):
+        ep.metadata["intrinsics"] = {name: own}
+    to, opts = TARGETS[target]
+    out = tmp_path / target
+    reader = _read(target, export(eps, out, to, **opts), out)
+    got = [reader.read_episode(i).metadata["intrinsics"] for i in range(4)]
+    assert got == [ep.metadata["intrinsics"] for ep in eps]

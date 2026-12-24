@@ -528,6 +528,16 @@ def _copy_episodes(
             entry["origin"]["edit"] = piece.to_json()
         if isinstance(info.get("eval"), dict):
             entry["eval"] = dict(info["eval"])
+        cameras = {n: ds.intrinsics(pos, inverse[si][n]) for n in spec}
+        if k == 0:  # as in a pack: the stream table has those of the first episode
+            for n, intr in cameras.items():
+                if intr is None:
+                    spec[n].pop("intrinsics", None)
+                else:
+                    spec[n]["intrinsics"] = intr
+        own = {n: intr for n, intr in cameras.items() if intr != spec[n].get("intrinsics")}
+        if own:
+            entry["intrinsics"] = own
         entry["hash"] = episode_hash(hashes)
         entry["stream_hashes"] = hashes
         if rhashes:

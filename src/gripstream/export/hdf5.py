@@ -218,6 +218,7 @@ def export_hdf5(
     plan: StreamPlan | None = None
     rate = 0.0
     tasks: list[str | None] = []
+    cameras: list[dict[str, Any]] = []
     total = 0
     files: list[Path] = []
     rf: Any = None
@@ -233,6 +234,7 @@ def export_hdf5(
                     rf.create_group("data")
             n, data = plan.on_grid(ep, rate)
             tasks.append(ep.task)
+            cameras.append(plan.own_intrinsics(ep))
             if layout == "robomimic":
                 g = rf["data"].create_group(f"demo_{i}")
                 g.attrs["num_samples"] = n
@@ -255,7 +257,9 @@ def export_hdf5(
                     if ep.task:
                         f.attrs["task"] = ep.task
                     _write_streams(writer, f, plan, data, layout)
-                    f.attrs[EXPORT_MAP_KEY] = json.dumps(_map(plan, rate, None, layout))
+                    f.attrs[EXPORT_MAP_KEY] = json.dumps(
+                        _map(plan, rate, None, cameras[-1:], layout)
+                    )
                 files.append(fpath)
             total += n
             del ep, data  # free this episode before the next one is decoded
@@ -267,7 +271,7 @@ def export_hdf5(
             rf["data"].attrs["env_args"] = json.dumps(
                 {"env_name": env_name, "type": 2, "env_kwargs": {}}
             )
-            rf.attrs[EXPORT_MAP_KEY] = json.dumps(_map(plan, rate, tasks, layout))
+            rf.attrs[EXPORT_MAP_KEY] = json.dumps(_map(plan, rate, tasks, cameras, layout))
     finally:
         writer.close()
         if rf is not None:
@@ -285,8 +289,15 @@ def export_hdf5(
     }
 
 
-def _map(plan: StreamPlan, rate: float, tasks: list[str | None] | None, layout: str) -> Any:
-    emap = plan.export_map(rate, tasks)
+def _map(
+    plan: StreamPlan,
+    rate: float,
+    tasks: list[str | None] | None,
+    cameras: list[dict[str, Any]],
+    layout: str,
+) -> Any:
+    """The stream map of one file, for the episodes in it."""
+    emap = plan.export_map(rate, tasks, cameras)
     emap.extra["layout"] = layout
     return emap.to_dict()
 

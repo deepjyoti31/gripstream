@@ -88,9 +88,13 @@ loader = make_dataloader(ds, batch_size=64, num_workers=4)
 # batch["observation.pointcloud"] (B, 1024, 6), batch["observation.pointcloud_valid"] (B, 1024)
 ```
 
-- Intrinsics come from the depth stream's manifest entry (ROS `CameraInfo`); pass
-  `intrinsics=(fx, fy, cx, cy)` when the source has none. They are scaled if the depth image
-  is a different size from the one they were measured for.
+- Intrinsics come from the manifest (ROS `CameraInfo`), for every episode those of its own camera:
+  packing, `--append`, `merge` and exports keep them apart (`GsxDataset.intrinsics(episode,
+  stream)`). Pass `intrinsics=(fx, fy, cx, cy)` when the source has none; it holds for every
+  episode. They are scaled if the depth image is a different size from the one they were measured
+  for.
+- If only some of the episodes have intrinsics, as after a merge with a dataset that has none, the
+  loader names those without. Leave them out with `episodes=`, or pass `intrinsics=`.
 - A cloud with fewer valid points than `num_points` repeats points to fill up;
   `<name>_valid` is False for the repeats.
 - Sampling is seeded by `(seed, sample index)`, so a sample is the same every epoch.

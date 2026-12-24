@@ -189,3 +189,31 @@ def test_live_play_timing(tmp_path: Path) -> None:
         p.set_rate(4.0)
         stats2 = p.play([0])
         assert stats2 is not None and stats2.seconds < 1.0
+
+
+def test_camera_info_is_that_of_the_episode(tmp_path: Path) -> None:
+    """A merged dataset can hold episodes of several cameras, and of some that nobody knows."""
+    from gripstream.play import episode_messages
+    from gripstream.tools import merge
+
+    name = "observation.depth.cam0"
+    roots = []
+    for i, fx in enumerate((None, 30.0, 60.0)):
+        ep = make_episode(i, num_frames=3, image_size=(24, 32), num_cameras=0, depth_cameras=1)
+        intr = ep.metadata["intrinsics"][name]
+        ep.metadata["intrinsics"] = {} if fx is None else {name: {**intr, "fx": fx}}
+        roots.append(tmp_path / str(i))
+        pack([ep], roots[-1], LOSSLESS)
+    merge(roots, tmp_path / "all")
+    ds = GsxDataset(tmp_path / "all")
+    b = MessageBuilder()
+    specs = plan_topics(ds.manifest)
+    (depth,) = [k for k, s in enumerate(specs) if s.stream == name]
+    assert specs[depth].info_topic == "/cam0/depth/camera_info"
+    sent = []
+    for pos in range(3):
+        got = [(k, data) for _, k, data in episode_messages(ds, pos, specs, 0, b)]
+        assert sum(k == depth for k, _ in got) == 3
+        infos = [data for k, data in got if k >= len(specs)]
+        sent.append([b.store.deserialize_cdr(d, "sensor_msgs/msg/CameraInfo").k[0] for d in infos])
+    assert sent == [[], [30.0] * 3, [60.0] * 3]

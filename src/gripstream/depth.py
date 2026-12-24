@@ -34,7 +34,7 @@ first) or built from depth and camera intrinsics when samples are loaded (`Point
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -386,6 +386,15 @@ def backproject(
     u = cols[c].astype(np.float64)
     pts = np.stack([(u - intr.cx) * z / intr.fx, (v - intr.cy) * z / intr.fy, z], axis=1)
     return pts, rows[r] * w + cols[c]
+
+
+def streams_with_intrinsics(manifest: Mapping[str, Any]) -> set[str]:
+    """Streams of a packed dataset whose camera intrinsics are known, if only for some of its
+    episodes (see `GsxDataset.intrinsics`)."""
+    known = {n for n, s in manifest.get("streams", {}).items() if s.get("intrinsics")}
+    for e in manifest.get("episodes", ()):
+        known.update(n for n, v in (e.get("intrinsics") or {}).items() if v)
+    return known
 
 
 def farthest_point_sample(points: npt.NDArray[Any], k: int, start: int = 0) -> npt.NDArray[np.intp]:

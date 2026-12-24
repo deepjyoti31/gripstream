@@ -15,7 +15,7 @@ import heapq
 import io
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -63,7 +63,7 @@ class TopicSpec:
     names: list[str] | None = None  # JointState names
     sizes: list[int] | None = None  # leaf sizes of the flat vector (see ingest.ros.leaf_sizes)
     info_topic: str | None = None  # CameraInfo published next to an image topic
-    intrinsics: dict[str, Any] | None = None
+    intrinsics: dict[str, Any] | None = None  # for episodes without their own in the manifest
     sample_rate: float | None = None  # audio
     # more streams that fill other fields of the same message (JointState position,
     # velocity and effort come from one topic as three streams): (stream, field) pairs
@@ -131,7 +131,10 @@ def plan_topics(
     overrides: per stream, any of `topic`, `type`, `frame_id`, `encoding`, `format`; a stream
         mapped to `null` is not published.
     """
+    from gripstream.depth import streams_with_intrinsics
+
     meta = manifest["streams"]
+    cameras = streams_with_intrinsics(manifest)
     names = list(streams) if streams is not None else list(meta)
     missing = [n for n in names if n not in meta]
     if missing:
@@ -178,7 +181,7 @@ def plan_topics(
                 "of them another topic (overrides)"
             )
         used[spec.topic] = name
-        if kind in (StreamKind.CAMERA, StreamKind.DEPTH) and spec.intrinsics:
+        if kind in (StreamKind.CAMERA, StreamKind.DEPTH) and name in cameras:
             ns = spec.topic.rsplit("/", 1)[0] or ""
             spec.info_topic = f"{ns}/camera_info"
         out.append(spec)
@@ -639,7 +642,10 @@ def _stream_messages(
         for s in range(0, n, block):
             yield int(stamps[s]), k, b.audio(spec, data[s : s + block], int(stamps[s]))
         return
-    cam_info = extra_index.get(spec.info_topic or "")
+    own = ds.manifest["episodes"][pos].get("intrinsics") or {}
+    if spec.stream in own:  # another camera than that of the dataset's first episode
+        spec = replace(spec, intrinsics=own[spec.stream])
+    cam_info = extra_index.get(spec.info_topic or "") if spec.intrinsics else None
     parts = [
         (stream, fld) for stream, fld in spec.also or [] if ds.timestamps(pos, stream).shape[0] == n
     ]
