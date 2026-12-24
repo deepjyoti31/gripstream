@@ -13,7 +13,7 @@ dtypes and shapes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -144,7 +144,7 @@ class StreamPlan:
                 info["names"] = [str(x) for x in names[name]]
             if name in units:
                 info["depth_unit"] = float(units[name])
-            if intrinsics.get(name):
+            if name in intrinsics:
                 info["intrinsics"] = dict(intrinsics[name])
             self.streams[name] = PlannedStream(
                 name, s.kind, key, tuple(int(d) for d in s.data.shape[1:]), str(s.data.dtype), info
@@ -175,24 +175,7 @@ class StreamPlan:
             out[name] = data if str(data.dtype) == p.dtype else data.astype(p.dtype)
         return int(grid.shape[0]), out
 
-    def own_intrinsics(self, ep: Episode) -> dict[str, Any]:
-        """The camera intrinsics of episode `ep` that differ from those of the first episode,
-        which `streams` has (None: not known)."""
-        got = metadata_map(ep, "intrinsics")
-        return {
-            n: got[n]
-            for n, p in self.streams.items()
-            if n in got and got[n] != p.info.get("intrinsics")
-        }
-
-    def export_map(
-        self,
-        fps: float,
-        tasks: list[str | None] | None = None,
-        intrinsics: Sequence[dict[str, Any]] = (),
-    ) -> ExportMap:
-        """The stream map to embed. `tasks` and `intrinsics` (`own_intrinsics`) are those of the
-        exported episodes, in order."""
+    def export_map(self, fps: float, tasks: list[str | None] | None = None) -> ExportMap:
         streams = {
             p.name: {
                 "key": p.key,
@@ -203,5 +186,4 @@ class StreamPlan:
             }
             for p in self.streams.values()
         }
-        own = {i: v for i, v in enumerate(intrinsics) if v}
-        return ExportMap(fps=float(fps), streams=streams, tasks=tasks, episode_intrinsics=own)
+        return ExportMap(fps=float(fps), streams=streams, tasks=tasks)

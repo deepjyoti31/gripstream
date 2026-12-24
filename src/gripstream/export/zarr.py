@@ -97,7 +97,6 @@ def export_zarr(
     arrays: dict[str, Any] = {}
     rate = 0.0
     tasks: list[str | None] = []
-    cameras: list[dict[str, Any]] = []
     ends: list[int] = []
     total = 0
     for ep in iter_episodes(source):
@@ -115,7 +114,6 @@ def export_zarr(
         total += n
         ends.append(total)
         tasks.append(ep.task)
-        cameras.append(plan.own_intrinsics(ep))
         del ep, data  # free this episode before the next one is decoded
     if plan is None:
         raise ValueError("no episodes to export")
@@ -123,7 +121,7 @@ def export_zarr(
     ea = _create(meta_g, "episode_ends", ends_arr.shape, np.int64, (max(1, len(ends)),), comp)
     if ends_arr.size:
         ea[:] = ends_arr
-    root.attrs[EXPORT_MAP_KEY] = plan.export_map(rate, tasks, cameras).to_dict()
+    root.attrs[EXPORT_MAP_KEY] = plan.export_map(rate, tasks).to_dict()
     return {
         "format": "zarr",
         "path": str(root_path),

@@ -95,21 +95,6 @@ Depth stream entries (v2) add:
                        or the reader; pixels, for the image size in "width" and "height"
 ```
 
-Camera entries can have `"intrinsics"` too. They are those of the first episode. An episode of
-another camera (a dataset merged from two robots, say) has its own on its manifest entry, an
-optional field that readers ignore if absent:
-
-```
-episodes[i]:   "intrinsics": {"<stream>": {"fx", "fy", "cx", "cy", "width", "height"} | null}
-```
-
-It lists only streams whose intrinsics differ from the stream entry's; `null` means that they are
-not known for this episode, as after a merge with a dataset that has none. A recording that says
-nothing about its camera when it is packed counts as one of the stream entry's camera and gets no
-field. `GsxDataset.intrinsics(episode, stream)` looks in both places. The field is not part of the
-fingerprint, and the shard format is unchanged. Versions up to 0.5.1 wrote no such field and kept
-the first episode's intrinsics for all.
-
 Every dataset written by gripstream 0.2 or later also carries content hashes and lineage
 (optional fields; readers ignore them if absent, `gripstream hash` adds them to older
 datasets):

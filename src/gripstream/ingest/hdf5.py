@@ -198,7 +198,6 @@ ROBOMIMIC_FPS = 20.0
 class _EpisodeRef:
     file: Path
     group: str  # "/" for the file root
-    at: int = 0  # position in the file
 
 
 @dataclass
@@ -216,8 +215,7 @@ class HDF5Reader(Reader):
     mapping: HDF5Mapping | None = None
     fps: float | None = None
     _refs: list[_EpisodeRef] = field(default_factory=list, init=False, repr=False)
-    _export: ExportMap | None = field(default=None, init=False, repr=False)  # of the first file
-    _last_map: tuple[Path, ExportMap] | None = field(default=None, init=False, repr=False)
+    _export: ExportMap | None = field(default=None, init=False, repr=False)
 
     format_name = "hdf5"
 
@@ -282,8 +280,8 @@ class HDF5Reader(Reader):
             with h5py.File(file, "r") as f:
                 if where not in f:
                     continue
-                for at, key in enumerate(sorted(f[where].keys(), key=_natural_key)):
-                    refs.append(_EpisodeRef(file, f"{where}/{key}", at))
+                for key in sorted(f[where].keys(), key=_natural_key):
+                    refs.append(_EpisodeRef(file, f"{where}/{key}"))
         return refs
 
     # -- reading -----------------------------------------------------------------------------
@@ -300,7 +298,7 @@ class HDF5Reader(Reader):
         with h5py.File(ref.file, "r") as f:
             g = f[ref.group]
             if self._export is not None:
-                ep = self._read_exported(g, index, self._map_of(f, ref.file), ref.at, whole)
+                ep = self._read_exported(f, g, index, self._export, whole)
             elif self.layout == "aloha":
                 ep = self._read_aloha(f, g, index, whole)
             elif self.layout == "robomimic":
@@ -310,16 +308,7 @@ class HDF5Reader(Reader):
         ep.metadata.update({"source_file": str(ref.file), "source_group": ref.group})
         return ep
 
-    def _map_of(self, f: Any, file: Path) -> ExportMap:
-        """The stream map of an open file: an export in the ALOHA layout has one per episode."""
-        last = self._last_map
-        if last is None or last[0] != file:
-            assert self._export is not None
-            last = file, ExportMap.parse(f.attrs.get(EXPORT_MAP_KEY)) or self._export
-            self._last_map = last
-        return last[1]
-
-    def _read_exported(self, g: Any, index: int, m: ExportMap, at: int, whole: bool) -> Episode:
+    def _read_exported(self, f: Any, g: Any, index: int, m: ExportMap, whole: bool) -> Episode:
         fps = self.fps or m.fps or (ROBOMIMIC_FPS if self.layout == "robomimic" else 50.0)
         streams: dict[str, Stream] = {}
         for name, spec in m.streams.items():
@@ -337,8 +326,8 @@ class HDF5Reader(Reader):
             streams[name] = Stream(name, kind, data, _uniform_timestamps(data.shape[0], fps))
         task = _as_str(g.attrs.get("task"))
         if task is None:
-            task = m.task(at)
-        return Episode(index=index, streams=streams, task=task, metadata=m.metadata(at))
+            task = m.task(index)
+        return Episode(index=index, streams=streams, task=task, metadata=m.metadata())
 
     def _read_aloha(self, f: Any, g: Any, index: int, whole: bool) -> Episode:
         fps = self.fps or ALOHA_MAPPING_FPS

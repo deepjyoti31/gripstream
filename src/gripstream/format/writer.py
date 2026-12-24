@@ -8,7 +8,7 @@ import os
 import struct
 import warnings
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -159,16 +159,6 @@ def lowdim_step(sample_shape: tuple[int, ...], dtype: Any, lowdim_chunk: int) ->
 def _metadata_map(episode: Episode, key: str) -> dict[str, Any]:
     raw = episode.metadata.get(key)
     return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
-
-
-def _own_intrinsics(episode: Episode, streams: Mapping[str, Any]) -> dict[str, Any]:
-    """The manifest `"intrinsics"` entry of an episode: those its source states that differ from
-    the stream table's (the first episode's). One whose source says nothing has the table's, as
-    with depth units; None says that they are not known."""
-    said = _metadata_map(episode, "intrinsics").items()
-    own = {n: None if v is None else dict(v) for n, v in said if n in streams}
-    own = {n: v for n, v in own.items() if v != streams[n].get("intrinsics")}
-    return {"intrinsics": own} if own else {}
 
 
 def _eval_link(episode: Episode) -> dict[str, Any]:
@@ -564,7 +554,7 @@ class DatasetWriter:
                 "dtype": sp.dtype,
                 "rate_hz": sp.rate_hz,
                 **({"names": names[n]} if n in names else {}),
-                **({"intrinsics": dict(intrinsics[n])} if intrinsics.get(n) else {}),
+                **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
                 **({"ros": dict(ros[n])} if isinstance(ros.get(n), dict) else {}),
             }
             for n, sp in spec.streams.items()
@@ -928,7 +918,6 @@ class DatasetWriter:
                 "hash": episode_hash(hashes),
                 "stream_hashes": hashes,
                 **({"rendition_hashes": rendition_hashes} if rendition_hashes else {}),
-                **_own_intrinsics(episode, self._streams),
                 **_eval_link(episode),
             }
         )

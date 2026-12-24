@@ -316,28 +316,3 @@ def test_cli_resume_keeps_the_options_of_the_plan(tmp_path: Path) -> None:
     assert r.exit_code == 0, r.output
     m = json.loads((out / "manifest.json").read_text())
     assert m["num_episodes"] == 4 and m["pack"]["codec"] == "ffv1"
-
-
-def test_units_keep_the_intrinsics_of_each_episode(tmp_path: Path) -> None:
-    """Units are packed apart, and one can start with an episode of another camera than the first
-    of the dataset, which decides what the stream table says."""
-    pytest.importorskip("h5py")
-    from gripstream.export import export_hdf5
-    from gripstream.testing import make_episode
-
-    name = "observation.depth.cam0"
-    eps = [
-        make_episode(i, num_frames=6, image_size=(16, 16), num_cameras=0, depth_cameras=1)
-        for i in range(4)
-    ]
-    for ep in eps[2:]:
-        ep.metadata["intrinsics"][name]["fx"] = 99.0
-    src = export_hdf5(eps, tmp_path / "demos.hdf5")["path"]
-    single = _single(src, tmp_path / "single")
-    m = dist.pack_distributed(
-        dist.SourceSpec(src), tmp_path / "dist", PackOptions(**FFV1), workers=2, unit_episodes=1
-    )
-    own = [e.get("intrinsics") for e in m["episodes"]]
-    assert own[:2] == [None, None] and [o[name]["fx"] for o in own[2:]] == [99.0, 99.0]
-    assert own == [e.get("intrinsics") for e in single["episodes"]]
-    assert m["streams"] == single["streams"] and m["streams"][name]["intrinsics"]["fx"] == 16.0

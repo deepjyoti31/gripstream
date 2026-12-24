@@ -80,16 +80,12 @@ class ExportMap:
     was written under, plus the step rate, per-episode tasks, column names, depth units and
     camera intrinsics. Readers that find one bring the export back with the same streams;
     other tools ignore it.
-
-    `streams` has the intrinsics of the first episode. `episode_intrinsics` has, by position in
-    the export and by stream, those of episodes of another camera (None: not known).
     """
 
     fps: float
     streams: dict[str, dict[str, Any]]
     tasks: list[str | None] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
-    episode_intrinsics: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, raw: object) -> ExportMap | None:
@@ -105,24 +101,18 @@ class ExportMap:
                 return None
         if not isinstance(raw, dict) or not isinstance(raw.get("streams"), dict):
             return None
-        tasks, own = raw.get("tasks"), raw.get("episode_intrinsics")
-        known = ("fps", "streams", "tasks", "episode_intrinsics")
+        tasks = raw.get("tasks")
         return cls(
             fps=float(raw.get("fps") or 0.0),
             streams={str(k): dict(v) for k, v in raw["streams"].items()},
             tasks=list(tasks) if isinstance(tasks, list) else None,
-            extra={k: v for k, v in raw.items() if k not in known},
-            episode_intrinsics={int(k): dict(v) for k, v in own.items()}
-            if isinstance(own, dict)
-            else {},
+            extra={k: v for k, v in raw.items() if k not in ("fps", "streams", "tasks")},
         )
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"version": 1, "fps": self.fps, "streams": self.streams}
         if self.tasks is not None:
             out["tasks"] = self.tasks
-        if self.episode_intrinsics:
-            out["episode_intrinsics"] = {str(k): v for k, v in self.episode_intrinsics.items()}
         out.update(self.extra)
         return out
 
@@ -147,9 +137,8 @@ class ExportMap:
             return None
         return self.tasks[index]
 
-    def metadata(self, index: int = 0) -> dict[str, object]:
-        """Metadata recorded in the map for the episode at `index` in the export: column names,
-        depth units and intrinsics."""
+    def metadata(self) -> dict[str, object]:
+        """Episode metadata recorded in the map: column names, depth units and intrinsics."""
         meta: dict[str, object] = {}
         for key, field_name in (
             ("names", "names"),
@@ -157,8 +146,6 @@ class ExportMap:
             ("intrinsics", "intrinsics"),
         ):
             got = {n: s[field_name] for n, s in self.streams.items() if s.get(field_name)}
-            if key == "intrinsics":
-                got.update(self.episode_intrinsics.get(index, {}))
             if got:
                 meta[key] = got
         return meta

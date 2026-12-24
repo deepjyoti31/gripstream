@@ -184,12 +184,11 @@ Details:
   bytes. Shards roll over at 256 MiB. CRC32C uses `google-crc32c` (in the `rlds` extra).
 
 Every export also embeds a *stream map* (the root attribute `gripstream` in HDF5 and Zarr,
-`gripstream.json` in an RLDS folder) with each stream's original name, kind, dtype and shape, the
-step rate, per-episode tasks, column names, depth units and camera intrinsics (per episode where
-they differ). The HDF5, Zarr and RLDS readers use it, so an export reads back with the same streams,
-bit for bit for everything except JPEG cameras. Other tools ignore it, and without it the readers
-fall back to their usual names (`observation.images.<cam>_image` for a robomimic export, for
-example).
+`gripstream.json` in an RLDS folder) with each stream's original name, kind, dtype and shape,
+the step rate, per-episode tasks, column names, depth units and camera intrinsics. The HDF5,
+Zarr and RLDS readers use it, so an export reads back with the same streams, bit for bit for
+everything except JPEG cameras. Other tools ignore it, and without it the readers fall back to
+their usual names (`observation.images.<cam>_image` for a robomimic export, for example).
 
 ## Real-data checks
 

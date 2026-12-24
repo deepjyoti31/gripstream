@@ -46,12 +46,6 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
   as references to the stored video.
 - **Loading**: unsigned 8-bit audio is centred on 0, in the dashboard and in ROS playback too.
   Silence was 1.0. Playback of 8-bit signed audio no longer wraps around at the loudest samples.
-- **Camera intrinsics** are kept for every episode when episodes of several cameras are packed,
-  appended, merged, exported or played back. All episodes took those of the first one, so point
-  clouds of the others had the wrong width and height, and playback sent the wrong `CameraInfo`.
-  Datasets made before hold the first camera's only: pack or merge them again from their sources. A
-  merge with a dataset that has no intrinsics marks its episodes as such, and the loader refuses to
-  build point clouds from them. `GsxDataset.intrinsics(episode, stream)` is new.
 - **Audio at different sample rates** in one dataset, after a merge or an append, keeps its speed
   and pitch. Every episode was taken to have the first one's rate: in a dataset that began with
   16 kHz audio, a 440 Hz tone recorded at 48 kHz reached the model as 146 Hz, and the dashboard or
