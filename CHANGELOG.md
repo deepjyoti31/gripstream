@@ -3,26 +3,24 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
-## Unreleased
+## 0.5.2
 
-- **Point clouds from more than one camera**: every episode keeps its own camera intrinsics. A
-  dataset had those of its first episode for all of them, so after `merge`, after `pack --append` and
-  in a pack of recordings from several cameras, the loader built wrong clouds for the episodes of the
-  other cameras: twice as wide, for example, for a camera with twice the focal length of the first.
-  Episodes with other intrinsics now list them in the manifest, an optional field that needs no new
-  format version (`docs/FORMAT.md`). The dataset tools carry it along, and point clouds, the HDF5,
-  Zarr and RLDS exports and `gripstream play` use it. `GsxDataset.intrinsics(ep, name)` returns the
-  intrinsics of an episode. `gripstream record` notices when they change during a session.
-- **Datasets that are merged already cannot be repaired from their own data.** What 0.5.1 or older
-  merged, appended to or packed from several cameras does not have the intrinsics of the other
-  cameras. Make such datasets again from their sources (`merge` encodes nothing again).
-- An episode whose source gives no intrinsics has none in the dataset either. It took those of the
-  first episode. The loader names such episodes when a point cloud needs their intrinsics: pass
-  `PointCloudSpec(intrinsics=...)` or leave them out.
-- The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the package link to it.
+Released 2026-12-24. Bug fixes, most of them from a review of the whole code base: data that loaded
+wrong without an error, work that could get lost, and security problems in the recorder and the
+on-prem server. **Upgrade soon if you run either of these two.**
 
-A review of the whole code base found the bugs below. The shard format is still v7, and a source
-packs to the same fingerprint as before, unless its episodes have audio at different sample rates.
+The shard format is still v7. Datasets made by 0.5.1 read the same, and 0.5.1 reads what 0.5.2
+writes, though it still takes the first camera's intrinsics for every episode. A source packs to the
+same fingerprint as before, unless its episodes have audio at different sample rates.
+
+### Upgrading from 0.5.1
+- **Make datasets with several depth cameras again from their sources**, if 0.5.1 or older merged,
+  appended to or packed them. They have the intrinsics of the first camera only, so point clouds of
+  the other cameras' episodes stay wrong. `merge` encodes nothing again.
+- **Compute influence scores again** if they come from `gripstream influence --heldout-data`.
+- Datasets with force-torque streams that were packed with `--distributed` lack the norm stats of
+  these streams. A copy made with `gripstream subset` has them.
+- Datasets that mix depth units or audio sample rates load correctly as they are.
 
 ### Security
 - **Recorder**: without a token, `POST /command` on the status port takes commands from scripts on
@@ -47,11 +45,28 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
 - `gripstream label` keeps steps that a person marked or changed in the dashboard, and adds only the
   caption and the success guess, unless `--overwrite` is given. `labels.json` says who made the
   steps (`"segments_by"`). Steps saved in the dashboard while it runs are kept too.
+- An episode whose source gives no intrinsics has none in the dataset either. It took those of the
+  first episode. The loader names such episodes when a point cloud needs their intrinsics: pass
+  `PointCloudSpec(intrinsics=...)` or leave them out.
+
+### Added
+- `GsxDataset.intrinsics(ep, name)` and `GsxDataset.sample_rate(ep, name)` return the camera
+  intrinsics and the audio sample rate of an episode.
+- The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the
+  package link to it.
 
 ### Fixed
-- **Verifying**: `gripstream verify` accepts NaN in depth and point clouds, where it marks pixels and
-  points without a measurement, as `gripstream check` does. It called intact datasets damaged and
-  exited with an error.
+- **Point clouds from more than one camera**: every episode keeps its own camera intrinsics. A
+  dataset had those of its first episode for all of them, so after `merge`, after `pack --append`
+  and in a pack of recordings from several cameras, the loader built wrong clouds for the episodes
+  of the other cameras: twice as wide, for example, for a camera with twice the focal length of the
+  first. Episodes with other intrinsics now list them in the manifest, an optional field that needs
+  no new format version (`docs/FORMAT.md`). The dataset tools carry it along, and point clouds, the
+  HDF5, Zarr and RLDS exports and `gripstream play` use it. `gripstream record` notices when they
+  change during a session.
+- **Verifying**: `gripstream verify` accepts NaN in depth and point clouds, where it marks pixels
+  and points without a measurement, as `gripstream check` does. It called intact datasets damaged
+  and exited with an error.
 - **Loading**: an episode whose anchor stream (`action`) has fewer samples than another stream at
   the same rate, as in ROS bags and live recordings, no longer ends in an `IndexError` or in samples
   that cannot be collated.
@@ -64,10 +79,10 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
 - **Loading**: unsigned 8-bit audio is centred on 0, in the dashboard and in ROS playback too.
   Silence was 1.0. Playback of 8-bit signed audio no longer wraps around at the loudest samples.
 - **Audio at different sample rates** in one dataset, after a merge or an append, keeps its speed
-  and pitch. Every episode was taken to have the first one's rate: in a dataset that began with
-  16 kHz audio, a 440 Hz tone recorded at 48 kHz reached the model as 146 Hz, and the dashboard or
-  ROS playback were three times too slow. The loader resamples such episodes to the first one's
-  rate. Datasets made before load correctly too. `GsxDataset.sample_rate(episode, stream)` is new.
+  and pitch. Every episode was taken to have the first one's rate: in a dataset that began with 16
+  kHz audio, a 440 Hz tone recorded at 48 kHz reached the model as 146 Hz, and the dashboard or ROS
+  playback were three times too slow. The loader resamples such episodes to the first one's rate.
+  Datasets made before load correctly too.
 - **ROS playback** sends depth as ROS defines it, 16-bit millimetres or float metres. Depth in
   another unit went out unconverted: 0.1 mm integers looked 10 times too far away.
 - **Packing**: HDF5 datasets with greyscale or RGBA cameras pack, as Zarr ones do.
@@ -76,7 +91,7 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
   example while the disk was full. It asked for a resume each time and never packed them. Options
   need not be repeated.
 - **Packing**: `--distributed` writes norm stats for force-torque streams and follows
-  `--audio-codec`. `gripstream subset` adds the stats to a dataset packed without them.
+  `--audio-codec`.
 - **Packing**: `--encoder jetson` and `auto` without `--codec` store H.264 on a Jetson, as
   documented. `jetson` was refused, and `auto` encoded AV1 on the CPU.
 - **Packing and trimming audio** with uneven timestamps takes time in proportion to its length. It
@@ -98,7 +113,7 @@ packs to the same fingerprint as before, unless its episodes have audio at diffe
   groups and grew past what browsers accept.
 - **Influence**: with `--heldout-data`, the held-out states and actions are on the scale of the
   training data. Each dataset was standardised on its own, so a difference between them could not be
-  seen. Scores from such runs should be computed again.
+  seen.
 - **Hub and object storage**: `push` and `pull` include object masks (`masks/`), and `pull` from the
   Hub brings `embeddings.npz` too.
 
