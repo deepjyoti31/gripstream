@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from gripstream.depth import episode_intrinsics
 from gripstream.format.codecs import encode_array
 from gripstream.format.floor import (
     DEFAULT_MIN_PSNR,
@@ -546,7 +547,7 @@ class DatasetWriter:
                 "dtype": sp.dtype,
                 "rate_hz": sp.rate_hz,
                 **({"names": names[n]} if n in names else {}),
-                **({"intrinsics": dict(intrinsics[n])} if n in intrinsics else {}),
+                **({"intrinsics": dict(intrinsics[n])} if intrinsics.get(n) else {}),
                 **({"ros": dict(ros[n])} if isinstance(ros.get(n), dict) else {}),
             }
             for n, sp in spec.streams.items()
@@ -889,6 +890,7 @@ class DatasetWriter:
         # audio has a sample per PCM sample: it does not count as frames unless it is alone
         frame_streams = [s for s in episode.streams.values() if s.kind is not StreamKind.AUDIO]
         length = max((s.num_samples for s in frame_streams or episode.streams.values()), default=0)
+        intrinsics = episode_intrinsics(self._streams, _metadata_map(episode, "intrinsics"))
         self._shard_eps.append(
             {
                 "index": episode.index,
@@ -908,6 +910,7 @@ class DatasetWriter:
                 "hash": episode_hash(hashes),
                 "stream_hashes": hashes,
                 **({"rendition_hashes": rendition_hashes} if rendition_hashes else {}),
+                **({"intrinsics": intrinsics} if intrinsics else {}),
                 **_eval_link(episode),
             }
         )

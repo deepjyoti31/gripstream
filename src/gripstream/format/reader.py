@@ -272,6 +272,16 @@ class GsxDataset:
         one as the stream `"<name>@224x224"`."""
         return dict(self.manifest["streams"][name].get("renditions") or {})
 
+    def intrinsics(self, ep: int, name: str) -> dict[str, Any] | None:
+        """Pinhole intrinsics (`fx`, `fy`, `cx`, `cy`, `width`, `height`, in pixels) of camera or
+        depth stream `name` in episode `ep`, or None if its source gave none.
+
+        They can differ between episodes: the manifest's stream entry has those of the first one,
+        and an episode from another camera (merged or appended, say) has its own in its entry."""
+        own = self.manifest["episodes"][ep].get("intrinsics") or {}
+        got = own[name] if name in own else self.manifest["streams"][name].get("intrinsics")
+        return dict(got) if got else None
+
     def episode_length(self, ep: int) -> int:
         return int(self.manifest["episodes"][ep]["length"])
 
@@ -708,13 +718,15 @@ class GsxDataset:
         meta: dict[str, object] = {}
         for key, field_name in (
             ("names", "names"),
-            ("intrinsics", "intrinsics"),
             ("depth_units", "depth_unit"),
             ("sample_rates", "sample_rate"),
         ):
             got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
             if got:
                 meta[key] = {n: list(v) if key == "names" else v for n, v in got.items()}
+        intrinsics = {n: v for n in specs if (v := self.intrinsics(ep, n)) is not None}
+        if intrinsics:
+            meta["intrinsics"] = intrinsics
         return Episode(
             index=int(info["index"]), streams=streams, task=info.get("task"), metadata=meta
         )
