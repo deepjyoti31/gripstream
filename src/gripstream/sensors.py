@@ -400,7 +400,8 @@ def pcm_to_float(samples: npt.NDArray[Any]) -> npt.NDArray[np.float32]:
     if dt.kind not in "iu":
         return np.ascontiguousarray(samples, dtype=np.float32)
     half = 2.0 ** (8 * dt.itemsize - 1)
-    x = samples.astype(np.float32 if dt.itemsize <= 2 else np.float64)
+    exact: Any = np.float32 if dt.itemsize <= 2 else np.float64  # holds every such integer
+    x: npt.NDArray[np.floating[Any]] = samples.astype(exact)
     if dt.kind == "u":
         x -= half
     x /= half
