@@ -27,7 +27,7 @@ dependencies = [
 
 [project.urls]
 Source = "https://github.com/deepjyoti31/gripstream"
-Documentation = "https://github.com/deepjyoti31/gripstream/blob/main/docs/index.md"
+Documentation = "https://deepjyoti31.github.io/gripstream/"
 Changelog = "https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md"
 Issues = "https://github.com/deepjyoti31/gripstream/issues"
 
