@@ -1,0 +1,32 @@
+name: Bug report
+description: Something fails, or gives a wrong result
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: The exact command or a short script. A public dataset that shows it helps a lot.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Full error message
+      render: text
+  - type: textarea
+    id: system
+    attributes:
+      label: Output of `gripstream system`
+      description: It lists the version, the machine and the installed extras. Remove anything private.
+      render: text
+    validations:
+      required: true

@@ -1,0 +1,32 @@
+name: Docs site
+# Publishes the documentation to https://deepjyoti31.github.io/gripstream/ on every push to main.
+# Skipped until GitHub Pages is on (Settings, Pages, Source: "GitHub Actions"). After switching
+# it on, start this workflow once by hand, or wait for the next push.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.12 --group docs
+      - run: NO_MKDOCS_2_WARNING=1 uv run --no-sync mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/
+      - id: deployment
+        uses: actions/deploy-pages@v4

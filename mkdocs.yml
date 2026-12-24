@@ -1,5 +1,6 @@
 site_name: gripstream
-site_description: On-prem data toolkit for robot learning
+site_description: Turn robot learning datasets into compact shards and stream them fast into training
+site_url: https://deepjyoti31.github.io/gripstream/
 repo_url: https://github.com/deepjyoti31/gripstream
 edit_uri: ""
 strict: true
