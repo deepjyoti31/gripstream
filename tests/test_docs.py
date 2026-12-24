@@ -87,3 +87,15 @@ def test_readme_links_work_outside_github() -> None:
     ours = r"https://[\w.]+/deepjyoti31/gripstream/(?:(?:blob|tree)/)?main/([^#]+)"
     files = [m.group(1) for t in targets if (m := re.match(ours, t))]
     assert files and [f for f in files if not (ROOT / f).exists()] == []
+
+
+def test_readme_links_to_the_docs_site_lead_somewhere() -> None:
+    site = r"\]\(https://deepjyoti31\.github\.io/gripstream/([^)#]*)(?:#([^)]+))?\)"
+    links = re.findall(site, (ROOT / "README.md").read_text())
+    assert links
+    for page, anchor in links:
+        md = ROOT / "docs" / f"{page.rstrip('/') or 'index'}.md"
+        assert md.exists() and (not page or page.endswith("/")), page
+        titles = re.findall(r"^#+ (.+)$", md.read_text(), flags=re.M)
+        slugs = {re.sub(r"[^\w\s-]", "", t).strip().lower().replace(" ", "-") for t in titles}
+        assert not anchor or anchor in slugs, f"{page}#{anchor}"

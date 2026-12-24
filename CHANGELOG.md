@@ -3,6 +3,10 @@
 All notable changes to gripstream. Versions follow semantic versioning; the shard format has
 its own version (see `docs/FORMAT.md`).
 
+## Unreleased
+
+- The documentation has a website, <https://deepjyoti31.github.io/gripstream/>. The README and the package link to it.
+
 ## 0.5.1
 
 Released 2026-12-23. Packaging for PyPI, so that `pip install gripstream` works. The code is that of

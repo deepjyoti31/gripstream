@@ -16,7 +16,7 @@ files, and feeds them to PyTorch or JAX. Everything runs on your own machines, w
   stay bit-exact. ALOHA's `aloha_static_coffee` (4 cameras) shrinks from 1.5 GB to 344 MB.
 - **Faster loading.** That pack loads 2.6x as fast as with LeRobot's own loader, on 4 CPU cores and
   with the `chunk` shuffle. Both were measured with version 0.1.0; see the
-  [benchmarks](https://github.com/deepjyoti31/gripstream/blob/main/docs/benchmarks.md).
+  [benchmarks](https://deepjyoti31.github.io/gripstream/benchmarks/).
 - **Data you can trust.** Every read is checked: a damaged file raises an error instead of
   returning wrong samples.
 - **Training that resumes.** A stopped run carries on from the exact next batch, inside an epoch and
@@ -42,7 +42,7 @@ if __name__ == "__main__":  # the loader's workers are separate processes
         actions = batch["action"]  # (64, 16, 2): the next 16 actions
 ```
 
-The [documentation](https://github.com/deepjyoti31/gripstream/blob/main/docs/index.md) has a guide for every part, and the sections below give an
+The [documentation](https://deepjyoti31.github.io/gripstream/) has a guide for every part, and the sections below give an
 overview.
 
 ## Install
@@ -86,7 +86,7 @@ Sources (format detected from the path, or pass `--format`):
 | RLDS | TFDS folder (Open X-Embodiment), no TensorFlow needed | `rlds` |
 | Video | folder of videos, optional `.npz` sidecars | `video` |
 
-Details, topic and key mappings, and real-data checks: [docs/FORMATS.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/FORMATS.md).
+Details, topic and key mappings, and real-data checks: [source formats](https://deepjyoti31.github.io/gripstream/FORMATS/).
 
 `gripstream export --to` writes any of these back out: `lerobot` (LeRobot v3.0), `hdf5`
 (robomimic or ALOHA layout), `zarr` (Diffusion Policy replay buffer) or `rlds` (TFDS folder,
@@ -134,14 +134,14 @@ ds = GsxTorchDataset(
 
 Intrinsics come from ROS `CameraInfo` (or `intrinsics=`); colour, a camera-to-base
 transform, a crop box and farthest-point, random or uniform sampling are options. See
-[docs/guide/depth.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/depth.md).
+[the depth guide](https://deepjyoti31.github.io/gripstream/guide/depth/).
 
 ### Training-resolution renditions
 
 `pack --rendition 224x224` (or `gripstream rendition add DATASET 224x224` later) also stores
 every camera and depth stream at the training size. Loaders given `image_size=(224, 224)` read
 that copy and skip decoding full frames; without one they resize on the fly the same way. See
-[docs/guide/renditions.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/renditions.md).
+[the renditions guide](https://deepjyoti31.github.io/gripstream/guide/renditions/).
 
 ### Mixing datasets
 
@@ -193,7 +193,7 @@ ds.ds.store.warm()  # optional: fetch every shard up front
 A loader's `state_dict()` goes into your checkpoint, and a loader made the same way carries on
 from the next batch, in the middle of an epoch too: same batches, byte for byte, for every
 shuffle, for mixtures and on several GPUs. Details in
-[docs/guide/loading.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/loading.md#stopping-and-resuming).
+[the loading guide](https://deepjyoti31.github.io/gripstream/guide/loading/#stopping-and-resuming).
 
 ### Multi-GPU training and GPU decoding
 
@@ -209,7 +209,7 @@ ds = GsxTorchDataset("data/aloha_gsx", chunk_len=50, image_dtype="uint8", video_
 loader = make_dataloader(ds, batch_size=8, device=f"cuda:{info.local_rank}")
 ```
 
-Details in [docs/guide/multi-gpu.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/multi-gpu.md). `benchmarks/gpu_check.py`
+Details in [the multi-GPU guide](https://deepjyoti31.github.io/gripstream/guide/multi-gpu/). `benchmarks/gpu_check.py`
 checks a GPU machine (NVDEC against CPU decoding, throughput, and a DDP run).
 
 ### Review dashboard
@@ -234,12 +234,12 @@ b bad, m mark, t tag, n notes, / search, ? all shortcuts.
 The dashboard also trims (`[` and `]`), cuts sections out of (`x`) and splits (`s`) episodes,
 and marks subtask steps (`p`). Edits are time ranges in `edits.json` that the loaders and
 `export` apply without re-encoding; `gripstream apply-edits SRC OUT` writes a clean copy (see
-`docs/guide/editing.md`).
+[the editing guide](https://deepjyoti31.github.io/gripstream/guide/editing/)).
 
 `gripstream catalog add ../data -c team.sqlite` indexes many datasets (local, S3, Hub) into
 one SQLite file; `gripstream catalog search "pick cube" --select good --mixture mix.json`
 searches across them and saves the result for training, and `gripstream review --catalog
-team.sqlite` adds a catalog page with the lineage graph (see `docs/guide/catalog.md`).
+team.sqlite` adds a catalog page with the lineage graph (see [the catalog guide](https://deepjyoti31.github.io/gripstream/guide/catalog/)).
 
 ```python
 from gripstream.annotations import Annotations
@@ -432,7 +432,7 @@ dataset card, deletes shards the manifest no longer lists, and makes no commit w
 changed. `--revision`, `--path-in-repo` and `--create-pr` target a branch, a folder or a pull
 request. Loaders stream `hf://datasets/you/so101-gsx[@revision]` through the remote block
 cache, pinned to the commit that was current when the dataset opened. See
-[docs/guide/hub.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/hub.md).
+[the Hugging Face Hub guide](https://deepjyoti31.github.io/gripstream/guide/hub/).
 
 ## Pushing to S3, MinIO, GCS or Azure
 
@@ -447,7 +447,7 @@ uploaded, the manifest goes last so readers never see missing shards, large file
 parts, and an interrupted push resumes without re-sending what already arrived (inside a file
 too). `--delete` removes shards the manifest no longer lists. Loaders stream the same URL with
 `storage_options={"endpoint_url": ...}`. See
-[docs/guide/object-storage.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/object-storage.md).
+[the object storage guide](https://deepjyoti31.github.io/gripstream/guide/object-storage/).
 
 ## Live recording
 
@@ -466,7 +466,7 @@ runs LeRobot robots and teleoperators (`examples/record_lerobot.py`). On a robot
 `record --service` runs from systemd at boot: start and stop from a ROS topic or service, a
 GPIO or USB button or a small status page, unsaved takes in a size-capped ring, and a
 background uploader to a lab server, object storage or the Hub that resumes after network
-drops. See [docs/guide/recording.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/recording.md).
+drops. See [the recording guide](https://deepjyoti31.github.io/gripstream/guide/recording/).
 
 ## ARM64 and NVIDIA Jetson
 
@@ -476,7 +476,7 @@ Python and CUDA alone; `gripstream system` shows the board, JetPack, memory and 
 default pack memory budget fits boards whose GPU shares 8 GB, and packs of the same input
 hash the same on ARM and x86. `benchmarks/jetson_check.py` checks a board against an x86
 reference. `--encoder auto` on `pack` and `record` encodes cameras with the board's NVENC
-(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [docs/guide/jetson.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/jetson.md).
+(through JetPack's GStreamer), and recording then spills H.264 instead of raw frames. See [the Jetson guide](https://deepjyoti31.github.io/gripstream/guide/jetson/).
 
 ## Packing large datasets
 
@@ -570,7 +570,7 @@ within 0.12 standard deviations at the best time shift, and their frames must lo
 On LIBERO-10 and on robomimic can, square and lift it found 20 of 20 planted re-encoded and
 trimmed copies with no false pairs among the originals, where image similarity alone could
 not tell copies from other takes of the same task. Details in
-[docs/guide/search.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/search.md) (`benchmarks/embed_real_data.py`).
+[the search guide](https://deepjyoti31.github.io/gripstream/guide/search/) (`benchmarks/embed_real_data.py`).
 
 ## Learned quality score
 
@@ -593,7 +593,7 @@ operator skill, the score ranks held-out "better" against "worse" demonstrations
 0.91 / 0.90 / 0.99 (can / square / lift) after 10 ratings and 0.97 / 0.95 / 1.00 after 80, where
 the rule-based score sits at chance (0.46 / 0.50 / 0.52); rating the most uncertain episodes
 first beats random picks at 40 ratings on all three. Details in
-[docs/guide/scoring.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/scoring.md) (`benchmarks/score_real_data.py`).
+[the quality score guide](https://deepjyoti31.github.io/gripstream/guide/scoring/) (`benchmarks/score_real_data.py`).
 
 ## Team review
 
@@ -610,7 +610,7 @@ for every existing tool, review queues that hand each reviewer the next episode 
 needs ratings, and an agreement report (Krippendorff's alpha, Cohen's kappa per pair, each
 reviewer's agreement with the others, disputed episodes). Three reviewers working one queue
 at the same time in a real browser kept all 24 of their ratings, and the report matched a
-hand count. See [docs/guide/team-review.md](https://github.com/deepjyoti31/gripstream/blob/main/docs/guide/team-review.md).
+hand count. See [the team review guide](https://deepjyoti31.github.io/gripstream/guide/team-review/).
 
 ## Benchmarks vs LeRobot
 
@@ -690,7 +690,7 @@ What the first run exposed, and what changed:
 
 Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](https://github.com/deepjyoti31/gripstream/blob/main/CONTRIBUTING.md). Please
 report security problems privately, as [SECURITY.md](https://github.com/deepjyoti31/gripstream/blob/main/SECURITY.md) describes. The
-[changelog](https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md) lists what is in each release, and the [roadmap](https://github.com/deepjyoti31/gripstream/blob/main/docs/PLAN.md) what
+[changelog](https://github.com/deepjyoti31/gripstream/blob/main/CHANGELOG.md) lists what is in each release, and the [roadmap](https://deepjyoti31.github.io/gripstream/PLAN/) what
 was planned and measured.
 
 ## Licence
