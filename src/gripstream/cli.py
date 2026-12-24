@@ -1008,6 +1008,7 @@ def verify(
     import numpy as np
 
     from gripstream.format import GsxDataset
+    from gripstream.schema import FINITE_KINDS
     from gripstream.versioning import verify_hashes
 
     ds = GsxDataset(path, cache_bytes=0)
@@ -1024,9 +1025,10 @@ def verify(
                 try:
                     for name in ds._episode_footer(e)["streams"]:
                         read, finite = 0, True
+                        must_be_finite = ds._stream(e, name).kind in FINITE_KINDS
                         for data in ds.windows(e, name):
                             read += int(data.shape[0])
-                            if data.dtype.kind == "f" and finite:
+                            if must_be_finite and finite and data.dtype.kind == "f":
                                 finite = bool(np.isfinite(data).all())
                         if read != ds.timestamps(e, name).shape[0]:
                             problems.append(f"episode {e} {name}: length mismatch")

@@ -28,6 +28,8 @@ IMAGE_KINDS = (StreamKind.CAMERA, StreamKind.DEPTH)
 LOWDIM_KINDS = (StreamKind.STATE, StreamKind.ACTION, StreamKind.OTHER, StreamKind.WRENCH)
 # Kinds added in format v5 (wrench, tactile, audio): older readers cannot open them.
 SENSOR_KINDS = (StreamKind.WRENCH, StreamKind.TACTILE, StreamKind.AUDIO)
+# Kinds whose samples must be finite. In depth and point clouds NaN marks what was not measured.
+FINITE_KINDS = (*LOWDIM_KINDS, StreamKind.TACTILE, StreamKind.AUDIO)
 
 
 @dataclass
