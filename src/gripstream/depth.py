@@ -360,6 +360,22 @@ class Intrinsics:
         )
 
 
+def episode_intrinsics(
+    streams: dict[str, dict[str, Any]], own: dict[str, Any]
+) -> dict[str, dict[str, Any] | None]:
+    """What an episode's own entry says about intrinsics, next to its dataset's stream table.
+
+    `streams` is that table, whose entries have the intrinsics of the first episode, and `own` has
+    those of this one, by stream. Returns the ones that differ, with None for a stream that has
+    some in the table but none in this episode: it must not pass for the first one's camera."""
+    out: dict[str, dict[str, Any] | None] = {}
+    for name, entry in streams.items():
+        got = own.get(name) or None
+        if got != (entry.get("intrinsics") or None):
+            out[name] = None if got is None else dict(got)
+    return out
+
+
 def backproject(
     depth_m: npt.NDArray[Any], intr: Intrinsics, stride: int = 1
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.intp]]:
@@ -422,8 +438,8 @@ class PointCloudSpec:
                 and mark the repeats in `<name>_is_pad`
     rgb:        a camera stream of the same size and registered to the depth image: adds
                 r, g, b in [0, 1] as channels 3 to 5
-    intrinsics: (fx, fy, cx, cy), a dict or `Intrinsics`; default: the depth stream's
-                `intrinsics` in the manifest (ROS `CameraInfo`)
+    intrinsics: (fx, fy, cx, cy), a dict or `Intrinsics`, used for every episode; default: each
+                episode's own, from the manifest (ROS `CameraInfo`)
     transform:  4x4 camera-to-target matrix (for example camera to robot base)
     bounds:     ((xmin, ymin, zmin), (xmax, ymax, zmax)) crop, applied after `transform`
     max_depth:  drop points farther than this many metres from the camera

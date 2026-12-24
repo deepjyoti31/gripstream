@@ -13,13 +13,14 @@ dtypes and shapes.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 
+from gripstream.depth import episode_intrinsics
 from gripstream.ingest.base import ExportMap
 from gripstream.schema import Episode, Stream, StreamKind
 
@@ -107,7 +108,7 @@ class PlannedStream:
     key: str
     shape: tuple[int, ...]  # per sample, as gripstream holds it
     dtype: str
-    info: dict[str, Any] = field(default_factory=dict)  # names, depth_unit, intrinsics
+    info: dict[str, Any] = field(default_factory=dict)  # names, depth_unit
 
 
 class StreamPlan:
@@ -128,7 +129,6 @@ class StreamPlan:
         self.skipped: list[str] = []
         names = metadata_map(first, "names")
         units = metadata_map(first, "depth_units")
-        intrinsics = metadata_map(first, "intrinsics")
         used: set[str] = set()
         for name, s in first.streams.items():
             # audio has one sample per PCM sample, not per step: it does not fit a step grid
@@ -143,8 +143,6 @@ class StreamPlan:
                 info["names"] = [str(x) for x in names[name]]
             if name in units:
                 info["depth_unit"] = float(units[name])
-            if name in intrinsics:
-                info["intrinsics"] = dict(intrinsics[name])
             self.streams[name] = PlannedStream(
                 name, s.kind, key, tuple(int(d) for d in s.data.shape[1:]), str(s.data.dtype), info
             )
@@ -167,8 +165,14 @@ class StreamPlan:
             out[name] = data if str(data.dtype) == p.dtype else data.astype(p.dtype)
         return int(grid.shape[0]), out
 
-    def export_map(self, fps: float, tasks: list[str | None] | None = None) -> ExportMap:
-        streams = {
+    def export_map(
+        self,
+        fps: float,
+        tasks: list[str | None] | None = None,
+        intrinsics: Sequence[dict[str, Any]] = (),
+    ) -> ExportMap:
+        """The map of a file. `intrinsics` has those of every episode in the file, by stream."""
+        streams: dict[str, dict[str, Any]] = {
             p.name: {
                 "key": p.key,
                 "kind": p.kind.value,
@@ -178,4 +182,13 @@ class StreamPlan:
             }
             for p in self.streams.values()
         }
-        return ExportMap(fps=float(fps), streams=streams, tasks=tasks)
+        for name, got in (intrinsics[0] if intrinsics else {}).items():
+            if got and name in streams:
+                streams[name]["intrinsics"] = dict(got)
+        others = {i: episode_intrinsics(streams, got) for i, got in enumerate(intrinsics)}
+        return ExportMap(
+            fps=float(fps),
+            streams=streams,
+            tasks=tasks,
+            intrinsics={i: got for i, got in others.items() if got},
+        )

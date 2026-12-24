@@ -68,12 +68,16 @@ class ExportMap:
     was written under, plus the step rate, per-episode tasks, column names, depth units and
     camera intrinsics. Readers that find one bring the export back with the same streams;
     other tools ignore it.
+
+    `streams` has the intrinsics of the first episode in the file, and `intrinsics` those of the
+    episodes with others, by episode number and stream (None: not known), as in a packed dataset.
     """
 
     fps: float
     streams: dict[str, dict[str, Any]]
     tasks: list[str | None] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    intrinsics: dict[int, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, raw: object) -> ExportMap | None:
@@ -94,13 +98,18 @@ class ExportMap:
             fps=float(raw.get("fps") or 0.0),
             streams={str(k): dict(v) for k, v in raw["streams"].items()},
             tasks=list(tasks) if isinstance(tasks, list) else None,
-            extra={k: v for k, v in raw.items() if k not in ("fps", "streams", "tasks")},
+            extra={
+                k: v for k, v in raw.items() if k not in ("fps", "streams", "tasks", "intrinsics")
+            },
+            intrinsics={int(k): dict(v) for k, v in (raw.get("intrinsics") or {}).items()},
         )
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"version": 1, "fps": self.fps, "streams": self.streams}
         if self.tasks is not None:
             out["tasks"] = self.tasks
+        if self.intrinsics:
+            out["intrinsics"] = {str(k): v for k, v in self.intrinsics.items()}
         out.update(self.extra)
         return out
 
@@ -125,15 +134,20 @@ class ExportMap:
             return None
         return self.tasks[index]
 
-    def metadata(self) -> dict[str, object]:
-        """Episode metadata recorded in the map: column names, depth units and intrinsics."""
+    def metadata(self, index: int = 0) -> dict[str, object]:
+        """Metadata of episode `index` recorded in the map: column names, depth units and
+        intrinsics."""
         meta: dict[str, object] = {}
+        own = self.intrinsics.get(index, {})
         for key, field_name in (
             ("names", "names"),
             ("depth_units", "depth_unit"),
             ("intrinsics", "intrinsics"),
         ):
-            got = {n: s[field_name] for n, s in self.streams.items() if s.get(field_name)}
+            got = {n: s.get(field_name) for n, s in self.streams.items()}
+            if key == "intrinsics":
+                got.update(own)
+            got = {n: v for n, v in got.items() if v}
             if got:
                 meta[key] = got
         return meta

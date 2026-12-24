@@ -196,7 +196,6 @@ class GsxFrameDataset:
             if StreamKind(meta[s]["kind"]) is StreamKind.DEPTH
         }
         self.point_clouds: dict[str, PointCloudSpec] = {}
-        self._cloud_intr: dict[str, Intrinsics] = {}
         for pc_name, spec in (point_clouds or {}).items():
             if isinstance(spec, Mapping):
                 spec = PointCloudSpec(**spec)
@@ -206,16 +205,7 @@ class GsxFrameDataset:
                 raise KeyError(f"point cloud {pc_name!r}: {spec.depth!r} is not a depth stream")
             if spec.rgb is not None and spec.rgb not in meta:
                 raise KeyError(f"point cloud {pc_name!r}: no camera stream {spec.rgb!r}")
-            intr = spec._intr
-            if intr is None and meta[spec.depth].get("intrinsics"):
-                intr = Intrinsics.from_any(meta[spec.depth]["intrinsics"])
-            if intr is None:
-                raise ValueError(
-                    f"point cloud {pc_name!r}: {spec.depth!r} has no intrinsics in the "
-                    "manifest; pass PointCloudSpec(intrinsics=(fx, fy, cx, cy))"
-                )
             self.point_clouds[pc_name] = spec
-            self._cloud_intr[pc_name] = intr
         self.plan: EditPlan | None = None
         if edits is not None and edits is not False:
             ed = edits if isinstance(edits, Edits) else load_edits(self.ds)
@@ -238,6 +228,7 @@ class GsxFrameDataset:
             ]
             begins = [0 if p.ranges is None else p.ranges[self.anchor][0] for p in pieces]
             self.index = FrameIndex.from_pieces([p.pos for p in pieces], lengths, begins)
+        self._check_intrinsics()
         rates = [
             float(meta[s]["rate_hz"])
             for s in meta
@@ -611,6 +602,22 @@ class GsxFrameDataset:
         idx, pad = nearest_indices(ts, t, self.tolerance)
         return self.ds.read_indices(ep, name, idx + lo), pad
 
+    def _check_intrinsics(self) -> None:
+        """Every episode that is loaded needs intrinsics for the clouds whose spec has none."""
+        for name, spec in self.point_clouds.items():
+            if spec._intr is not None:
+                continue
+            episodes = np.unique(self.index.episodes).tolist()
+            bad = [ep for ep in episodes if self.ds.intrinsics(ep, spec.depth) is None]
+            if bad:
+                shown = ", ".join(map(str, bad[:5])) + (", ..." if len(bad) > 5 else "")
+                skip = " or leave these episodes out" if len(bad) < len(episodes) else ""
+                raise ValueError(
+                    f"point cloud {name!r}: the manifest has no intrinsics of {spec.depth!r} for "
+                    f"{len(bad)} of {len(episodes)} episodes ({shown}); "
+                    f"pass PointCloudSpec(intrinsics=(fx, fy, cx, cy)){skip}"
+                )
+
     def _add_cloud(
         self,
         item: dict[str, Any],
@@ -621,6 +628,7 @@ class GsxFrameDataset:
         name: str,
         spec: PointCloudSpec,
     ) -> None:
+        intr = spec._intr or Intrinsics.from_any(self.ds.intrinsics(ep, spec.depth))
         offsets = self.delta.get(spec.depth)
         times = t0 + (offsets if offsets is not None else np.zeros(1))
         depth, pad = self._frame_at(ep, piece, spec.depth, times)
@@ -632,7 +640,7 @@ class GsxFrameDataset:
             cloud, is_fill = depth_to_cloud(
                 depth_in_metres(depth[k], unit, np.float64),
                 spec,
-                self._cloud_intr[name],
+                intr,
                 None if rgb is None else rgb[k],
                 rng,
             )

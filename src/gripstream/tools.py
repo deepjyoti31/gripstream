@@ -5,7 +5,7 @@ shards and rewrites only the offsets in the footers, so camera streams are never
 re-encoded and samples read back bit-identical to the source. Norm stats are recomputed from
 the low-dim streams (zstd only, cheap). `annotations.json`, `quality.json`, `edits.json`,
 `evals.json` and (for copies of one dataset) `influence.json` are carried over and re-keyed
-to the new episode positions.
+to the new episode positions. Every episode keeps its own camera intrinsics.
 
 `apply_edits` is the one tool that changes episodes: it writes the edited view of a dataset
 (`gripstream.edits`). Chunks that lie wholly inside a kept range are still copied byte for
@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from gripstream.depth import episode_intrinsics
 from gripstream.edits import EditPlan, Piece, remap_edits
 from gripstream.evals.sidecar import remap_evals
 from gripstream.format.floor import stream_quality
@@ -348,6 +349,16 @@ def write_episodes(
         shard = None
 
     inverse = [{_renamed(s, n): n for n in s.dataset.manifest["streams"]} for s in sources]
+
+    def source_intrinsics(si: int, pos: int) -> dict[str, dict[str, Any] | None]:
+        return {n: sources[si].dataset.intrinsics(pos, inverse[si][n]) for n in spec}
+
+    if refs:  # stream entries have the intrinsics of the first episode, as in a pack
+        for n, first_intr in source_intrinsics(*refs[0]).items():
+            if first_intr is None:
+                spec[n].pop("intrinsics", None)
+            else:
+                spec[n]["intrinsics"] = first_intr
     for k, (si, pos) in enumerate(refs):
         src = sources[si]
         ds = src.dataset
@@ -450,6 +461,9 @@ def write_episodes(
             entry["origin"]["edit"] = piece.to_json()
         if isinstance(info.get("eval"), dict):
             entry["eval"] = dict(info["eval"])
+        intrinsics = episode_intrinsics(spec, source_intrinsics(si, pos))
+        if intrinsics:
+            entry["intrinsics"] = intrinsics
         entry["hash"] = episode_hash(hashes)
         entry["stream_hashes"] = hashes
         if rhashes:

@@ -18,6 +18,19 @@ Depth streams are named `observation.depth.<name>` and point clouds
 `observation.points.<name>`. Mappings (`--mapping`) can also set `"kind": "depth"` or
 `"kind": "points"`.
 
+### Intrinsics
+
+Every episode keeps the intrinsics it came with, so one dataset can hold episodes of several
+cameras. `pack` reads them for each recording, and `--append`, live recording, `merge` and the
+other [dataset tools](dataset-tools.md) keep them. Point clouds, exports and `gripstream play` use
+those of the episode at hand; in Python, `GsxDataset.intrinsics(ep, name)` returns them. An episode
+whose source has none keeps none: it does not pass for the camera of the other episodes.
+
+Versions up to 0.5.1 kept the intrinsics of a dataset's first episode only. In a dataset that they
+merged, appended to or packed from several cameras, the point clouds of the other cameras' episodes
+are wrong, and stay so: the dataset does not have the intrinsics they need. Make it again from its
+sources; merging encodes nothing again.
+
 ### Units
 
 Every depth stream has a unit, the metres per value as read, stored in the manifest as
@@ -84,9 +97,11 @@ loader = make_dataloader(ds, batch_size=64, num_workers=4)
 # batch["observation.pointcloud"] (B, 1024, 6), batch["observation.pointcloud_valid"] (B, 1024)
 ```
 
-- Intrinsics come from the depth stream's manifest entry (ROS `CameraInfo`); pass
-  `intrinsics=(fx, fy, cx, cy)` when the source has none. They are scaled if the depth image
-  is a different size from the one they were measured for.
+- Each cloud is built with the [intrinsics](#intrinsics) of its episode (from ROS `CameraInfo`);
+  pass `intrinsics=(fx, fy, cx, cy)`, for all episodes, when the source has none. If only some of
+  the episodes have none, the loader names them: pass `intrinsics=` or leave them out with
+  `episodes=`. Intrinsics are scaled if the depth image is a different size from the one they were
+  measured for.
 - A cloud with fewer valid points than `num_points` repeats points to fill up;
   `<name>_valid` is False for the repeats.
 - Sampling is seeded by `(seed, sample index)`, so a sample is the same every epoch.

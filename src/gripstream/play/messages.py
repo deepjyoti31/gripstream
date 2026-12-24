@@ -15,7 +15,7 @@ import heapq
 import io
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -62,7 +62,7 @@ class TopicSpec:
     names: list[str] | None = None  # JointState names
     sizes: list[int] | None = None  # leaf sizes of the flat vector (see ingest.ros.leaf_sizes)
     info_topic: str | None = None  # CameraInfo published next to an image topic
-    intrinsics: dict[str, Any] | None = None
+    intrinsics: dict[str, Any] | None = None  # of the first episode; others can have their own
     sample_rate: float | None = None  # audio
     # more streams that fill other fields of the same message (JointState position,
     # velocity and effort come from one topic as three streams): (stream, field) pairs
@@ -177,11 +177,18 @@ def plan_topics(
                 "of them another topic (overrides)"
             )
         used[spec.topic] = name
-        if kind in (StreamKind.CAMERA, StreamKind.DEPTH) and spec.intrinsics:
+        if kind in (StreamKind.CAMERA, StreamKind.DEPTH) and _has_intrinsics(manifest, name):
             ns = spec.topic.rsplit("/", 1)[0] or ""
             spec.info_topic = f"{ns}/camera_info"
         out.append(spec)
     return out
+
+
+def _has_intrinsics(manifest: Mapping[str, Any], name: str) -> bool:
+    """Whether any episode has intrinsics for the stream (see `GsxDataset.intrinsics`)."""
+    return bool(manifest["streams"][name].get("intrinsics")) or any(
+        (e.get("intrinsics") or {}).get(name) for e in manifest.get("episodes", [])
+    )
 
 
 def _norm(msgtype: str) -> str:
@@ -644,6 +651,10 @@ def _stream_messages(
             yield int(stamps[s]), k, b.audio(spec, data[s : s + block], int(stamps[s]))
         return
     cam_info = extra_index.get(spec.info_topic or "")
+    if cam_info is not None:  # each episode has its own intrinsics, or none
+        spec = replace(spec, intrinsics=ds.intrinsics(pos, spec.stream))
+        if spec.intrinsics is None:
+            cam_info = None
     parts = [
         (stream, fld) for stream, fld in spec.also or [] if ds.timestamps(pos, stream).shape[0] == n
     ]

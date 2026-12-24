@@ -22,7 +22,14 @@ from typing import Any
 
 import numpy as np
 
-from gripstream.export.common import StreamPlan, iter_episodes, safe_key, short_name, source_fps
+from gripstream.export.common import (
+    StreamPlan,
+    iter_episodes,
+    metadata_map,
+    safe_key,
+    short_name,
+    source_fps,
+)
 from gripstream.ingest.base import EXPORT_MAP_KEY
 from gripstream.schema import IMAGE_KINDS, Stream, StreamKind
 
@@ -97,6 +104,7 @@ def export_zarr(
     arrays: dict[str, Any] = {}
     rate = 0.0
     tasks: list[str | None] = []
+    intrinsics: list[dict[str, Any]] = []
     ends: list[int] = []
     total = 0
     for ep in iter_episodes(source):
@@ -114,6 +122,7 @@ def export_zarr(
         total += n
         ends.append(total)
         tasks.append(ep.task)
+        intrinsics.append(metadata_map(ep, "intrinsics"))
         del ep, data  # free this episode before the next one is decoded
     if plan is None:
         raise ValueError("no episodes to export")
@@ -121,7 +130,7 @@ def export_zarr(
     ea = _create(meta_g, "episode_ends", ends_arr.shape, np.int64, (max(1, len(ends)),), comp)
     if ends_arr.size:
         ea[:] = ends_arr
-    root.attrs[EXPORT_MAP_KEY] = plan.export_map(rate, tasks).to_dict()
+    root.attrs[EXPORT_MAP_KEY] = plan.export_map(rate, tasks, intrinsics).to_dict()
     return {
         "format": "zarr",
         "path": str(root_path),

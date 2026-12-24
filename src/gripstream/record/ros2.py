@@ -265,10 +265,12 @@ class RosTopicRecorder:
             self._push_metadata()
 
     def _camera_info(self, topic: str, msgtype: str, data: bytes | memoryview) -> None:
+        """Note the intrinsics of the image topics a CameraInfo is for. They may change during a
+        session, when a camera is swapped between two episodes."""
         todo = [
             (p, rank)
             for p, rank in self._info_for[topic]
-            if id(p) not in self._intrinsics or self._intrinsics[id(p)][0] > rank
+            if id(p) not in self._intrinsics or self._intrinsics[id(p)][0] >= rank
         ]
         if not todo:
             return
@@ -279,9 +281,9 @@ class RosTopicRecorder:
         from gripstream.depth import Intrinsics
 
         value = Intrinsics.from_k(list(np.asarray(k)), int(msg.width), int(msg.height)).to_dict()
-        for p, rank in todo:
-            self._intrinsics[id(p)] = (rank, value)
-        self._push_metadata()
+        if any(self._intrinsics.get(id(p)) != (rank, value) for p, rank in todo):
+            self._intrinsics.update({id(p): (rank, value) for p, rank in todo})
+            self._push_metadata()
 
     def _push_metadata(self) -> None:
         """Hand intrinsics and depth units of streams whose kind is settled to the recorder."""
