@@ -218,6 +218,10 @@ class RingCollate:
 class RingLoader(ResumableLoader):
     """Iterates a DataLoader whose collate is `RingCollate`, turning each batch into tensors.
 
+    The DataLoader's workers must persist (`persistent_workers=True`, as in `make_dataloader`).
+    When an epoch is left early, the batches still on their way then arrive as the next one
+    starts, and are dropped and free their slots. Workers that end with the epoch lose them.
+
     Tensors that came through the ring are valid as long as you hold them; the loader reuses
     a slot only after every tensor viewing it is freed. `len`, `set_epoch`, `sampler`,
     `batch_sampler` and `dataset` are forwarded; `state_dict` and `load_state_dict` save and
