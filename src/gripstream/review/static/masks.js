@@ -8,6 +8,7 @@ const Masks = {
   data: {}, // camera -> {size: [h, w], labels, objects: [{id, label, source, frames: {f: counts}}]}
   decoded: new Map(), // "cam|id|frame" -> Uint8Array (row-major h*w)
   dirty: new Map(), // "cam|id" -> Set of frames changed
+  saving: null, // the save under way, if any
   editing: false,
   camera: null,
   object: null,
@@ -190,7 +191,7 @@ function currentObject() {
 function bindPaint(o) {
   const paintAt = (ev) => {
     const obj = currentObject();
-    if (!obj || o.name !== Masks.camera) return;
+    if (!obj || o.name !== Masks.camera || Masks.saving) return; // what is being sent stays as it is
     const r = o.canvas.getBoundingClientRect();
     const [h, w] = Masks.data[o.name].size;
     const cx = (ev.clientX - r.left) / r.width * w, cy = (ev.clientY - r.top) / r.height * h;
@@ -259,7 +260,7 @@ function renderMasksCard() {
 
 function addMaskObject(label) {
   label = label.trim();
-  if (!label || !Masks.camera) return;
+  if (!label || !Masks.camera || Masks.saving) return;
   const c = S.ep.cameras[Masks.camera];
   if (!Masks.data[Masks.camera]) Masks.data[Masks.camera] = { size: [c.height, c.width], objects: [] };
   const d = Masks.data[Masks.camera];
@@ -270,34 +271,54 @@ function addMaskObject(label) {
   renderMasksCard();
 }
 
-async function saveMasks() {
-  if (!Masks.dirty.size) return;
-  const byCam = {};
-  for (const [key, frames] of Masks.dirty) {
-    const [cam, id] = key.split("|");
-    const d = Masks.data[cam];
-    const obj = d.objects.find((o) => String(o.id) === id);
-    const [h, w] = d.size;
-    const out = {};
-    for (const f of frames) {
-      const m = Masks.decoded.get(`${cam}|${id}|${f}`);
-      out[String(f)] = m && m.some((x) => x) ? maskEncode(m, h, w) : null;
-    }
-    (byCam[cam] = byCam[cam] || []).push({ id: obj.isNew ? null : obj.id, label: obj.label, frames: out, key: `${cam}|${id}` });
+function saveMasks() {
+  if (!Masks.saving) Masks.saving = sendMasks().finally(() => { Masks.saving = null; });
+  return Masks.saving;
+}
+
+// Another episode is about to be opened: edited masks are saved, as ratings and notes are. False if
+// that failed and the user would rather stay than lose them.
+async function masksLeave() {
+  if (Masks.saving) await Masks.saving;
+  if (Masks.dirty.size) await saveMasks();
+  if (Masks.dirty.size) {
+    const why = $("masks-state").textContent;
+    if (!confirm(`The masks you edited could not be saved (${why}). Leave this episode and lose them?`)) return false;
   }
+  Masks.object = null; // no more painting on this one
+  return true;
+}
+
+async function sendMasks() {
+  if (!Masks.dirty.size) return;
+  const url = `${epURL(S.pos)}/masks`;
   $("masks-state").textContent = "saving…";
   try {
+    const byCam = {};
+    for (const [key, frames] of Masks.dirty) {
+      const [cam, id] = key.split("|");
+      const d = Masks.data[cam];
+      const obj = d.objects.find((o) => String(o.id) === id);
+      const [h, w] = d.size;
+      const out = {};
+      for (const f of frames) {
+        const m = Masks.decoded.get(`${cam}|${id}|${f}`);
+        out[String(f)] = m && m.some((x) => x) ? maskEncode(m, h, w) : null;
+      }
+      (byCam[cam] = byCam[cam] || []).push({ id: obj.isNew ? null : obj.id, label: obj.label, frames: out, key: `${cam}|${id}` });
+    }
     for (const [camera, objects] of Object.entries(byCam)) {
-      const got = await api(`${epURL(S.pos)}/masks`, {
+      const got = await api(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ camera, objects: objects.map(({ key, ...o }) => o) }),
       });
       Masks.data[camera] = got.cameras[camera];
       Masks.labels = got.labels;
+      for (const held of [Masks.dirty, Masks.decoded]) { // a failure at the next camera keeps only that one's
+        for (const key of [...held.keys()]) if (key.startsWith(`${camera}|`)) held.delete(key);
+      }
     }
-    Masks.dirty.clear();
-    Masks.decoded.clear();
     if (Masks.object && !currentObject()) Masks.object = null;
     renderMasksCard();
     masksDraw();

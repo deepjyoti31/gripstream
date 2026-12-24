@@ -85,6 +85,7 @@ class _StreamIndex:
     intra: bool = False  # every packet a keyframe: frames decode on their own
     depth_step: float = 1.0  # float depth: source units per stored step
     depth_invalid: str = "zero"  # float depth: what stored 0 reads back as
+    depth_unit: float | None = None  # metres per depth value
     pix_fmt: str | None = None  # tactile FFV1 chunks: gray, gray16le or bgr0
     sample_rate: float = 0.0  # audio
     timestamp_runs: int = 0  # timestamps stored as runs of evenly spaced samples (audio)
@@ -205,6 +206,7 @@ class GsxDataset:
         self.cursor_keep = 2
         self.max_cursors = 256
         self._cursors: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
+        self._rates: dict[tuple[int, str], float] = {}  # audio rates measured from timestamps
 
     def set_video_access(self, mode: str, keep: int = 2, max_cursors: int = 256) -> None:
         """How video chunks are decoded for reads.
@@ -284,6 +286,51 @@ class GsxDataset:
 
     def episode_length(self, ep: int) -> int:
         return int(self.manifest["episodes"][ep]["length"])
+
+    def stream_lengths(self, name: str) -> list[int]:
+        """Samples of stream `name` in every episode.
+
+        The manifest's episode length is that of the longest stream (audio aside), and others
+        can have fewer samples: 10 Hz actions next to 500 Hz force-torque, or a camera that
+        recorded a few frames more than there are actions. Each stream's own length is in the
+        shard footers, which are read only if the two can differ: not when the stream's sample
+        count in norm_stats.json adds up to the episode lengths, nor when it is alone.
+        """
+        meta = self.manifest["streams"]
+        lengths = [int(e["length"]) for e in self.manifest["episodes"]]
+        framed = [s for s in meta if meta[s]["kind"] != StreamKind.AUDIO.value] or list(meta)
+        if framed == [name] or (self.norm_stats.get(name) or {}).get("count") == sum(lengths):
+            return lengths
+        return [self._stream(ep, name).length for ep in range(len(lengths))]
+
+    def depth_unit(self, ep: int, name: str) -> float | None:
+        """Metres per value of depth stream `name` in episode `ep`, or None if nothing says.
+
+        A dataset has one unit per stream, but 0.5.1 and older merged and appended to datasets
+        with another one, which only the footers of those episodes tell."""
+        unit = self._stream(ep, name).depth_unit
+        if unit is None:
+            unit = self.manifest["streams"].get(name, {}).get("depth_unit")
+        return None if unit is None else float(unit)
+
+    def sample_rate(self, ep: int, name: str) -> float:
+        """Samples per second of audio stream `name` in episode `ep` (0.0 if nothing tells).
+
+        The stream table has the rate of the first episode, and the footer of each episode its
+        own. 0.5.1 and older wrote the first one's there too: then the timestamps tell."""
+        from gripstream.sensors import audio_rate, same_rate
+
+        idx = self._stream(ep, name)
+        if idx.timestamp_runs:  # which are samples spaced at exactly this rate
+            return idx.sample_rate
+        rate = self._rates.get((ep, name))
+        if rate is None:
+            said = idx.sample_rate or self.manifest["streams"][name].get("sample_rate") or 0.0
+            rate = audio_rate(self.timestamps(ep, name))
+            if said and same_rate(said, rate):
+                rate = float(said)
+            self._rates[ep, name] = rate
+        return rate
 
     def __len__(self) -> int:
         return self.num_episodes
@@ -409,6 +456,7 @@ class GsxDataset:
             intra=bool(m.get("intra", False)),
             depth_step=float(m.get("depth_step", 1.0)),
             depth_invalid=str(m.get("depth_invalid", "zero")),
+            depth_unit=None if m.get("depth_unit") is None else float(m["depth_unit"]),
             pix_fmt=m.get("pix_fmt") if m["kind"] == StreamKind.TACTILE.value else None,
             sample_rate=float(m.get("sample_rate", 0.0)),
             timestamp_runs=int(m.get("timestamp_runs", 0)),
@@ -722,6 +770,10 @@ class GsxDataset:
             ("sample_rates", "sample_rate"),
         ):
             got = {n: s[field_name] for n, s in specs.items() if s.get(field_name) is not None}
+            if key == "depth_units":
+                got = {n: self.depth_unit(ep, n) for n in got if n in streams}
+            elif key == "sample_rates":
+                got = {n: self.sample_rate(ep, n) for n in got if n in streams}
             if got:
                 meta[key] = {n: list(v) if key == "names" else v for n, v in got.items()}
         intrinsics = {n: v for n in specs if (v := self.intrinsics(ep, n)) is not None}

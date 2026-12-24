@@ -107,11 +107,12 @@ groups = ["pick-team"]
 role = "reviewer"
 ```
 
-A dataset nobody granted you does not exist for you: it is missing from the dataset list and
-the catalog, and its URLs answer 404. Roles are worked out on every request from the config
-and the groups in the person's sign-in, so a change to the config applies after a restart
-and a change of groups at the identity provider applies at the next sign-in. The dashboard
-hides what a role cannot do; the server checks every write either way.
+A dataset nobody granted you does not exist for you: it is missing from the dataset list and the
+catalog, its evaluations included, and its URLs answer 404. In the lineage of a dataset made from
+it, it shows as "(no access)". Roles are worked out on every request from the config and the groups
+in the person's latest sign-in, which the server keeps in `known_users.json`, so a change to the
+config applies after a restart and a change of groups at the identity provider applies at the next
+sign-in. The dashboard hides what a role cannot do; the server checks every write either way.
 
 ## Audit log
 

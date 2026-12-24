@@ -21,7 +21,7 @@ image encoding or compressed format, joint names, and the sizes of the message's
 | Stream | Published as |
 |---|---|
 | camera | `sensor_msgs/Image` in its original encoding (rgb8, bgr8, mono8), or `CompressedImage` as PNG (lossless, so a recorder decodes the stored frames) |
-| depth | `Image` `16UC1` (integers) or `32FC1` (floats), plus `CameraInfo` on `<namespace>/camera_info` with the episode's intrinsics, if it has any |
+| depth | `Image`: `16UC1` for 16-bit millimetres, else `32FC1` in metres (NaN where nothing was measured); depth packed from ROS messages with the values it came in with; plus `CameraInfo` on `<namespace>/camera_info` with the episode's intrinsics, if it has any |
 | points | `PointCloud2` with x, y, z (float32) and packed `rgb` when the cloud has colour |
 | JointState streams | one `JointState` per message, with position, velocity and effort from their streams and the original joint names |
 | wrench | `WrenchStamped` (or `Wrench`) |

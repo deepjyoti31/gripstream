@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 
-from gripstream.depth import episode_intrinsics
+from gripstream.depth import episode_intrinsics, same_unit
 from gripstream.ingest.base import ExportMap
 from gripstream.schema import Episode, Stream, StreamKind
 
@@ -153,9 +153,16 @@ class StreamPlan:
         if missing:
             raise ValueError(f"episode {ep.index}: missing streams {missing} found in episode 0")
         grid = episode_grid(ep, fps)
+        units = metadata_map(ep, "depth_units")
         out: dict[str, npt.NDArray[Any]] = {}
         for name, p in self.streams.items():
             s = ep.streams[name]
+            unit, first = units.get(name), p.info.get("depth_unit")
+            if not same_unit(unit, first):  # only in datasets that 0.5.1 and older mixed
+                raise ValueError(
+                    f"episode {ep.index}, {name}: {unit:g} m per value, {first:g} in episode 0; "
+                    "export the episodes in each unit on their own (gripstream subset)"
+                )
             if tuple(s.data.shape[1:]) != p.shape:
                 raise ValueError(
                     f"episode {ep.index}, {name}: sample shape {tuple(s.data.shape[1:])}, "

@@ -18,6 +18,7 @@ from gripstream.influence import (  # noqa: E402
     gradient_scores,
     influence_scores,
     load_influence,
+    load_probe_data,
     lowest,
     per_sample_grads,
     score_dataset,
@@ -216,3 +217,53 @@ def test_score_with_target(tmp_path: Path) -> None:
     eps = report["episodes"]
     assert min(eps, key=lambda p: eps[p]["score"]) == "4"
     assert json.loads(json.dumps(report))["model"]["kind"] == "custom"
+
+
+def _shifted(out: Path, first: int, offset: float = 0.0, num_dims: int = 3) -> Path:
+    """Two episodes whose actions are twice their states, plus `offset` in the first action."""
+    from gripstream.format import pack
+    from gripstream.schema import Episode, Stream, StreamKind
+
+    eps = []
+    for i in range(first, first + 2):
+        rng = np.random.default_rng(i)
+        state = np.cumsum(rng.normal(0, 0.1, (60, num_dims)), axis=0).astype(np.float32)
+        state[:, -1] = 0.25  # a joint that never moves
+        action = 2 * state
+        action[:, 0] += offset
+        t = np.arange(60) / 30.0
+        streams = {
+            "observation.state": Stream("observation.state", StreamKind.STATE, state, t),
+            "action": Stream("action", StreamKind.ACTION, action, t),
+        }
+        eps.append(Episode(i, streams))
+    pack(eps, out)
+    return out
+
+
+def test_held_out_dataset_is_on_the_scale_of_the_training_data(tmp_path: Path) -> None:
+    cfg = ProbeConfig(steps=300, batch_size=64, image_size=0, horizon=2, hidden=32)
+    train = _shifted(tmp_path / "train", 0)
+    data = load_probe_data(train, cfg)
+    assert abs(float(data.target.mean())) < 1e-3
+    same = load_probe_data(train, cfg, like=data)
+    np.testing.assert_array_equal(same.state, data.state)
+    np.testing.assert_array_equal(same.target, data.target)
+    moved = load_probe_data(_shifted(tmp_path / "moved", 0, offset=5.0), cfg, like=data)
+    assert data.target_scale is not None
+    spread = data.target_scale[1][0]
+    np.testing.assert_allclose((moved.target - data.target)[0, 0], 5.0 / spread[0], rtol=1e-4)
+    np.testing.assert_allclose(moved.target[:, 1], data.target[:, 1], atol=1e-5)
+    assert spread[2] == 1.0  # the joint that never moves: other values are not blown up
+
+    # the held-out loss sees that the actions of the other dataset are elsewhere
+    def loss(held: Path) -> float:
+        report = score_dataset(train, cfg, heldout_root=held)
+        return float(report["folds"][0]["heldout_loss"])
+
+    near = loss(train)
+    assert loss(tmp_path / "moved") > near + 10 * near
+
+    wide = _shifted(tmp_path / "wide", 4, num_dims=4)
+    with pytest.raises(ValueError, match="4 state values per sample, 3 in the training data"):
+        load_probe_data(wide, cfg, like=data)

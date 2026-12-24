@@ -39,6 +39,10 @@ Elsewhere integers are taken as millimetres and floats are guessed from their va
 median above 30 means millimetres (Stanford RoboCook stores float millimetres), else metres.
 Override it with `--depth-unit` (or `PackOptions(depth_unit=...)`) when the guess is wrong.
 
+A dataset has one unit per depth stream. `--append` and `merge` refuse episodes in another one;
+keep those in a dataset of their own and train on both with `MixtureDataset`, which returns metres
+for each.
+
 ## Packing
 
 Depth is packed as 16-bit FFV1 frames, lossless and every frame a keyframe, so a random read

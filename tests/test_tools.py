@@ -236,3 +236,53 @@ def test_cli_tools(packed: Path, tmp_path: Path) -> None:
     assert r.exit_code == 2
     r = runner.invoke(app, ["verify", str(tmp_path / "m")])
     assert r.exit_code == 0, r.stdout
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_overwrite_never_deletes_a_source(packed: Path, tmp_path: Path) -> None:
+    """An output folder that holds the source, or lies among its shards, is refused."""
+    before = _tree(packed)
+    link = tmp_path / "link"
+    link.symlink_to(packed)
+    for out in (packed, link, packed.parent, packed / "shards", packed / "shards" / "x"):
+        with pytest.raises(ValueError, match="the output folder"):
+            subset(packed, out, [0], overwrite=True)
+    assert _tree(packed) == before
+    r = CliRunner().invoke(app, ["subset", str(packed), "-o", str(tmp_path), "--overwrite"])
+    assert r.exit_code != 0 and _tree(packed) == before
+    assert subset(packed, packed / "picks", [0], overwrite=True)["num_episodes"] == 1
+
+
+def test_a_failed_overwrite_leaves_the_old_output(
+    packed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, other = tmp_path / "out", tmp_path / "other"
+    subset(packed, out, [1, 2])
+    (out / "README.md").write_text("mine")
+    before = _tree(out)
+    eps = [make_episode(0, num_frames=9, image_size=(16, 16))]
+    pack(eps, other, OPTS, name="other")
+    with pytest.raises(ValueError, match="shape"):  # refused before anything is deleted
+        merge([packed, other], out, overwrite=True)
+    assert _tree(out) == before
+
+    def stop(k: int) -> None:
+        assert _tree(out).items() >= before.items()  # the old dataset is there while it runs
+        if k == 2:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        subset(packed, out, [0, 3, 4], overwrite=True, progress=stop)
+    assert _tree(out) == before
+    m = subset(packed, out, [0, 3, 4], overwrite=True)
+    assert m["name"] == "out" and sorted(p.name for p in out.iterdir()) == [
+        "manifest.json",
+        "norm_stats.json",
+        "shards",
+    ]
+    ds, src = GsxDataset(out), GsxDataset(packed)
+    for new, old in enumerate([0, 3, 4]):
+        _same_episode(src, old, ds, new)

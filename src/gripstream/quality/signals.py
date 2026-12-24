@@ -3,11 +3,13 @@
 Cameras are reduced to a few numbers per frame (grey-level motion, mean, std) as soon as they
 are read, so checking a dataset never holds more than one chunk of decoded video at a time.
 Low-dim streams are kept whole: they are small, and some checks need dataset-wide percentiles.
+Tactile frames and audio are not small, and the signals of every episode of a dataset or of a
+recording session are held at once: only their samples with NaN or inf are noted.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,11 +17,13 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.frames import iter_windows, window_frames
-from gripstream.schema import IMAGE_KINDS, Episode, StreamKind
+from gripstream.schema import IMAGE_KINDS, LOWDIM_KINDS, Episode, StreamKind
 
 F64 = npt.NDArray[np.float64]
+Mask = npt.NDArray[np.bool_]
 _LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
 CAMERA_CHUNK = 128  # frames decoded at a time when reading cameras from a packed dataset
+_NOTED_KINDS = (StreamKind.TACTILE, StreamKind.AUDIO)  # see `EpisodeSignals.non_finite`
 
 
 @dataclass
@@ -115,6 +119,73 @@ class _DepthReducer:
 
 
 @dataclass
+class _Runs:
+    """Timestamps of a steady stream: runs of evenly spaced samples, as the first sample of each
+    (`starts`) and the times of its first and last."""
+
+    starts: npt.NDArray[np.int64]
+    first: F64
+    last: F64
+    samples: int
+
+    EVEN = 0.01  # steps this close to the median one, as a share of it, are the same
+    LONGEST = 65536  # samples per run, so that a clock that drifts is followed
+
+    @classmethod
+    def of(cls, ts: F64) -> _Runs | None:
+        """None if it would take more than a run per 64 samples."""
+        n = ts.shape[0]
+        steps = np.diff(ts)
+        if n < 64 or (step := float(np.median(steps))) <= 0:
+            return None
+        breaks = np.flatnonzero(np.abs(steps - step) > cls.EVEN * step) + 1
+        starts = np.union1d(np.arange(0, n, cls.LONGEST), breaks).astype(np.int64)
+        if len(starts) > n // 64:
+            return None
+        return cls(starts, ts[starts], ts[np.append(starts[1:], n) - 1], n)
+
+    def times(self) -> F64:
+        out = np.empty(self.samples, dtype=np.float64)
+        stops = np.append(self.starts[1:], self.samples)
+        for a, b, t0, t1 in zip(self.starts, stops, self.first, self.last, strict=True):
+            out[a:b] = np.linspace(t0, t1, b - a)
+        return out
+
+
+class Timestamps(Mapping[str, F64]):
+    """The timestamps of every stream. Audio has one per PCM sample, 20 MB a minute, so those are
+    kept as runs of evenly spaced samples and written out when they are asked for. That keeps
+    every gap and repeat, and drops jitter below a hundredth of a sample."""
+
+    def __init__(self) -> None:
+        self._kept: dict[str, F64 | _Runs] = {}
+
+    def add(self, name: str, ts: npt.NDArray[Any], kind: StreamKind) -> None:
+        full: F64 = np.asarray(ts, dtype=np.float64)
+        self._kept[name] = (_Runs.of(full) if kind is StreamKind.AUDIO else None) or full
+
+    def __getitem__(self, name: str) -> F64:
+        kept = self._kept[name]
+        return kept.times() if isinstance(kept, _Runs) else kept
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._kept)
+
+    def __len__(self) -> int:
+        return len(self._kept)
+
+    def samples(self, name: str) -> int:
+        kept = self._kept[name]
+        return kept.samples if isinstance(kept, _Runs) else int(kept.shape[0])
+
+    def end(self, name: str) -> float:
+        """Time of the last sample (0.0 without any)."""
+        kept = self._kept[name]
+        last = kept.last if isinstance(kept, _Runs) else kept
+        return float(last[-1]) if last.size else 0.0
+
+
+@dataclass
 class EpisodeSignals:
     """Everything the checks need from one episode."""
 
@@ -122,20 +193,31 @@ class EpisodeSignals:
     index: int  # the source's episode index
     task: str | None
     kinds: dict[str, StreamKind]
-    timestamps: dict[str, F64]
+    timestamps: Timestamps
     lowdim: dict[str, F64] = field(default_factory=dict)  # float (T, D), state/action/other
     cameras: dict[str, CameraSignal] = field(default_factory=dict)
     depth: dict[str, DepthSignal] = field(default_factory=dict)
     names: dict[str, list[str]] = field(default_factory=dict)  # per-dim names when known
+    # tactile and audio samples (T,) with NaN or inf, for the streams that have any
+    non_finite: dict[str, Mask] = field(default_factory=dict)
 
     @property
     def length(self) -> int:
-        return max((ts.shape[0] for ts in self.timestamps.values()), default=0)
+        """Samples of the longest stream. Audio, with one per PCM sample, only counts if there is
+        nothing else, as in the manifest."""
+        framed = [n for n in self.timestamps if self.kinds[n] is not StreamKind.AUDIO]
+        return max((self.timestamps.samples(n) for n in framed or self.timestamps), default=0)
 
     @property
     def duration_s(self) -> float:
-        ends = [float(ts[-1]) for ts in self.timestamps.values() if ts.size]
-        return max(ends) if ends else 0.0
+        return max((self.timestamps.end(n) for n in self.timestamps), default=0.0)
+
+
+def _non_finite(windows: Iterable[npt.NDArray[Any]]) -> Mask | None:
+    """Which samples hold NaN or inf, or None if none does."""
+    parts = [~np.isfinite(w).reshape(len(w), -1).all(axis=1) for w in windows if len(w)]
+    bad: Mask = np.concatenate(parts) if parts else np.zeros(0, dtype=bool)
+    return bad if bad.any() else None
 
 
 def _as_2d(data: npt.NDArray[Any]) -> F64 | None:
@@ -198,18 +280,20 @@ def _plain_signals(episode: Episode, names: dict[str, list[str]] | None) -> Epis
         index=episode.index,
         task=episode.task,
         kinds={n: s.kind for n, s in episode.streams.items()},
-        timestamps={
-            n: np.asarray(s.timestamps, dtype=np.float64) for n, s in episode.streams.items()
-        },
+        timestamps=Timestamps(),
         names=dict(names or _names_from_metadata(episode.metadata)),
     )
     for name, s in episode.streams.items():
-        if s.kind in (*IMAGE_KINDS, StreamKind.POINTS):
-            continue  # points are large and unstructured: only their timestamps are checked
-        else:
+        sig.timestamps.add(name, s.timestamps, s.kind)
+        if s.kind in LOWDIM_KINDS:
             arr = _as_2d(s.data)
             if arr is not None:
                 sig.lowdim[name] = arr
+        elif s.kind in _NOTED_KINDS and s.data.dtype.kind == "f":
+            bad = _non_finite(iter_windows(s.data, window_frames(s.data, 65536)))
+            if bad is not None:
+                sig.non_finite[name] = bad
+        # points are large and unstructured: only their timestamps are checked
     return sig
 
 
@@ -223,7 +307,7 @@ def from_gsx(ds: Any, position: int, video: bool = True) -> EpisodeSignals:
         index=int(info["index"]),
         task=info.get("task"),
         kinds={},
-        timestamps={},
+        timestamps=Timestamps(),
         names={
             n: list(s["names"]) for n, s in manifest_streams.items() if s.get("names") is not None
         },
@@ -231,8 +315,8 @@ def from_gsx(ds: Any, position: int, video: bool = True) -> EpisodeSignals:
     for name in footer["streams"]:
         idx = ds._stream(position, name)
         sig.kinds[name] = idx.kind
-        sig.timestamps[name] = np.asarray(ds.timestamps(position, name), dtype=np.float64)
-        if idx.kind in (StreamKind.CAMERA, StreamKind.DEPTH):
+        sig.timestamps.add(name, ds.timestamps(position, name), idx.kind)
+        if idx.kind in IMAGE_KINDS:
             if video:
                 n = idx.length
                 parts = (
@@ -243,12 +327,14 @@ def from_gsx(ds: Any, position: int, video: bool = True) -> EpisodeSignals:
                     sig.cameras[name] = CameraSignal.from_frames(parts)
                 else:
                     sig.depth[name] = DepthSignal.from_frames(parts)
-        elif idx.kind is StreamKind.POINTS:
-            continue
-        else:
+        elif idx.kind in LOWDIM_KINDS:
             arr = _as_2d(ds.read(position, name))
             if arr is not None:
                 sig.lowdim[name] = arr
+        elif idx.kind in _NOTED_KINDS and np.dtype(idx.dtype).kind == "f":
+            bad = _non_finite(ds.windows(position, name))
+            if bad is not None:
+                sig.non_finite[name] = bad
     return sig
 
 

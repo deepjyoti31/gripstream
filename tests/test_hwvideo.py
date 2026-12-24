@@ -152,6 +152,27 @@ def test_pack_cli_refuses_jetson_where_it_cannot(
     assert res.exit_code == 0, res.output
 
 
+@pytest.mark.parametrize("encoder", ["jetson", "auto"])
+def test_pack_cli_picks_a_codec_the_jetson_can_encode(
+    encoder: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from typer.testing import CliRunner
+
+    from gripstream.cli import app
+    from gripstream.testing.lerobot_fake import write_fake_lerobot
+
+    def no_board(*a: object, **k: object) -> list[bytes]:
+        raise HwVideoError("no board here")  # the CPU encodes the chunk instead
+
+    monkeypatch.setattr(hwvideo, "hw_support", lambda codec, profile=None: None)
+    monkeypatch.setattr(hwvideo, "encode_chunks", no_board)
+    src = write_fake_lerobot(tmp_path / "src", version="v3.0", num_episodes=1)
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, ["pack", str(src), "-o", str(out), "--encoder", encoder])
+    assert res.exit_code == 0, res.output
+    assert json.loads((out / "manifest.json").read_text())["pack"]["codec"] == "h264"
+
+
 def test_writer_falls_back_to_cpu(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A failing hardware encoder costs nothing but time: the chunks are encoded on the CPU."""
     from gripstream.format import pack

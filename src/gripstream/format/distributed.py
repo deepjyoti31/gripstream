@@ -20,12 +20,12 @@ machine, or a shared file system such as NFS or Lustre on a cluster). Each one l
 
 Killing a worker therefore loses only its open unit: the attempt folder is discarded and the
 unit is claimed again. A unit that fails `max_attempts` times is left for the user (the merge
-reports it). When every unit is committed, `merge` moves the unit shards into `<out>/shards/`
-in unit order, writes one manifest with episodes in source order, recomputes norm stats over
-all episodes and removes the plan folder. Episodes are encoded exactly as a single-process
-pack encodes them, so the dataset fingerprint is the same (with H.265 only if all workers run on
-one type of CPU: its chunks name the CPU features used). Shard boundaries differ: each unit's
-last shard ends where the unit ends.
+reports it), and gets as many attempts again when the pack is resumed. When every unit is
+committed, `merge` moves the unit shards into `<out>/shards/` in unit order, writes one manifest
+with episodes in source order, recomputes norm stats over all episodes and removes the plan
+folder. Episodes are encoded exactly as a single-process pack encodes them, so the dataset
+fingerprint is the same (with H.265 only if all workers run on one type of CPU: its chunks name
+the CPU features used). Shard boundaries differ: each unit's last shard ends where the unit ends.
 
 Backends: "local" starts worker subprocesses on this machine and restarts any that die;
 "slurm" writes and submits an sbatch array job (one task per worker) and a merge job that runs
@@ -54,7 +54,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gripstream.format.writer import DatasetWriter, PackOptions, pack_episodes
+from gripstream.format.writer import (
+    DatasetWriter,
+    PackOptions,
+    clear_dataset,
+    pack_episodes,
+)
 from gripstream.frames import FrameCountError
 
 PLAN_DIR = ".gripstream-pack"
@@ -211,8 +216,10 @@ def create_plan(
     read_ahead: int = 1,
     threads_per_worker: int | None = None,
     reader: Any = None,
+    on_replace: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
-    """Set up a fresh distributed pack in `out` (an old dataset there is replaced)."""
+    """Set up a fresh distributed pack in `out` (an old dataset there is replaced, and
+    `on_replace` called, as in `pack_reader`)."""
     out = Path(out)
     opts = options or PackOptions()
     reader = reader if reader is not None else spec.open()
@@ -221,9 +228,7 @@ def create_plan(
         raise ValueError(f"{spec.source}: no episodes to pack")
     # a fresh pack replaces whatever was in the folder
     shutil.rmtree(plan_dir(out), ignore_errors=True)
-    (out / "manifest.json").unlink(missing_ok=True)
-    for f in (out / "shards").glob("shard-*.gsx") if (out / "shards").exists() else []:
-        f.unlink()
+    clear_dataset(out, on_replace)
     pdir = plan_dir(out)
     for sub in ("units", "claims"):
         (pdir / sub).mkdir(parents=True, exist_ok=True)
@@ -307,11 +312,21 @@ def release_claims(out: str | Path, pid: int, host: str | None = None) -> list[i
 
 
 def _attempts(out: str | Path) -> dict[int, int]:
+    """How often each unit was started since the pack was last resumed. Resuming gives units that
+    were given up on their attempts back: what stopped them (a full disk, a source that was
+    offline, workers that were stopped) may have been put right."""
     counts: dict[int, int] = {}
     for e in read_events(out):
-        if e.get("event") == "start":
+        if e.get("event") == "resume":
+            counts.clear()
+        elif e.get("event") == "start":
             counts[int(e["unit"])] = counts.get(int(e["unit"]), 0) + 1
     return counts
+
+
+def _starts(out: str | Path) -> list[dict[str, Any]]:
+    """Every start of a unit, those from before a resume included."""
+    return [e for e in read_events(out) if e.get("event") == "start"]
 
 
 def claim_next(
@@ -370,7 +385,7 @@ def _fault(u: int, done: int, out: str | Path) -> None:
         return
     kv = dict(part.split("=", 1) for part in spec.split(",") if "=" in part)
     if int(kv.get("unit", -1)) == u and int(kv.get("after", 0)) == done:
-        if _attempts(out).get(u, 0) <= 1:
+        if sum(int(e["unit"]) == u for e in _starts(out)) <= 1:
             os.kill(os.getpid(), signal.SIGKILL)
 
 
@@ -486,15 +501,13 @@ def status(out: str | Path) -> dict[str, Any]:
         "episodes_done": done_eps,
         "running": sorted(claims),
         "failed": failed,
-        "attempts": int(sum(attempts.values())),
+        "attempts": len(_starts(out)),
         "last_errors": errors[-5:],
     }
 
 
 def merge(out: str | Path, *, keep_plan: bool = False) -> dict[str, Any]:
     """Combine the committed units into one dataset in `out`. Safe to run again if stopped."""
-    from gripstream.format.reader import GsxDataset
-
     out = Path(out)
     plan = load_plan(out)
     n = len(plan["units"])
@@ -530,9 +543,8 @@ def merge(out: str | Path, *, keep_plan: bool = False) -> dict[str, Any]:
                 raise FileNotFoundError(f"{src}: shard of unit {u} is missing")
             shards.append({**sh, "file": f"shards/{dst.name}"})
         episodes.extend({**e, "shard": base + int(e["shard"])} for e in m["episodes"])
-    events = read_events(out)
-    starts = sum(1 for e in events if e.get("event") == "start")
-    workers = sorted({str(e.get("worker")) for e in events if e.get("event") == "start"})
+    starts = _starts(out)
+    workers = {str(e.get("worker")) for e in starts}
     w = DatasetWriter(out, opts, plan["name"])
     w.source_format = plan.get("source_format")
     w._streams = streams
@@ -548,18 +560,13 @@ def merge(out: str | Path, *, keep_plan: bool = False) -> dict[str, Any]:
             "backend": plan.get("backend"),
             "workers": len(workers),
             "units": n,
-            "attempts": starts,
-            "lost_units": max(0, starts - n),
+            "attempts": len(starts),
+            "lost_units": max(0, len(starts) - n),
         },
     }
     w._closed = True
     w._write(in_progress=True)  # readable now, so stats can be read back
-    ds = GsxDataset(out, cache_bytes=0)
-    stat_names = [k for k, sp in (streams or {}).items() if sp["kind"] in ("state", "action")]
-    for ep in range(len(episodes)):
-        for k in stat_names:
-            w._stats.add_array(k, ds.read(ep, k))
-    ds.close()
+    w._stats_from_disk()
     manifest = w._write(in_progress=False)
     if not keep_plan:
         shutil.rmtree(plan_dir(out), ignore_errors=True)
@@ -737,13 +744,15 @@ def pack_distributed(
     submit: bool = True,
     ray_address: str | None = None,
     reader: Any = None,
+    on_replace: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
     """Pack `spec` into `out` on `workers` processes. Returns the manifest ("local", "ray")
     or the submitted job ids ("slurm": the merge job writes the manifest).
 
-    resume: carry on with an existing plan in `out` (units already packed are kept); without
-    it any earlier pack in `out` is replaced. threads_per_worker: encoder threads per worker
-    (local default: CPUs divided by workers; elsewhere the CPUs each worker is given).
+    resume: carry on with an existing plan in `out` (units already packed are kept, and units
+    that were given up on get all their attempts again); without it any earlier pack in `out` is
+    replaced, and `on_replace` called as in `pack_reader`. threads_per_worker: encoder threads
+    per worker (local default: CPUs divided by workers; elsewhere the CPUs each worker is given).
     """
     if backend not in BACKENDS:
         raise ValueError(f"unknown backend {backend!r}; expected one of {', '.join(BACKENDS)}")
@@ -767,6 +776,7 @@ def pack_distributed(
             plan["threads_per_worker"] = threads_per_worker or max(1, _threads() // workers)
             plan["backend"], plan["workers"] = backend, workers
             _write_json(plan_dir(out) / "plan.json", plan)
+        _log(out, "resume", backend=backend, workers=workers)
     else:
         if backend == "local" and threads_per_worker is None:
             threads_per_worker = max(1, _threads() // workers)
@@ -781,6 +791,7 @@ def pack_distributed(
             read_ahead=read_ahead,
             threads_per_worker=threads_per_worker,
             reader=reader,
+            on_replace=on_replace,
         )
     if backend == "slurm":
         if not submit:

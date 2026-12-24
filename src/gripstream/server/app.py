@@ -11,7 +11,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +39,7 @@ class SsoUser:
     email: str = ""
     disabled: bool = False
     created: str = ""
+    sub: str = ""  # the identity provider's id of the account
 
     @property
     def is_admin(self) -> bool:
@@ -87,8 +88,9 @@ class SessionSigner:
 
 
 class KnownUsers:
-    """People who signed in at least once (`STATE_DIR/known_users.json`), for display names,
-    queue assignees and the admin's user list. Roles come from the policy, not from here."""
+    """People who signed in at least once (`STATE_DIR/known_users.json`), with what the identity
+    provider said about them the last time: their groups, which the policy turns into roles, and
+    names for display, queue assignees and the admin's user list."""
 
     def __init__(self, state_dir: Path) -> None:
         self.path = state_dir / "known_users.json"
@@ -104,6 +106,7 @@ class KnownUsers:
                     tuple(u.get("groups", [])),
                     u.get("email", ""),
                     created=u.get("first_login", ""),
+                    sub=u.get("sub", ""),
                 )
                 self.last[name] = u.get("last_login", "")
 
@@ -118,6 +121,7 @@ class KnownUsers:
                 who.groups,
                 who.email,
                 created=old.created if old else now,
+                sub=who.sub,
             )
             self.last[who.name] = now
             out = {
@@ -125,6 +129,7 @@ class KnownUsers:
                     "display": u.display,
                     "groups": list(u.groups),
                     "email": u.email,
+                    "sub": u.sub,
                     "first_login": u.created,
                     "last_login": self.last.get(n, ""),
                 }
@@ -171,19 +176,20 @@ class OnPremApp(ReviewApp):
     # -- identities and roles ------------------------------------------------------------------
 
     def session_cookie(self, who: Identity) -> str:
-        return self.signer.sign("session", asdict(who), self.cfg.session_hours * 3600)
+        """Says who is signed in, and no more: with a few dozen groups in it a cookie passes the
+        4096 bytes that browsers take. The rest is kept here (`KnownUsers.seen`)."""
+        body = {"name": who.name, "sub": who.sub}
+        return self.signer.sign("session", body, self.cfg.session_hours * 3600)
 
     def identity(self, cookie: str) -> Identity | None:
+        """Who a session cookie belongs to, with the groups of their latest sign-in."""
         body = self.signer.verify("session", cookie)
-        if body is None:
+        user = None if body is None else self.users.get(str(body["name"]))
+        if body is None or user is None:
             return None
-        return Identity(
-            name=str(body["name"]),
-            display=str(body.get("display", "")),
-            email=str(body.get("email", "")),
-            groups=tuple(body.get("groups", [])),
-            sub=str(body.get("sub", "")),
-        )
+        if user.sub and body.get("sub") != user.sub:  # the name has gone to another account
+            return None
+        return Identity(user.name, user.display, user.email, user.groups, user.sub)
 
     def roles(self, who: Identity) -> dict[str, str]:
         return self.policy.roles(who, list(self.datasets))
@@ -291,7 +297,28 @@ class OnPremApp(ReviewApp):
         vis = self._visible_ids()
         if vis is not None:
             out["datasets"] = [d for d in out["datasets"] if d.get("review_id") in vis]
+            for d in out["datasets"]:
+                d.pop("lineage", None)  # names the datasets it was made from: catalog_lineage()
             out["summary"] = _summary(out["summary"], out["datasets"])
+        return out
+
+    def catalog_lineage(self) -> dict[str, Any]:
+        vis = self._visible_ids()
+        if vis is None:
+            return super().catalog_lineage()
+        cat, ids = self._need_catalog(), self._review_ids()
+        ds = cat.datasets()
+        shown = {d["location"] for d in ds if ids.get(d["location"]) in vis}
+        return _hide_parents(cat.lineage(shown), [d for d in ds if d["location"] not in shown])
+
+    def catalog_evals(self) -> dict[str, Any]:
+        out = super().catalog_evals()
+        vis = self._visible_ids()
+        if vis is not None:
+            out["runs"] = [r for r in out["runs"] if r["review_id"] in vis]
+            for r in out["runs"]:
+                if r["train_dataset"] and r["train_dataset"]["review_id"] not in vis:
+                    r["train_dataset"] = None  # as if it were not catalogued
         return out
 
     def catalog_search(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -320,6 +347,48 @@ class OnPremApp(ReviewApp):
         if not hits:
             raise ValueError("the search found no episodes")
         return q, hits, opts
+
+
+def _hide_parents(graph: dict[str, Any], hidden: list[dict[str, Any]]) -> dict[str, Any]:
+    """A lineage graph without the names and places of `hidden` datasets, nor what they were made
+    from. That something was made from one of them stays visible."""
+    prints = {d["fingerprint"] for d in hidden if d["fingerprint"]}
+    names = {d["name"] for d in hidden} | {Path(d["location"]).name for d in hidden}
+    nodes = {n["id"]: n for n in graph["nodes"]}
+
+    def is_hidden(n: dict[str, Any]) -> bool:
+        if n["catalogued"] or n["source"]:  # one of theirs, or raw data that is no dataset
+            return False
+        # one that has changed since is not found by its fingerprint, but by the name of its folder
+        return n["id"] in prints or n["name"] in names or Path(n["location"]).name in names
+
+    parents: dict[str, list[dict[str, Any]]] = {}
+    for e in graph["edges"]:
+        parents.setdefault(e["to"], []).append(e)
+    out: dict[str, dict[str, Any]] = {}
+    edges = []
+    todo = [n["id"] for n in graph["nodes"] if n["catalogued"]]
+    label: dict[str, str] = {}
+    while todo:
+        key = todo.pop(0)
+        if key in out:
+            continue
+        out[key] = nodes[key]
+        for e in parents.get(key, []):
+            start = e["from"]
+            if is_hidden(nodes[start]):
+                start = label.setdefault(start, f"hidden-{len(label) + 1}")
+                out[start] = {
+                    "id": start,
+                    "name": "(no access)",
+                    "location": "",
+                    "catalogued": False,
+                    "source": False,
+                }
+            else:
+                todo.append(start)
+            edges.append({**e, "from": start})
+    return {"nodes": list(out.values()), "edges": edges}
 
 
 def _summary(full: dict[str, Any], dsets: list[dict[str, Any]]) -> dict[str, Any]:

@@ -16,7 +16,7 @@ The pieces, each usable on its own around a `Recorder` and its `EpisodeControl`:
   and stops the open one below half of that.
 - `StatusServer`: a small page and `GET /status` (JSON) on `--status-port`; `POST
   /command` with `start`, `stop`, `discard`, `save` drives the recorder (only from the
-  same machine unless a token is set).
+  same machine, and not from other sites' pages there, unless a token is set).
 - `systemd_unit`: the unit file that starts the service at boot.
 
 Everything is standard library except the upload targets' own libraries (fsspec, or
@@ -28,8 +28,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
+import socket
 import struct
 import sys
 import threading
@@ -38,6 +40,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from gripstream.record.control import EpisodeControl
 from gripstream.record.recorder import SPILL_DIR, Recorder
@@ -516,13 +519,34 @@ load();setInterval(load,2000);
 </script></body></html>"""
 
 
+def from_this_machine(client: str, headers: Any) -> bool:
+    """Whether a command without a token comes from this machine, and not from the page of some
+    other site that is open in a browser here.
+
+    Browsers let every page send a POST to localhost, but they name its origin. A page that had
+    its own host name point here (DNS rebinding) shows in the Host header instead. Scripts and
+    `curl` send no origin."""
+    if client not in ("127.0.0.1", "::1"):
+        return False
+    host = (headers.get("Host") or "").strip().lower()
+    own = socket.gethostname().lower()
+    name = re.sub(r":\d+$", "", host)
+    if name not in ("", "localhost", "127.0.0.1", "[::1]", own, f"{own}.local"):
+        return False
+    origin = headers.get("Origin")
+    if origin is not None and urlsplit(origin).netloc.lower() != host:
+        return False
+    return headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")
+
+
 class StatusServer:
     """`GET /` (a page), `GET /status` (JSON) and `POST /command` for a running recorder.
 
-    Commands are accepted from the same machine, or from anywhere when `token` is set and
-    sent along ({"command": "save", "token": "..."}). With an `OperatorApp`, `/` is the
-    operator app, `/info` the plain status page, and `GET /preview/<stream>` returns a camera
-    preview (it also needs the token as `?token=` when one is set).
+    Commands are accepted from the same machine (`from_this_machine`: from its scripts and from
+    this page, not from other web pages), or from anywhere when `token` is set and sent along
+    ({"command": "save", "token": "..."}). With an `OperatorApp`, `/` is the operator app, `/info`
+    the plain status page, and `GET /preview/<stream>` returns a camera preview (it also needs the
+    token as `?token=` when one is set).
     """
 
     def __init__(
@@ -596,14 +620,18 @@ class StatusServer:
                 try:
                     body = json.loads(self.rfile.read(n) or b"{}")
                 except ValueError:
-                    self._json(400, {"ok": False, "message": "body is not JSON"})
+                    body = None
+                if not isinstance(body, dict):
+                    self._json(400, {"ok": False, "message": "send a JSON object"})
                     return
-                local = self.client_address[0] in ("127.0.0.1", "::1")
-                if server.token is not None:
-                    allowed = body.get("token") == server.token
-                else:
-                    allowed = local
-                if not allowed:
+                if server.token is None:
+                    if not from_this_machine(self.client_address[0], self.headers):
+                        why = (
+                            "only scripts and this page on the recorder's machine may send commands"
+                        )
+                        self._json(403, {"ok": False, "message": f"{why}; elsewhere set a token"})
+                        return
+                elif body.get("token") != server.token:
                     self._json(403, {"ok": False, "message": "commands need the token"})
                     return
                 cmd = str(body.get("command", ""))

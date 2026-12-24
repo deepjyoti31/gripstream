@@ -615,8 +615,8 @@ class Recorder:
             (p for p in self.spill.iterdir() if p.is_dir() and _EP_RE.match(p.name)),
             key=lambda p: int(_EP_RE.match(p.name).group(1)),  # type: ignore[union-attr]
         )
-        if (self.spill / TAKES_DIR).is_dir():
-            for f in (self.spill / TAKES_DIR).iterdir():
+        for kept in (TAKES_DIR, "rejected", "failed"):  # what they hold keeps its number
+            for f in (self.spill / kept).glob("episode-*"):
                 m = _EP_RE.match(f.name)
                 if m:
                     self._next = max(self._next, int(m.group(1)) + 1)
@@ -1032,8 +1032,10 @@ class Recorder:
     def _set_aside(self, folder: Path, status: str, reason: str, info: EpisodeInfo | None) -> None:
         dest = self.spill / status / folder.name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            shutil.rmtree(dest)
+        copies = 1
+        while dest.exists():  # another recording with this number: it stays
+            copies += 1
+            dest = dest.with_name(f"{folder.name}-{copies}")
         shutil.move(str(folder), str(dest))
         (dest / "reason.txt").write_text(reason + "\n")
         if info is None:

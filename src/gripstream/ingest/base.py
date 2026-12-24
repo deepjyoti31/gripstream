@@ -60,6 +60,18 @@ class Reader(ABC):
         return spec
 
 
+def rgb_channels(frames: npt.NDArray[Any]) -> npt.NDArray[Any]:
+    """Camera frames (T, H, W, C) with the three channels a dataset stores: grey ones, with one
+    channel or as (T, H, W), are repeated, and the alpha channel of RGBA ones is left out."""
+    if frames.ndim == 3:
+        frames = frames[..., None]
+    if frames.shape[-1] == 1:
+        return np.repeat(frames, 3, axis=-1)
+    if frames.shape[-1] == 4:
+        return np.ascontiguousarray(frames[..., :3])
+    return frames
+
+
 @dataclass
 class ExportMap:
     """The stream map that `gripstream export` embeds in an HDF5, Zarr or RLDS export.

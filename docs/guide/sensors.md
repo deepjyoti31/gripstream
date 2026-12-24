@@ -61,10 +61,16 @@ Every sensor is sampled at the anchor stream's timestamps like any other stream:
 takes the sample nearest to each requested time, so each sensor is within one of its own
 sample periods of the anchor frame.
 
-Audio comes as a window instead of one sample: `audio_window` seconds (default one anchor
-period) ending at the sample nearest the frame time, as float32 `(samples, channels)` in
-[-1, 1] (integers are divided by their full range), with `<name>_is_pad` marking samples
-before the start of the episode.
+Audio comes as a window instead of one sample: `audio_window` seconds (default one anchor period)
+ending at the sample nearest the frame time, as float32 `(samples, channels)` in [-1, 1] (integers
+are divided by their full range; unsigned ones have their silence at the middle of it), with
+`<name>_is_pad` marking samples before the start of the episode.
+
+Episodes can have different sample rates, for example after a merge of two robots' data. What is
+stored stays as recorded, and `GsxDataset.sample_rate(episode, stream)` gives the rate of each. All
+windows have the first episode's rate, so they are equally long: audio at another rate (more than 1%
+apart) is resampled to it as it is loaded, with a low-pass filter, in 1 to 2 ms for half a second of
+stereo.
 
 ```python
 from gripstream.loader import GsxTorchDataset, make_dataloader

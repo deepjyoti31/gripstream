@@ -247,15 +247,18 @@ class DeviceFrameDecoder:
         if device.type == "cuda" and device.index is None:
             device = torch.device("cuda", torch.cuda.current_device())
         self.device = device
-        self.cameras = [s for s in dataset.streams if dataset.kinds[s] is StreamKind.CAMERA]
+        # cameras go by the key that batches hold them under, which a wrapper may have renamed
+        key_of: Any = getattr(dataset, "sample_key", str)
+        cams = {key_of(s): s for s in dataset.streams if dataset.kinds[s] is StreamKind.CAMERA}
+        self.cameras = list(cams)
         meta = self.ds.manifest["streams"]
         renditions: dict[str, str] = getattr(dataset, "_src", {})
         resized: set[str] = getattr(dataset, "_resize", set())
         self.image_size = getattr(dataset, "image_size", None)
         self.resize_mode = getattr(dataset, "resize_mode", "stretch")
         # the stored stream each camera is read from: itself or a rendition ("cam@224x224")
-        self.source = {s: renditions.get(s, s) for s in self.cameras}
-        self.resized = {s for s in self.cameras if s in resized}
+        self.source = {k: renditions.get(s, s) for k, s in cams.items()}
+        self.resized = {k for k, s in cams.items() if s in resized}
         self.decoded: dict[str, tuple[int, int]] = {}
         for s in self.cameras:
             base, _, key = self.source[s].partition("@")

@@ -26,9 +26,10 @@ repo that the token cannot read reports "no such dataset repo, or it is private"
 ## What a push uploads
 
 The repo holds the dataset folder as it is on disk: `manifest.json`, `norm_stats.json`, the
-sidecars (`labels.json`, `annotations.json`, `quality.json`) and any other top-level files,
-the shards that the manifest lists, and a dataset card (`README.md`). Hidden files and shards
-the manifest does not list stay local. Every push is a single commit:
+sidecars (`labels.json`, `annotations.json`, `quality.json`, `embeddings.npz`, the object masks in
+`masks/`) and any other top-level files, the shards that the manifest lists, and a dataset card
+(`README.md`). Hidden files, other folders and shards the manifest does not list stay local. Every
+push is a single commit:
 
 - files whose content did not change are not uploaded again, and a push with no changes makes
   no commit at all;
@@ -48,10 +49,10 @@ card because shards are not a table format.
 
 ## Pulling
 
-`gripstream pull` downloads into a folder and then recomputes every episode's content hash
-from the shard bytes (no decoding, so it takes seconds). Shards that fail are fetched once
-more; if they still fail, the command exits with the failing episodes. Running the same pull
-again after an interruption downloads only what is missing. `--no-shards` fetches only the
+`gripstream pull` downloads everything a push uploads into a folder and then recomputes every
+episode's content hash from the shard bytes (no decoding, so it takes seconds). Shards that fail are
+fetched once more; if they still fail, the command exits with the failing episodes. Running the same
+pull again after an interruption downloads only what is missing. `--no-shards` fetches only the
 manifest, stats and sidecars, and `--no-verify` skips the hash check.
 
 The fingerprint of the pulled copy equals the fingerprint of the pushed dataset, so a training

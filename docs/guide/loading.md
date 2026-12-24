@@ -103,15 +103,16 @@ The [training examples](training.md) do all this with `--resume-every`.
 
 ## Mixing datasets
 
-`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings,
-so `normalize=True` normalises its samples with its own stats. Keys are renamed per source
-(`None` drops a key, `*` wildcards work), cameras are resized to one size, state and action are
-zero-padded to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with
-`<key>_present` False, and every sample carries `dataset_index`. The sampler keeps the weights
-exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are
-subsampled. Mixtures load about as fast as one dataset: the default shuffle reads video chunks
-of every source side by side in each worker, so use the loaders below rather than a plain
-`DataLoader` with a `MixtureSampler`, whose workers decode the same chunks again.
+`MixtureDataset` trains on several packed datasets at once. Each source keeps its own settings, so
+`normalize=True` normalises its samples with its own stats. Keys are renamed per source (`None`
+drops a key, `*` wildcards work), cameras are resized to one size, state and action are zero-padded
+to the widest source with a `<key>_mask`, keys a source lacks are zero-filled with `<key>_present`
+False, and every sample carries `dataset_index`. Images are in one range: if a source gives a camera
+as float, the uint8 frames of the others are scaled to [0, 1] too. The sampler keeps the weights
+exact over an epoch (smooth weighted round-robin); small sources repeat, large ones are subsampled.
+Mixtures load about as fast as one dataset: the default shuffle reads video chunks of every source
+side by side in each worker, so use the loaders below rather than a plain `DataLoader` with a
+`MixtureSampler`, whose workers decode the same chunks again.
 
 ```python
 from gripstream.loader import GsxFrameDataset, MixtureDataset, NumpyLoader

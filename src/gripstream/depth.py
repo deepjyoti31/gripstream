@@ -33,6 +33,7 @@ first) or built from depth and camera intrinsics when samples are loaded (`Point
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -279,6 +280,11 @@ def as_depth(raw: Any) -> npt.NDArray[Any]:
     if arr.dtype.kind == "f" and arr.dtype != np.float32:
         arr = arr.astype(np.float32)
     return arr
+
+
+def same_unit(a: float | None, b: float | None) -> bool:
+    """Whether two depth units agree (None, a unit nobody stated, agrees with any)."""
+    return a is None or b is None or math.isclose(float(a), float(b), rel_tol=1e-6)
 
 
 def depth_in_metres(

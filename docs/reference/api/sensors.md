@@ -36,3 +36,5 @@ the helpers readers use to turn per-step features into streams. The guide is
 ::: gripstream.sensors.audio_rate
 
 ::: gripstream.sensors.pcm_from_bytes
+
+::: gripstream.sensors.pcm_to_float

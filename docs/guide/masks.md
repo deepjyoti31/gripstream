@@ -33,12 +33,13 @@ episodes. Running again replaces the objects with the same labels in the episode
 
 ## Editing in the dashboard
 
-The **Masks** card lists the objects of the selected camera. **Edit masks** pauses the video;
-pick an object and paint on the frame (Brush sets the size, Erase removes), or type a new
-label to add an object. **Save masks** writes only the edited frames; an emptied frame loses
-its mask. Edited frames are marked `"edited": true` and the object's source becomes
-`model+human` (or `human` for objects drawn by hand). In team mode, and on the on-prem server,
-editing masks needs the same right as editing episodes.
+The **Masks** card lists the objects of the selected camera. **Edit masks** pauses the video; pick
+an object and paint on the frame (Brush sets the size, Erase removes), or type a new label to add an
+object. **Save masks** writes only the edited frames; an emptied frame loses its mask. Opening
+another episode saves them too, and the browser asks before the page is closed with masks that are
+not saved. Edited frames are marked `"edited": true` and the object's source becomes `model+human`
+(or `human` for objects drawn by hand). In team mode, and on the on-prem server, editing masks needs
+the same right as editing episodes.
 
 ## Loading
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -134,6 +135,27 @@ def test_generic_message_types() -> None:
         b.message(bad, np.zeros(4), 0)
 
 
+@pytest.mark.parametrize(
+    ("samples", "want"),
+    [
+        (np.array([128, 255, 0], np.uint8), [0, 32511, -32767]),  # 8-bit PCM: silence is 128
+        (np.array([0, 127, -128], np.int8), [0, 32511, -32767]),
+        (np.array([0, 2**31 - 1, -(2**31)], np.int32), [0, 32767, -32767]),
+        (np.array([0.0, 1.0, -2.0], np.float32), [0, 32767, -32767]),
+        (np.array([5, 32767, -32768], np.int16), [5, 32767, -32768]),
+    ],
+)
+def test_audio_is_published_as_16_bit_pcm(samples: np.ndarray, want: list[int]) -> None:
+    from gripstream.play.messages import TopicSpec
+
+    kind = "audio_common_msgs/msg/AudioDataStamped"
+    b = MessageBuilder()
+    spec = TopicSpec("observation.audio.mic", "/mic/audio", kind, StreamKind.AUDIO)
+    msg = b.store.deserialize_cdr(b.audio(spec, samples[:, None], 0), kind)
+    got = np.frombuffer(np.asarray(msg.audio.data, np.uint8).tobytes(), dtype="<i2")
+    assert got.tolist() == want
+
+
 def _ros_python() -> str | None:
     """python3.12 with rclpy from /opt/ros/jazzy, if this machine has it."""
     if not Path("/opt/ros/jazzy/setup.bash").exists() or not shutil.which("python3.12"):
@@ -168,3 +190,79 @@ def test_live_play_timing(tmp_path: Path) -> None:
         p.set_rate(4.0)
         stats2 = p.play([0])
         assert stats2 is not None and stats2.seconds < 1.0
+
+
+def test_audio_is_played_at_the_rate_of_the_episode(tmp_path: Path) -> None:
+    from gripstream.play import episode_messages
+    from gripstream.schema import Stream
+    from gripstream.sensors import even_times
+
+    name = "observation.audio.mic"
+    eps = []
+    for i, rate in enumerate((16000, 48000)):
+        ep = make_episode(i, num_frames=10, fps=10.0, num_cameras=0)
+        pcm = np.arange(rate, dtype=np.int16)[:, None]
+        ep.streams[name] = Stream(name, StreamKind.AUDIO, pcm, even_times(rate, float(rate)))
+        eps.append(ep)
+    pack(eps, tmp_path / "d", LOSSLESS)
+    ds = GsxDataset(tmp_path / "d")
+    b = MessageBuilder()
+    specs = plan_topics(ds.manifest, streams=[name])
+    for pos, rate in enumerate((16000, 48000)):
+        info, *blocks = [data for _, _, data in episode_messages(ds, pos, specs, 0, b)]
+        assert b.store.deserialize_cdr(info, "audio_common_msgs/msg/AudioInfo").sample_rate == rate
+        sizes = [
+            len(b.store.deserialize_cdr(d, "audio_common_msgs/msg/AudioDataStamped").audio.data)
+            // 2
+            for d in blocks
+        ]
+        assert sum(sizes) == rate and len(set(sizes)) == 1
+        assert len(sizes) == len(range(0, 16000, sizes[0] * 16000 // rate))  # as long each
+
+
+@pytest.mark.parametrize(
+    ("dtype", "unit", "encoding"),
+    [
+        (np.uint16, 0.001, "16UC1"),  # stored as ROS has it
+        (np.float32, 1.0, "32FC1"),
+        (np.uint16, 0.0001, "32FC1"),
+        (np.float32, 0.001, "32FC1"),
+        (np.int32, 0.001, "32FC1"),
+    ],
+)
+def test_depth_is_played_in_the_units_of_ros(
+    dtype: type, unit: float, encoding: str, tmp_path: Path
+) -> None:
+    """ROS images hold 16-bit millimetres or float metres, whatever the unit of the dataset."""
+    from gripstream.play import episode_messages
+    from gripstream.schema import Stream
+
+    name = "observation.depth.cam0"
+    ep = make_episode(0, num_frames=2, image_size=(8, 8), num_cameras=0, depth_cameras=1)
+    wall = np.full((2, 8, 8), round(1.25 / unit) if dtype != np.float32 else 1.25 / unit, dtype)
+    wall[:, 0] = 0  # nothing measured
+    ep.streams[name] = Stream(name, StreamKind.DEPTH, wall, ep.streams[name].timestamps)
+    ep.metadata["depth_units"] = {name: unit}
+    pack([ep], tmp_path / "d", LOSSLESS)
+    ds = GsxDataset(tmp_path / "d")
+    b = MessageBuilder()
+
+    def played(manifest: dict) -> list[np.ndarray]:
+        specs = plan_topics(manifest, streams=[name])
+        out = []
+        for _, k, data in episode_messages(ds, 0, specs, 0, b):
+            if k == 0:
+                msg = b.store.deserialize_cdr(data, "sensor_msgs/msg/Image")
+                assert msg.encoding == encoding or "ros" in manifest["streams"][name]
+                kind = "<u2" if msg.encoding == "16UC1" else "<f4"
+                out.append(np.frombuffer(msg.data.tobytes(), kind).reshape(8, 8))
+        return out
+
+    image = played(ds.manifest)[0]
+    metres = image[1:] * (0.001 if encoding == "16UC1" else 1.0)
+    np.testing.assert_allclose(metres, 1.25, rtol=1e-6)
+    assert not np.nan_to_num(image[0]).any()
+    # depth that came from ROS messages goes out with the values it came in with
+    m = json.loads(json.dumps(ds.manifest))
+    m["streams"][name]["ros"] = {"topic": "/d", "type": "sensor_msgs/msg/Image"}
+    np.testing.assert_array_equal(played(m)[0], wall[0])

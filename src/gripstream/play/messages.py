@@ -22,6 +22,7 @@ import numpy as np
 import numpy.typing as npt
 
 from gripstream.schema import StreamKind
+from gripstream.sensors import pcm_to_float
 
 IMAGE = "sensor_msgs/msg/Image"
 COMPRESSED = "sensor_msgs/msg/CompressedImage"
@@ -63,10 +64,11 @@ class TopicSpec:
     sizes: list[int] | None = None  # leaf sizes of the flat vector (see ingest.ros.leaf_sizes)
     info_topic: str | None = None  # CameraInfo published next to an image topic
     intrinsics: dict[str, Any] | None = None  # of the first episode; others can have their own
-    sample_rate: float | None = None  # audio
+    sample_rate: float | None = None  # audio, for episodes that do not say theirs
     # more streams that fill other fields of the same message (JointState position,
     # velocity and effort come from one topic as three streams): (stream, field) pairs
     also: list[tuple[str, str]] | None = None
+    depth_unit: float | None = None  # metres per value of depth that is not from a ROS message
 
 
 def _short(name: str, prefixes: Sequence[str]) -> str:
@@ -159,6 +161,7 @@ def plan_topics(
             sizes=[int(x) for x in ros["sizes"]] if ros.get("sizes") is not None else None,
             intrinsics=m.get("intrinsics"),
             sample_rate=m.get("sample_rate"),
+            depth_unit=None if m.get("ros") else m.get("depth_unit"),
         )
         if kind is StreamKind.POINTS and spec.msgtype != POINTS:
             raise ValueError(f"{name}: point clouds are published as PointCloud2")
@@ -294,13 +297,8 @@ class MessageBuilder:
     def audio(self, spec: TopicSpec, block: npt.NDArray[Any], stamp_ns: int) -> bytes:
         pcm = block
         if pcm.dtype != np.int16:
-            scale = 1.0
-            if np.issubdtype(pcm.dtype, np.integer):
-                scale = 32767.0 / float(np.iinfo(pcm.dtype).max)
-                pcm = np.round(pcm.astype(np.float64) * scale)
-            else:
-                pcm = np.round(np.clip(pcm.astype(np.float64), -1, 1) * 32767.0)
-            pcm = pcm.astype(np.int16)
+            pcm = pcm_to_float(pcm) if np.issubdtype(pcm.dtype, np.integer) else pcm
+            pcm = np.round(np.clip(pcm.astype(np.float64), -1, 1) * 32767.0).astype(np.int16)
         data = np.frombuffer(np.ascontiguousarray(pcm, dtype="<i2").tobytes(), dtype=np.uint8)
         inner = self.T["audio_common_msgs/msg/AudioData"](data=data)
         if spec.msgtype == AUDIO_STAMPED:
@@ -312,6 +310,8 @@ class MessageBuilder:
 
     def _image(self, spec: TopicSpec, value: npt.NDArray[Any], stamp_ns: int) -> Any:
         img = np.asarray(value)
+        if spec.kind is StreamKind.DEPTH and spec.depth_unit is not None:
+            img = _ros_depth(img, spec.depth_unit)
         enc = (spec.encoding or "").lower()
         if spec.kind is StreamKind.DEPTH or (img.ndim == 2 and img.dtype != np.uint8):
             if img.dtype == np.uint16:
@@ -615,6 +615,20 @@ def episode_messages(
             seq += 1
 
 
+def _ros_depth(depth: npt.NDArray[Any], unit: float) -> npt.NDArray[Any]:
+    """A depth image as ROS has them (REP 118): 16-bit millimetres (16UC1) or float metres (32FC1).
+    Depth in any other unit or type becomes float metres, NaN where nothing was measured."""
+    from gripstream.depth import depth_in_metres, same_unit
+
+    if same_unit(unit, 0.001) and depth.dtype == np.uint16:
+        return depth
+    if same_unit(unit, 1.0) and depth.dtype.kind == "f":
+        return depth
+    metres = depth_in_metres(depth, unit)
+    metres[metres == 0] = np.nan
+    return metres
+
+
 def extra_topics(specs: Sequence[TopicSpec]) -> list[tuple[str, str]]:
     """CameraInfo and AudioInfo topics published next to the streams' own topics."""
     out: list[tuple[str, str]] = []
@@ -640,6 +654,7 @@ def _stream_messages(
     stamps = base_ns + np.round(ts * 1e9).astype(np.int64)
     n = ts.shape[0]
     if spec.kind is StreamKind.AUDIO:
+        spec = replace(spec, sample_rate=ds.sample_rate(pos, spec.stream) or spec.sample_rate)
         info_k = extra_index[spec.topic.rsplit("/", 1)[0] + "/audio_info"]
         data = ds.read(pos, spec.stream)
         channels = data.shape[1] if data.ndim == 2 else 1
@@ -650,6 +665,8 @@ def _stream_messages(
         for s in range(0, n, block):
             yield int(stamps[s]), k, b.audio(spec, data[s : s + block], int(stamps[s]))
         return
+    if spec.depth_unit is not None:
+        spec = replace(spec, depth_unit=ds.depth_unit(pos, spec.stream))
     cam_info = extra_index.get(spec.info_topic or "")
     if cam_info is not None:  # each episode has its own intrinsics, or none
         spec = replace(spec, intrinsics=ds.intrinsics(pos, spec.stream))

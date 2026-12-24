@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import threading
 import webbrowser
@@ -56,6 +57,13 @@ def required_role(method: str, parts: list[str]) -> str | None:
             if all(p == "*" or p == x for p, x in zip(pat, parts, strict=True)):
                 return role
     return None
+
+
+def local_path(text: str) -> str:
+    """`text` if it is a path on this server, else "/". Browsers take `/\\` for `//`, which starts
+    another host's address, and drop tabs and line breaks inside it; in a header, a line break
+    would start the next one."""
+    return text if re.fullmatch(r"/(?!/)[!-\[\]-~]*", text) else "/"
 
 
 class SsoHandler(_Handler):
@@ -318,10 +326,6 @@ class SsoHandler(_Handler):
 
     # -- sign-in ----------------------------------------------------------------------------
 
-    def _next(self) -> str:
-        nxt = self._query().get("next") or "/"
-        return nxt if nxt.startswith("/") and not nxt.startswith("//") else "/"
-
     def _login(self) -> None:
         state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
         verifier, challenge = pkce_pair()
@@ -329,8 +333,9 @@ class SsoHandler(_Handler):
             url = self.oidc.authorize_url(state, nonce, challenge)
         except OidcError as e:
             return self._error(HTTPStatus.BAD_GATEWAY, str(e))
+        after = local_path(self._query().get("next") or "/")
         value = self.app.signer.sign(
-            "login", {"s": state, "n": nonce, "v": verifier, "next": self._next()}, 600
+            "login", {"s": state, "n": nonce, "v": verifier, "next": after}, 600
         )
         secure = "; Secure" if self.app.cfg.secure_cookie else ""
         cookie = f"{LOGIN_COOKIE}={value}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=600{secure}"
@@ -372,7 +377,7 @@ class SsoHandler(_Handler):
         )
         max_age = int(self.app.cfg.session_hours * 3600)
         session = self._cookie(self.app.session_cookie(who), max_age)["Set-Cookie"]
-        self._redirect(str(st.get("next") or "/"), [session, clear])
+        self._redirect(local_path(str(st.get("next") or "/")), [session, clear])
 
     def _logout(self) -> None:
         who = self._identity()

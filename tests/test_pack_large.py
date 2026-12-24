@@ -12,7 +12,7 @@ from gripstream.cli import app
 from gripstream.format import GsxDataset, PackOptions, pack
 from gripstream.format.writer import pack_reader, parse_bytes, plan_read_ahead
 from gripstream.ingest.base import Reader
-from gripstream.schema import Episode
+from gripstream.schema import Episode, Stream, StreamKind
 from gripstream.testing import make_episode
 
 pytest.importorskip("av")
@@ -144,3 +144,132 @@ def test_cli_append_and_resume(tmp_path: Path) -> None:
     assert [x["op"] for x in m["lineage"]] == ["pack", "append"]
     r = runner.invoke(app, ["verify", str(out)])
     assert r.exit_code == 0, r.output
+
+
+def _with_sidecars(root: Path) -> dict[str, str]:
+    """Edits, a rating, labels and masks as people make them for the dataset in `root`."""
+    from gripstream.annotations import Annotations, EpisodeAnnotation
+    from gripstream.edits import Edits, EpisodeEdits
+
+    Edits(root).set(0, EpisodeEdits(end=0.2))
+    Annotations(root).set(0, EpisodeAnnotation(rating="bad"))
+    (root / "labels.json").write_text('{"format": "gsx-labels", "version": 1, "episodes": {}}')
+    (root / "masks").mkdir()
+    (root / "masks" / "index.json").write_text('{"format": "gsx-masks", "version": 1}')
+    (root / "README.md").write_text("my notes")
+    return {
+        str(f.relative_to(root)): f.read_text()
+        for f in [*root.glob("*.json"), *root.glob("masks/*")]
+        if f.name not in ("manifest.json", "norm_stats.json")
+    }
+
+
+def test_a_new_pack_does_not_inherit_sidecars(tmp_path: Path) -> None:
+    """Edits and reviews of the dataset that was in the folder must not apply to the new one."""
+    from gripstream.loader import GsxFrameDataset
+
+    out = tmp_path / "out"
+    pack_reader(SynthReader(2), out, OPTS, source="old")
+    before = _with_sidecars(out)
+    assert len(before) == 4 and len(GsxFrameDataset(out)) < 41  # the edits cut episode 0
+    moved: list[Path] = []
+    m = pack_reader(SynthReader(3), out, OPTS, source="new", on_replace=moved.append)
+    assert len(GsxFrameDataset(out)) == m["num_frames"] == 20 + 21 + 22
+    assert not any((out / name).exists() for name in before)
+    assert (out / "README.md").read_text() == "my notes"
+    # nothing people made is lost: it is in the folder that the caller was told about
+    (folder,) = moved
+    assert folder.parent == out
+    assert {n: (folder / n).read_text() for n in before} == before
+    # `pack` replaces a dataset the same way, and says so with a warning
+    _with_sidecars(out)
+    with pytest.warns(UserWarning, match="annotations.json, edits.json, labels.json, masks moved"):
+        pack([make_episode(0, num_frames=9, image_size=(24, 32))], out, OPTS)
+    assert len(GsxFrameDataset(out)) == 9
+    assert len(list(out.glob("replaced-*"))) == 2
+
+
+def test_append_and_resume_keep_sidecars(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    pack_reader(SynthReader(2), out, OPTS, source="s")
+    before = _with_sidecars(out)
+    pack_reader(SynthReader(6), out, None, positions=[2, 3], append=True, source="s")
+    pack_reader(SynthReader(6), out, None, resume=True, source="s")
+    assert {n: (out / n).read_text() for n in before} == before
+    assert not list(out.glob("replaced-*"))
+
+
+def test_every_sidecar_is_known() -> None:
+    """A new sidecar must be listed, or a new pack leaves the old one's behind."""
+    from gripstream.annotations import ANNOTATIONS_FILE
+    from gripstream.blur.core import BLUR_FILE
+    from gripstream.edits import EDITS_FILE
+    from gripstream.embed.dedupe import DUPLICATES_FILE
+    from gripstream.embed.store import EMBEDDINGS_FILE
+    from gripstream.evals.sidecar import EVALS_FILE
+    from gripstream.influence.sidecar import INFLUENCE_FILE
+    from gripstream.labels.sidecar import LABELS_FILE
+    from gripstream.masks.store import MASKS_DIR
+    from gripstream.quality.report import REPORT_FILE
+    from gripstream.record.operator import OPERATORS_FILE
+    from gripstream.review.team import QUEUES_FILE, REVIEWS_FILE
+    from gripstream.scoring import SCORES_FILE
+    from gripstream.sidecars import SIDECARS
+    from gripstream.vla.action_tokens import SIDECAR as TOKENIZERS_FILE
+
+    assert set(SIDECARS) == {
+        ANNOTATIONS_FILE,
+        BLUR_FILE,
+        DUPLICATES_FILE,
+        EDITS_FILE,
+        EMBEDDINGS_FILE,
+        EVALS_FILE,
+        INFLUENCE_FILE,
+        LABELS_FILE,
+        MASKS_DIR,
+        OPERATORS_FILE,
+        QUEUES_FILE,
+        REPORT_FILE,
+        REVIEWS_FILE,
+        SCORES_FILE,
+        TOKENIZERS_FILE,
+    }
+
+
+def test_resume_when_no_episode_was_stored(tmp_path: Path) -> None:
+    opts = PackOptions(codec="ffv1", lowdim_chunk=8, renditions=("16x16",))
+    full = pack_reader(SynthReader(), tmp_path / "full", opts, source="s")
+    for how in ("resume", "append"):
+        out = tmp_path / how
+        with pytest.raises(KeyboardInterrupt):  # Ctrl-C while the first episode is read
+            pack_reader(SynthReader(fail_at=0), out, opts, read_workers=0, source="s")
+        assert _m(out)["in_progress"] is True and _m(out)["num_episodes"] == 0
+        m = pack_reader(SynthReader(), out, None, source="s", **{how: True})
+        assert m["fingerprint"] == full["fingerprint"]  # with the settings of the first try
+        assert m["pack"] == full["pack"] and m["streams"] == full["streams"]
+        assert [(x["op"], x["episodes"]) for x in m["lineage"]] == [("pack", 6)]
+
+
+def test_append_after_a_pack_of_other_streams_stored_nothing(tmp_path: Path) -> None:
+    """The stream table of an episode that was never stored binds nobody."""
+
+    class Broken(SynthReader):
+        def read_episode(self, index: int) -> Episode:
+            ep = super().read_episode(index)
+            depth = np.zeros((20, 8), np.float32)  # not images: packing it fails
+            t = ep.streams["action"].timestamps
+            ep.streams["d"] = Stream("d", StreamKind.DEPTH, depth, t)
+            return ep
+
+    out = tmp_path / "out"
+    with pytest.raises(ValueError, match="depth stream"):
+        pack_reader(Broken(1, cams=2), out, OPTS, source="s")
+    assert _m(out)["streams"] and not _m(out)["episodes"]
+    m = pack_reader(SynthReader(2), out, None, append=True, source="other")
+    assert m["num_episodes"] == 2 and "d" not in m["streams"]
+    assert GsxDataset(out).episode(1).index == 1
+
+
+def test_resume_with_nothing_to_resume_uses_the_given_shard_size(tmp_path: Path) -> None:
+    m = pack_reader(SynthReader(3), tmp_path / "o", None, resume=True, shard_bytes=1, source="s")
+    assert len(m["shards"]) == 3

@@ -46,6 +46,9 @@ class ProbeConfig:
     threads: int = 0  # torch CPU threads (0: default)
 
 
+Scale = tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]  # mean and spread per column
+
+
 @dataclass
 class ProbeData:
     """Every sample of the dataset in memory: inputs and standardised action targets."""
@@ -57,6 +60,8 @@ class ProbeData:
     camera: str | None = None
     state_streams: list[str] = field(default_factory=list)
     action_stream: str = "action"
+    state_scale: Scale | None = None  # what `state` and `target` were standardised with
+    target_scale: Scale | None = None
 
     def indices(self, positions: Iterable[int]) -> npt.NDArray[np.int64]:
         keep = np.isin(self.pos, np.fromiter(positions, dtype=np.int64))
@@ -76,21 +81,34 @@ def _resize(frames: npt.NDArray[np.uint8], size: int) -> npt.NDArray[np.uint8]:
 
 
 def load_probe_data(
-    root: str | Path, cfg: ProbeConfig, positions: Sequence[int] | None = None
+    root: str | Path,
+    cfg: ProbeConfig,
+    positions: Sequence[int] | None = None,
+    like: ProbeData | None = None,
 ) -> ProbeData:
-    """Read state, actions and (optionally) one camera of every episode into memory."""
+    """Read state, actions and (optionally) one camera of every episode into memory.
+
+    `like` is the data the probe is trained on, when `root` is another dataset to test it with:
+    the same streams are read (where `root` has them) and standardised with the mean and spread
+    of `like`, since a probe is only right on the scale it was trained on.
+    """
     from gripstream.format.reader import GsxDataset
 
     ds = GsxDataset(root)
     streams = ds.manifest["streams"]
-    action = "action" if streams.get("action", {}).get("kind") == "action" else None
-    action = action or next((n for n, s in streams.items() if s["kind"] == "action"), None)
+    action: str | None = like.action_stream if like is not None else "action"
+    if streams.get(action, {}).get("kind") != "action":
+        action = next((n for n, s in streams.items() if s["kind"] == "action"), None)
     if action is None:
         raise ValueError(f"{root}: no action stream to predict")
     states = [n for n, s in sorted(streams.items()) if s["kind"] == "state"]
+    if like is not None and set(like.state_streams) <= set(states):
+        states = list(like.state_streams)
     cam = None
     if cfg.image_size:
         cams = [n for n, s in streams.items() if s["kind"] == "camera"]
+        if like is not None and like.camera in cams:
+            cams = [like.camera]
         cam = cfg.camera or (cams[0] if cams else None)
         if cam is not None and cam not in streams:
             raise ValueError(f"{root}: no camera stream {cam!r}")
@@ -130,22 +148,43 @@ def load_probe_data(
         raise ValueError(f"{root}: no samples")
     state = np.concatenate(st_l)
     target = np.concatenate(tg_l)
-
-    def std(x: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
-        mu = x.mean(0, keepdims=True)
-        sd = np.maximum(x.std(0, keepdims=True), 1e-3)
-        out: npt.NDArray[np.float32] = ((x - mu) / sd).astype(np.float32)
-        return out
-
+    if like is None:
+        state_scale, target_scale = _scale_of(state), _scale_of(target)
+    else:
+        state_scale = _same_columns(root, "state", state, like.state_scale)
+        target_scale = _same_columns(root, "action", target, like.target_scale)
+        if like.image is not None and cam is None:
+            raise ValueError(f"{root}: no camera, but the probe is trained with {like.camera}")
     return ProbeData(
         pos=np.concatenate(pos_l),
-        state=std(state) if state.shape[1] else state,
-        target=std(target),
+        state=((state - state_scale[0]) / state_scale[1]).astype(np.float32),
+        target=((target - target_scale[0]) / target_scale[1]).astype(np.float32),
         image=np.concatenate(im_l) if im_l else None,
         camera=cam,
         state_streams=states,
         action_stream=action,
+        state_scale=state_scale,
+        target_scale=target_scale,
     )
+
+
+def _scale_of(x: npt.NDArray[np.float32]) -> Scale:
+    sd = x.std(0, keepdims=True)
+    # A column that never changes has no scale. Its spread of 1 keeps the values another dataset
+    # has there as they are, instead of a thousand times larger.
+    sd = np.where(sd > 1e-6, np.maximum(sd, 1e-3), 1.0).astype(np.float32)
+    return x.mean(0, keepdims=True), sd
+
+
+def _same_columns(
+    root: str | Path, what: str, x: npt.NDArray[np.float32], scale: Scale | None
+) -> Scale:
+    if scale is None:
+        raise ValueError("the training data must come from load_probe_data")
+    got, want = x.shape[1], scale[0].shape[1]
+    if got != want:
+        raise ValueError(f"{root}: {got} {what} values per sample, {want} in the training data")
+    return scale
 
 
 def make_probe(data: ProbeData, cfg: ProbeConfig) -> Any:
@@ -423,7 +462,7 @@ def score_dataset(
     data = load_probe_data(root, cfg)
     hd = None
     if heldout_root is not None:
-        hd = load_probe_data(heldout_root, cfg)
+        hd = load_probe_data(heldout_root, cfg, like=data)
         m2 = json.loads((Path(heldout_root) / "manifest.json").read_text())
         plan = [(list(range(n)), list(range(len(m2["episodes"]))))]
     elif heldout is not None:

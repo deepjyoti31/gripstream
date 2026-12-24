@@ -191,7 +191,7 @@ gripstream label [OPTIONS] PATH
 | `--device` | `cpu` | Torch device for the in-process model. |
 | `--dtype` | `auto` | auto, bfloat16, float16 or float32. |
 | `--max-side` | `448` | Frames are shrunk to this many pixels per side. |
-| `--overwrite`, `--no-overwrite` |  | Label again episodes that this model already labelled. |
+| `--overwrite`, `--no-overwrite` |  | Label again episodes that this model already labelled, and replace steps that people marked in the dashboard. |
 
 ## labels
 

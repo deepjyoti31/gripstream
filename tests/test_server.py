@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import random
@@ -322,6 +323,8 @@ class Browser:
             status, raw, hdrs = e.code, e.read(), e.headers
         for c in hdrs.get_all("Set-Cookie") or []:
             k, v = c.split(";", 1)[0].split("=", 1)
+            if len(c) > 4096:  # browsers ignore it, and what they had stays
+                continue
             if v:
                 self.cookies[k] = v
             else:
@@ -346,27 +349,40 @@ class Browser:
         return str(h["Location"])
 
 
-@pytest.fixture
-def server(datasets: Path, tmp_path: Path) -> Iterator[tuple[str, FakeIdP, Path]]:
+@contextlib.contextmanager
+def _running(raw: dict[str, Any], tmp: Path) -> Iterator[str]:
+    """The server with this config; yields its address."""
     from gripstream.server.app import OnPremApp
     from gripstream.server.http import make_onprem_server
 
-    idp = FakeIdP()
-    data = tmp_path / "data"
-    shutil.copytree(datasets, data)
-    cfg_path = tmp_path / "server.json"
-    cfg_path.write_text(json.dumps(_raw(idp, tmp_path, [str(data)])))
+    cfg_path = tmp / "server.json"
+    cfg_path.write_text(json.dumps(raw))
     app = OnPremApp(load_config(cfg_path))
     srv = make_onprem_server(app, "127.0.0.1", 0)
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        yield base, idp, tmp_path
+        yield f"http://127.0.0.1:{srv.server_address[1]}"
     finally:
         srv.shutdown()
         srv.server_close()
         app.close()
-        idp.close()
+
+
+@pytest.fixture
+def idp() -> Iterator[FakeIdP]:
+    provider = FakeIdP()
+    try:
+        yield provider
+    finally:
+        provider.close()
+
+
+@pytest.fixture
+def server(datasets: Path, tmp_path: Path, idp: FakeIdP) -> Iterator[tuple[str, FakeIdP, Path]]:
+    data = tmp_path / "data"
+    shutil.copytree(datasets, data)
+    with _running(_raw(idp, tmp_path, [str(data)]), tmp_path) as base:
+        yield base, idp, tmp_path
 
 
 def _audit(tmp: Path) -> list[dict[str, Any]]:
@@ -564,3 +580,137 @@ def test_kept_alive_connection_rechecks_the_session(server: tuple[str, FakeIdP, 
         assert r.status == 401
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "/\\evil.example",  # browsers read it as //evil.example
+        "//evil.example",
+        "/\t/evil.example",  # and leave the tab out
+        "https://evil.example/",
+        "/x\r\nX-Injected: yes",
+        "/x\nSet-Cookie: gs_session=stolen",
+        "/caf\u00e9",
+        "",
+    ],
+)
+def test_sign_in_only_returns_to_this_server(server: tuple[str, FakeIdP, Path], after: str) -> None:
+    base, idp, _ = server
+    b = Browser(base, idp)
+    st, _, h = b._open("GET", f"{base}/auth/login?{urllib.parse.urlencode({'next': after})}")
+    back = idp.authorize(h["Location"], "bob", ["pick-team"])
+    st, _, h = b._open("GET", back.replace("http://127.0.0.1:0", base))
+    assert st == 302 and h["Location"] == "/"
+    assert "X-Injected" not in h and len(h.get_all("Set-Cookie")) == 2
+
+
+def test_local_path() -> None:
+    from gripstream.server.http import local_path
+
+    for path in ("/", "/status", "/catalog", "/a//b?c=d&e=%20#f"):
+        assert local_path(path) == path
+
+
+def test_lineage_and_evals_follow_the_roles(datasets: Path, tmp_path: Path, idp: FakeIdP) -> None:
+    """The catalog shows nobody the name, place, sources or results of a dataset they have no
+    role on, not even as the parent of one they may see."""
+    from gripstream.catalog import Catalog
+    from gripstream.evals import tag_episodes
+    from gripstream.format import PackOptions, pack
+    from gripstream.tools import merge, subset
+
+    data = tmp_path / "data"
+    pick, pusht = data / "pick_place", data / "pusht"
+    shutil.copytree(datasets / "pick_place", pick)
+    eps = [make_episode(10 + i, num_frames=20, image_size=(32, 32)) for i in range(3)]
+    pack(eps, pusht, PackOptions(profile="random_access"), name="pusht")
+    ckpt = tmp_path / "policy.pt"
+    ckpt.write_bytes(b"weights")
+    subset(pusht, data / "secret_part", [0, 1])  # hidden, and so is what it was made from
+    merge([pick, data / "secret_part"], data / "mixed")
+    subset(pick, data / "picks", [0, 1])
+    subset(data / "picks", data / "moved_on", [0])
+    tag_episodes(data / "picks", [0], checkpoint=ckpt, successes=[True], name="moved on")
+    m = json.loads((data / "picks" / "manifest.json").read_text())
+    m["fingerprint"] = "f" * 64  # the hidden parent of moved_on has changed since
+    (data / "picks" / "manifest.json").write_text(json.dumps(m))
+    tag_episodes(pick, [0, 1], checkpoint=ckpt, successes=[True, False], train_data=pusht)
+    tag_episodes(pusht, [0], checkpoint=ckpt, successes=[True], name="secret-run")
+
+    raw = _raw(idp, tmp_path, [str(data)])
+    raw["catalog"] = str(tmp_path / "catalog.sqlite")
+    seen = {"datasets": ["mixed", "moved_on"], "groups": ["pick-team"], "role": "viewer"}
+    raw["roles"]["grants"].append(seen)
+    with Catalog(raw["catalog"]) as cat:
+        for d in sorted(data.iterdir()):
+            cat.add(str(d))
+    with _running(raw, tmp_path) as base:
+        alice, bob = Browser(base, idp), Browser(base, idp)
+        alice.sign_in("alice", ["gs-admins"])
+        bob.sign_in("bob", ["pick-team"])
+
+        full = alice.call("GET", "/api/catalog/lineage")[1]
+        assert {n["name"] for n in full["nodes"]} == {
+            *("pick_place", "pusht", "secret_part", "mixed", "picks", "moved_on"),
+        }
+        runs = alice.call("GET", "/api/catalog/evals")[1]["runs"]
+        assert {r["name"] for r in runs} == {"", "secret-run", "moved on"}
+        assert {(r["train_dataset"] or {}).get("name") for r in runs} == {"pusht", None}
+
+        graph = bob.call("GET", "/api/catalog/lineage")[1]
+        names = {n["id"]: n["name"] for n in graph["nodes"]}
+        assert sorted(names.values()) == [
+            *("(no access)", "(no access)"),
+            *("mixed", "moved_on", "pick_place"),
+        ]
+        made = {(names[e["from"]], e["op"], names[e["to"]]) for e in graph["edges"]}
+        assert made == {
+            ("pick_place", "merge", "mixed"),
+            ("(no access)", "merge", "mixed"),
+            ("(no access)", "subset", "moved_on"),
+        }
+        (run,) = bob.call("GET", "/api/catalog/evals")[1]["runs"]
+        assert run["dataset_name"] == "pick_place" and run["train_dataset"] is None
+        info = bob.call("GET", "/api/catalog")[1]
+        assert {d["name"] for d in info["datasets"]} == {"pick_place", "mixed", "moved_on"}
+        for secret in ("secret", str(pusht), str(data / "picks")):
+            assert secret not in json.dumps([graph, info])
+        assert "secret" not in json.dumps(run)
+
+
+def test_many_groups_still_sign_in(datasets: Path, tmp_path: Path, idp: FakeIdP) -> None:
+    """Directory accounts can be in more groups than fit a cookie; a session outlives a
+    restart, and has the groups of the latest sign-in."""
+    groups = [f"CN=team-{i:03},OU=Groups,DC=lab,DC=example" for i in range(150)]
+    raw = _raw(idp, tmp_path, [str(datasets)])
+    with _running(raw, tmp_path) as base:
+        bob = Browser(base, idp)
+        bob.sign_in("bob", [*groups, "pick-team"])
+        assert [d["id"] for d in bob.call("GET", "/api/datasets")[1]["datasets"]] == ["pick_place"]
+        assert bob.call("GET", "/api/me")[1]["user"]["groups"] == [*groups, "pick-team"]
+    with _running(raw, tmp_path) as base:
+        bob.base = base
+        assert bob.call("GET", "/api/datasets")[1]["datasets"]
+        later = Browser(base, idp)
+        later.sign_in("bob", groups)  # no longer in the team
+        assert bob.call("GET", "/api/datasets")[1]["datasets"] == []
+
+
+def test_a_session_does_not_pass_to_the_next_owner_of_a_name(
+    datasets: Path, tmp_path: Path, idp: FakeIdP
+) -> None:
+    from gripstream.server.app import OnPremApp
+
+    app = OnPremApp(ServerConfig.from_json(_raw(idp, tmp_path, [str(datasets)])))
+    try:
+        first = Identity("ann", groups=("pick-team",), sub="1")
+        assert app.identity(app.session_cookie(first)) is None  # never signed in here
+        app.users.seen(first)
+        cookie = app.session_cookie(first)
+        assert app.identity(cookie) == first
+        second = Identity("ann", groups=("gs-admins",), sub="2")
+        app.users.seen(second)
+        assert app.identity(cookie) is None and app.identity(app.session_cookie(second)) == second
+    finally:
+        app.close()

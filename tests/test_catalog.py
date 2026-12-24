@@ -206,6 +206,49 @@ def test_visual_search_matches_per_dataset(tmp_path: Path, datasets: list[Path])
     assert {h.pos for h in some} <= {0, 3, 6}
 
 
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"success": False},
+        {"success": True},
+        {"edited": False},
+        {"eval_success": False},
+        {"min_score": 0.0},
+        {"min_length": 0, "max_length": 0},
+        {"success": False, "annotations": "bad"},
+    ],
+)
+def test_visual_search_keeps_filters_set_to_false_or_zero(
+    tmp_path: Path, datasets: list[Path], filters: dict[str, Any]
+) -> None:
+    from gripstream.edits import Edits, EpisodeEdits
+    from gripstream.embed import EmbedConfig, embed_dataset
+    from gripstream.evals import tag_episodes
+    from gripstream.testing.embed_fake import ColorEmbedder
+
+    model, root = ColorEmbedder(), datasets[0]
+    (datasets[1] / "scores.json").unlink()
+    for d in datasets[:2]:
+        embed_dataset(d, model, EmbedConfig(every_s=0.2, max_frames=2))
+    labels = Labels.load(root)
+    for i in range(4):
+        labels.set(i, EpisodeLabels(caption="", success=i < 2))
+    Edits(root).set(1, EpisodeEdits(end=0.3))
+    (tmp_path / "policy.pt").write_bytes(b"w")
+    outcomes = [True, False, False]
+    tag_episodes(root, [0, 2, 4], checkpoint=tmp_path / "policy.pt", successes=outcomes)
+    cat = Catalog(tmp_path / "v.sqlite")
+    for d in datasets[:2]:
+        cat.add(d)
+    q = Query(**filters)
+    want = {(h.dataset, h.pos) for h in cat.search(q)}
+    assert len(want) < cat.summary()["episodes"]  # it does filter
+    got = {(h.dataset, h.pos) for h in cat.visual_search("red", model, top_k=100, query=q)}
+    assert got == want
+    assert q.to_json() == filters  # a mixture file records it
+    assert Query.from_json(q.to_json()) == q
+
+
 def test_lineage(cat: Catalog, datasets: list[Path], tmp_path: Path) -> None:
     out = tmp_path / "a_good"
     subset(datasets[0], out, positions=[0, 3])

@@ -290,7 +290,10 @@ class LeRobotAdapter:
 
 
 class _Renamed:
-    """Wraps a GsxTorchDataset and renames keys of every item (and their `_is_pad` masks)."""
+    """Wraps a GsxTorchDataset and renames keys of every item (and their `_is_pad` masks).
+
+    Whatever tells a loader about sample keys (`image_keys`, `yuv_streams`, `sample_key`) uses
+    the new names, since batches do."""
 
     def __init__(self, inner: Any, rename_map: dict[str, str], task_key: str | None = None) -> None:
         self.inner = inner
@@ -300,10 +303,24 @@ class _Renamed:
     def __len__(self) -> int:
         return len(self.inner)
 
+    def sample_key(self, stream: str) -> str:
+        """What samples call a stream (see `DeviceFrameDecoder`)."""
+        return self.rename_map.get(stream, stream)
+
     @property
     def image_keys(self) -> tuple[str, ...]:
-        keys = getattr(self.inner, "image_keys", ())
-        return tuple(self.rename_map.get(k, k) for k in keys)
+        return tuple(self.sample_key(k) for k in self.inner.image_keys)
+
+    @property
+    def yuv_streams(self) -> dict[str, tuple[int, int, int, int]]:
+        """Cameras samples hold as raw I420 planes (see `GsxFrameDataset`)."""
+        return {self.sample_key(k): v for k, v in self.inner.yuv_streams.items()}
+
+    def set_image_format(self, image_format: str, streams: Sequence[str] | None = None) -> None:
+        """`GsxFrameDataset.set_image_format`, with cameras under the names samples use."""
+        if streams is not None:
+            streams = [k for k in self.inner.image_keys if self.sample_key(k) in streams]
+        self.inner.set_image_format(image_format, streams)
 
     def __getattr__(self, name: str) -> Any:
         if name in ("inner", "task_key"):  # not set yet (during unpickling)
@@ -320,5 +337,5 @@ class _Renamed:
         out: dict[str, Any] = {}
         for k, v in item.items():
             base, pad = (k[: -len("_is_pad")], "_is_pad") if k.endswith("_is_pad") else (k, "")
-            out[self.rename_map.get(base, base) + pad] = v
+            out[self.sample_key(base) + pad] = v
         return out

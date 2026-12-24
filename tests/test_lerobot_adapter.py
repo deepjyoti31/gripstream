@@ -15,6 +15,7 @@ pytest.importorskip("zstandard")
 pytest.importorskip("av")
 
 ROOT = Path(__file__).resolve().parents[1]
+CAM = "observation.images.cam0"
 
 
 @pytest.fixture(scope="module")
@@ -164,3 +165,39 @@ def test_example_policies_train_step(dataset: Path) -> None:
     assert torch.isfinite(loss2) and parts["kl"] >= 0
     act.eval()
     assert act.predict(single["observation.image"], single["observation.state"]).shape == (4, 8, 2)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"image_format": "yuv420"},  # converted in the workers' collate step
+        {"image_format": "yuv420", "device": "cpu"},  # what a GPU loader does by default
+        {"device": "cpu", "dataset_kwargs": {"video_decode": "device"}},
+        {"device": "cpu", "dataset_kwargs": {"video_decode": "device"}, "resize": (24, 24)},
+    ],
+)
+def test_renamed_cameras_reach_the_policy_as_images(dataset: Path, kwargs: dict) -> None:
+    new = "observation.image"
+    size = kwargs.pop("resize", None)
+    frames = {}
+    for key in (CAM, new):
+        a = LeRobotAdapter(dataset, {CAM: key} if key != CAM else None, image_size=size)
+        cfg = _cfg(input_features={key: 1, "observation.state": 1}, output_features={"action": 1})
+        loader = a.dataloader(cfg, batch_size=4, shuffle=None, num_workers=0, **kwargs)
+        batch = next(iter(loader))
+        assert key in batch and (key == CAM or CAM not in batch)
+        frames[key] = batch[key]
+    assert frames[new].shape == (4, 2, 3, *(size or (32, 40)))
+    assert frames[new].dtype == torch.float32 and 0.5 < float(frames[new].max()) <= 1.0
+    assert torch.equal(frames[new], frames[CAM])
+
+
+def test_renamed_dataset_limits_yuv_by_the_new_names(dataset: Path) -> None:
+    new = "observation.image"
+    ds = LeRobotAdapter(dataset, {CAM: new}).dataset(_cfg(), image_dtype=None)
+    ds.set_image_format("yuv420")
+    assert list(ds.yuv_streams) == [new] == list(ds.image_keys)
+    ds.set_image_format("yuv420", [CAM])
+    assert ds.yuv_streams == {}
+    ds.set_image_format("yuv420", [new])
+    assert list(ds.yuv_streams) == [new] and ds[0][new].ndim == 2
