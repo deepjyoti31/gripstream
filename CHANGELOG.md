@@ -5,7 +5,7 @@ its own version (see `docs/FORMAT.md`).
 
 ## 0.6.0
 
-Released 2026-12-24. Packing can keep the video of a source, which takes seconds instead of minutes,
+Released 2026-12-25. Packing can keep the video of a source, which takes seconds instead of minutes,
 and the loaders' defaults are now the fast settings: `LeRobotAdapter` loads 6x as fast without any
 option. **Code that expects a `torch.utils.data.DataLoader` from `make_dataloader` may need a
 change**, see below.
